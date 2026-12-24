@@ -90,3 +90,15 @@ child fails under NoNewPrivileges/ProtectControlGroups, but reaching the
 running daemon's socket works. `systemctl --user` works; the binary
 fills in `XDG_RUNTIME_DIR`/`DBUS_SESSION_BUS_ADDRESS` when unset. Relax
 any of this in a drop-in if a workflow needs more.
+
+## Desktop route (`/desktop/`)
+
+With `desktop_socket` set in config (absolute path), `/desktop/<path>`
+is forwarded to the agent-owned desktop service on that unix socket
+(deskgw engine, api=2), behind the same bearer + WhoIs auth. Only
+`GET|POST /v1/session/status` and `/v1/host/*` pass; the
+Authorization header is stripped before forwarding. A dial failure
+is 503 `DESKTOP_UNAVAILABLE` (nothing was sent); a failure after
+dialling drops the connection so the client polls the batch outcome
+instead of resending input. Audit records method/path/status/bytes,
+never bodies.

@@ -281,6 +281,10 @@ func run() error {
 		r.Body = http.MaxBytesReader(w, r.Body, protocol.MaxMessageBytes)
 		handler.ServeHTTP(w, r)
 	})))
+	if cfg.DesktopSocket != "" {
+		mux.Handle("/desktop/", server.Auth(cfg, checker, audit,
+			server.DesktopProxy(cfg.DesktopSocket, audit)))
+	}
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		// Unauthenticated liveness only; reveals nothing but up/down.
 		w.WriteHeader(http.StatusOK)

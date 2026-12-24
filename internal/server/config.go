@@ -32,6 +32,9 @@ type Config struct {
 	// instance without mutating tools (unit_control, docker_control,
 	// copy_path, ...). Unknown names fail startup.
 	DisabledTools []string `json:"disabled_tools,omitempty"`
+	// DesktopSocket is the agent-owned desktop service unix socket
+	// forwarded at /desktop/ (R1). Absent = route not registered.
+	DesktopSocket string `json:"desktop_socket,omitempty"`
 
 	tokenHash [sha256.Size]byte
 }
@@ -69,6 +72,11 @@ func LoadConfig(path string) (*Config, error) {
 		return nil, errors.New("config: token_sha256 must be 64 hex characters")
 	}
 	copy(cfg.tokenHash[:], hash)
+	if cfg.DesktopSocket != "" &&
+		!strings.HasPrefix(cfg.DesktopSocket, "/") {
+		return nil, errors.New(
+			"config: desktop_socket must be an absolute path")
+	}
 	if len(cfg.AllowedCallers) == 0 {
 		return nil, errors.New("config: allowed_callers must not be empty")
 	}
