@@ -377,11 +377,13 @@ def daemon_request(payload, timeout=120):
 
     if not DAEMON_SOCK.exists():
         return None
+    sent = False
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(timeout)
             sock.connect(str(DAEMON_SOCK))
             sock.sendall(json.dumps(payload).encode() + b"\n")
+            sent = True
             chunks = []
             while True:
                 chunk = sock.recv(65536)
@@ -392,6 +394,12 @@ def daemon_request(payload, timeout=120):
                     break
         return json.loads(b"".join(chunks).split(b"\n")[0])
     except (OSError, ValueError):
+        if sent:
+            # M5: daemon may have run it; never fall back to a
+            # direct call (double execution).
+            raise McpError(
+                "daemon reply lost after send; outcome unknown, "
+                "not replayed") from None
         return None
 
 
@@ -489,7 +497,15 @@ def serve_daemon(config, idle_seconds=4 * 3600):
                             "arguments": payload.get("arguments", {})})
                         reply = {"result": result}
                     except Exception as error:
-                        # Session may have expired (10-min TTL): re-init once.
+                        if "HTTP 404" not in str(error):
+                            # M5: only a session-expired 404 proves
+                            # the tool did not run; anything else
+                            # must not replay tools/call.
+                            reply = {"error": str(error)}
+                            conn.sendall(json.dumps(reply).encode()
+                                         + b"\n")
+                            continue
+                        # Session expired (10-min TTL): re-init once.
                         try:
                             client.session = None
                             client.initialize()
