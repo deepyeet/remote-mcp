@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""CLI for the pi-muse MCP server (full muse-account tools on the Pi)."""
+"""CLI for the juju-muse MCP server (native tools on juju PC, WSL or Windows). Copy to ~/workspace/custom-connectors/custom.juju_muse/bin/client.py once the vault credential exists."""
 
 import argparse
 import json
@@ -14,8 +14,9 @@ sys.path.insert(0, "/opt/muse/skills/custom-connector-setup/bin")
 from dynamic_credentials import DynamicCredentialError, add_surrogate_to_request
 
 
-PROVIDER = "custom.pi_muse"
-ENDPOINT = "https://pi-muse.tail1d4696.ts.net/mcp"
+PROVIDER = "custom.juju_muse"
+ACK_SUPPORTED = True  # server deployed 2026-12-18
+ENDPOINT = "https://juju-muse.tail1d4696.ts.net/mcp"
 ALLOWED_TOOLS: set[str] = {
     "exec_command",
     "write_stdin",
@@ -41,6 +42,18 @@ ALLOWED_TOOLS: set[str] = {
     "git_diff",
     "gpu_status",
     "http_probe",
+    "unit_control",
+    "docker_inspect",
+    "docker_control",
+    "git_log",
+    "git_show",
+    "git_blame",
+    "file_info",
+    "directory_tree",
+    "copy_path",
+    "create_directory",
+    "journal_search",
+    "wait_for",
 }
 PROTOCOLS = {"2025-11-25", "2025-06-18", "2025-03-26"}
 
@@ -178,6 +191,34 @@ class Client:
         self.send("notifications/initialized", {}, notification=True)
 
 
+
+def slim_ack(result):
+    """Compact acknowledgement: scalars only, no nested state dumps.
+
+    Mutation tools often return full state (30KB+); for interactive work
+    the caller usually needs ok/error plus a few scalar fields. Full
+    result remains available without --ack.
+    """
+    # server ack passthrough: already slim, do not double-wrap
+    sc0 = result.get("structuredContent")
+    if isinstance(sc0, dict) and sc0.get("ack") is True:
+        return {"ok": not result.get("isError"), **sc0}
+    if isinstance(sc0, dict) and "fields" in sc0 and "nestedKeys" in sc0 and "bytes" in sc0:
+        return {"ok": not result.get("isError"), **sc0}
+    ack = {"ok": not result.get("isError"), "bytes": len(json.dumps(result))}
+    sc = result.get("structuredContent")
+    if isinstance(sc, dict):
+        ack["fields"] = {k: v for k, v in sc.items()
+                         if isinstance(v, (str, int, float, bool)) or v is None}
+        ack["nestedKeys"] = [k for k, v in sc.items()
+                             if isinstance(v, (dict, list))]
+    texts = [c.get("text", "") for c in result.get("content", [])
+             if isinstance(c, dict) and c.get("type") == "text"]
+    if texts and texts != ["tool completed"]:
+        ack["text"] = texts[0][:500]
+    return ack
+
+
 def load_calls(path):
     """Read and validate a batch calls file before connecting.
 
@@ -222,6 +263,152 @@ def run_batch(client, calls):
     return results, any_error
 
 
+# --- persistent daemon -------------------------------------------------
+# One long-lived process holds the MCP session so interactive calls skip
+# initialize/close (~6s on a slow path). CLI talks to it over a Unix
+# socket in the workspace; if no daemon answers, calls go direct.
+DAEMON_SOCK = Path.home() / "workspace" / ".juju-muse-mcp.sock"
+
+
+def daemon_request(payload, timeout=120):
+    """Send one JSON line to the daemon; return parsed reply or None."""
+    import socket
+
+    if not DAEMON_SOCK.exists():
+        return None
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(str(DAEMON_SOCK))
+            sock.sendall(json.dumps(payload).encode() + b"\n")
+            chunks = []
+            while True:
+                chunk = sock.recv(65536)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                if b"\n" in chunk:
+                    break
+        return json.loads(b"".join(chunks).split(b"\n")[0])
+    except (OSError, ValueError):
+        return None
+
+
+
+def ensure_daemon(wait_seconds=30):
+    """Start the daemon on demand if none is running; return True if up."""
+    import subprocess
+    import time
+
+    if daemon_request({"command": "status"}, timeout=3):
+        return True
+    log = open(Path.home() / "workspace" / ".mcp-daemon.log", "ab")
+    subprocess.Popen(
+        [sys.executable, str(Path(__file__).resolve()), "serve"],
+        stdout=log, stderr=log, start_new_session=True)
+    deadline = time.time() + wait_seconds
+    while time.time() < deadline:
+        if daemon_request({"command": "status"}, timeout=3):
+            return True
+        time.sleep(0.5)
+    return False
+
+
+def serve_daemon(idle_seconds=4 * 3600):
+    """Hold one MCP session; serve calls until idle timeout or stop."""
+    import socket
+    import threading
+    import time
+
+    client = Client()
+    client.initialize()
+    if DAEMON_SOCK.exists():
+        DAEMON_SOCK.unlink()
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(str(DAEMON_SOCK))
+    os.chmod(DAEMON_SOCK, 0o600)
+    server.listen(8)
+    server.settimeout(5)
+    lock = threading.Lock()
+    last_used = time.time()
+
+    def keepalive():
+        # Server sessions expire (~10 min TTL); a periodic ping keeps the
+        # session warm so interactive calls never pay re-initialize.
+        while True:
+            time.sleep(240)
+            with lock:
+                try:
+                    client.send("ping", {})
+                except Exception:
+                    try:
+                        client.session = None
+                        client.initialize()
+                    except Exception:
+                        pass
+
+    threading.Thread(target=keepalive, daemon=True).start()
+    print(f"daemon ready pid={os.getpid()} sock={DAEMON_SOCK}", flush=True)
+    try:
+        while time.time() - last_used < idle_seconds:
+            try:
+                conn, _ = server.accept()
+            except socket.timeout:
+                continue
+            with conn:
+                data = b""
+                while b"\n" not in data:
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        break
+                    data += chunk
+                try:
+                    payload = json.loads(data.split(b"\n")[0])
+                except ValueError:
+                    conn.sendall(b'{"error": "bad json"}\n')
+                    continue
+                last_used = time.time()
+                if payload.get("command") == "stop":
+                    conn.sendall(b'{"ok": true, "stopping": true}\n')
+                    break
+                if payload.get("command") == "status":
+                    conn.sendall(json.dumps(
+                        {"ok": True, "pid": os.getpid(),
+                         "session": bool(client.session)}).encode() + b"\n")
+                    continue
+                name = payload.get("name")
+                if name not in ALLOWED_TOOLS:
+                    conn.sendall(json.dumps(
+                        {"error": f"{name!r} is not in ALLOWED_TOOLS"}).encode() + b"\n")
+                    continue
+                with lock:
+                    try:
+                        result = client.send("tools/call", {
+                            "name": name,
+                            "arguments": payload.get("arguments", {})})
+                        reply = {"result": result}
+                    except Exception as error:
+                        # Session may have expired (10-min TTL): re-init once.
+                        try:
+                            client.session = None
+                            client.initialize()
+                            result = client.send("tools/call", {
+                                "name": name,
+                                "arguments": payload.get("arguments", {})})
+                            reply = {"result": result, "reinitialized": True}
+                        except Exception as retry_error:
+                            reply = {"error": str(retry_error)}
+                conn.sendall(json.dumps(reply).encode() + b"\n")
+    finally:
+        try:
+            client.close()
+        finally:
+            server.close()
+            if DAEMON_SOCK.exists():
+                DAEMON_SOCK.unlink()
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -229,9 +416,13 @@ def main():
     listing.add_argument("--cursor")
     calling = subparsers.add_parser("call-tool")
     calling.add_argument("--name", required=True)
+    calling.add_argument("--ack", action="store_true", help="print slim acknowledgement instead of full result")
     arg_src = calling.add_mutually_exclusive_group(required=True)
     arg_src.add_argument("--arguments-file", type=Path)
     arg_src.add_argument("--arguments-stdin", action="store_true")
+    subparsers.add_parser("serve")
+    subparsers.add_parser("daemon-status")
+    subparsers.add_parser("daemon-stop")
     batching = subparsers.add_parser("batch")
     calls_src = batching.add_mutually_exclusive_group(required=True)
     calls_src.add_argument("--calls-file", type=Path)
@@ -251,6 +442,32 @@ def main():
             calls = load_calls("-" if args.calls_stdin else args.calls_file)
         except ValueError as error:
             parser.error(str(error))
+    if args.command == "serve":
+        return serve_daemon()
+    if args.command == "daemon-status":
+        print(json.dumps(daemon_request({"command": "status"}, timeout=5)
+                         or {"ok": False, "running": False}))
+        return 0
+    if args.command == "daemon-stop":
+        print(json.dumps(daemon_request({"command": "stop"}, timeout=5)
+                         or {"ok": False, "running": False}))
+        return 0
+    if args.command == "call-tool":
+        if getattr(args, "ack", False) and ACK_SUPPORTED:
+            # Server-side slim ack; stripped server-side. Only enable
+            # once the deployed server accepts "_ack" (strict schemas
+            # reject unknown fields on older builds).
+            arguments = {**arguments, "_ack": True}
+        if not os.environ.get("MCP_NO_DAEMON"):
+            ensure_daemon()
+        reply = daemon_request({"name": args.name, "arguments": arguments})
+        if reply is not None:
+            if "error" in reply:
+                print(f"error: {reply['error']}", file=sys.stderr)
+                return 1
+            out = slim_ack(reply["result"]) if args.ack else reply["result"]
+            print(json.dumps(out, ensure_ascii=False))
+            return 1 if reply["result"].get("isError") else 0
     client = Client()
     try:
         client.initialize()
@@ -264,7 +481,8 @@ def main():
             result = client.send("tools/call", {"name": args.name, "arguments": arguments})
     finally:
         client.close()
-    print(json.dumps(result, ensure_ascii=False))
+    out = slim_ack(result) if getattr(args, "ack", False) else result
+    print(json.dumps(out, ensure_ascii=False))
     return 1 if result.get("isError") else 0
 
 
