@@ -394,9 +394,11 @@ def daemon_request(payload, timeout=120):
                     break
         return json.loads(b"".join(chunks).split(b"\n")[0])
     except (OSError, ValueError):
-        if sent:
-            # M5: daemon may have run it; never fall back to a
-            # direct call (double execution).
+        if sent and "name" in payload:
+            # M5/R2: tool call may have run; never fall back to a
+            # direct call (double execution). Probes (status/stop)
+            # fall through to None: daemon busy != daemon down, and
+            # ensure_daemon treats a connectable socket as up.
             raise McpError(
                 "daemon reply lost after send; outcome unknown, "
                 "not replayed") from None
@@ -515,7 +517,10 @@ def serve_daemon(config, idle_seconds=4 * 3600):
                             reply = {"result": result, "reinitialized": True}
                         except Exception as retry_error:
                             reply = {"error": str(retry_error)}
-                conn.sendall(json.dumps(reply).encode() + b"\n")
+                try:
+                    conn.sendall(json.dumps(reply).encode() + b"\n")
+                except OSError:
+                    pass  # caller gave up; daemon survives (R2)
     finally:
         try:
             client.close()
