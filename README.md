@@ -102,3 +102,19 @@ is 503 `DESKTOP_UNAVAILABLE` (nothing was sent); a failure after
 dialling drops the connection so the client polls the batch outcome
 instead of resending input. Audit records method/path/status/bytes,
 never bodies.
+
+## Client (one client, every instance)
+
+`deploy/client.py` serves every connector instance; per-instance
+identity is `connector.json` beside the connector's `bin/`
+(`{provider, endpoint, tools}` — see `deploy/connector.example.json`).
+Install with `deploy/install_client.py --dest <connector dir>`
+(atomic, diff shown, symlinks refused). Missing/invalid
+connector.json is an error, never a silent default. Image content
+from tools is saved to /tmp (0600) and returned as a path; text
+duplicating structuredContent is dropped.
+
+Instances: Pi `muse`/`muse2` (strict hardening) and muse-vm
+`muse` (dev hardening — the VM is the sandbox; gpu/docker tools
+disabled; `/desktop/` route on). The WSL instance is retired;
+its tsnet identity moves to the VM (DESIGN467 V2).

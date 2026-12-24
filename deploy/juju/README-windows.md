@@ -62,7 +62,9 @@ as an always-on service unless you want standing access.
    persist in `%LOCALAPPDATA%\remote-mcp\state\tsnet`.
 3. Token into Muse vault as `custom.juju_muse`
    (host `juju-muse.tail1d4696.ts.net`, bearer); copy
-   `deploy/juju/client.py` into the connector folder; scaffold doc.
+   `deploy/client.py` + a `connector.json` (see
+   `deploy/connector.example.json`) into the connector folder via
+   `deploy/install_client.py`; scaffold doc.
 
 ## Verify
 
