@@ -1,0 +1,34 @@
+[Unit]
+Description=remote-mcp (native MCP tools as user muse, tsnet node)
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/remote-mcp --hostname pi-muse --tags tag:pi-muse
+Restart=on-failure
+RestartSec=5
+StartLimitIntervalSec=300
+StartLimitBurst=10
+# Enrollment: first start only, via a drop-in or environment file you
+# create and then remove. Never leave a reusable auth key here.
+# Environment=TS_AUTHKEY=tskey-auth-...
+
+# Hardening. Deliberately NOT PrivateUsers/ProtectHome: tools act with
+# this account's full authority by design. Consequences to know:
+# - Rootless Docker/Podman must already run as its own user service;
+#   launching a daemon from an exec_command child will fail
+#   (NoNewPrivileges + ProtectControlGroups + read-only /run/user).
+#   Reaching the pre-running daemon's socket works.
+# - PrivateTmp: children's /tmp is invisible to interactive shells.
+# - UMask 0077: files created by tools are 0600/0700 by default.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=%h -/mnt/expansion/muse
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target
