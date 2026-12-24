@@ -45,7 +45,7 @@ def main():
     for tool in ("host_overview", "unit_status", "unit_logs",
                  "docker_ps", "docker_logs", "docker_stats"):
         assert tool in client.ALLOWED_TOOLS, tool
-    assert len(client.ALLOWED_TOOLS) == 24, len(client.ALLOWED_TOOLS)
+    assert len(client.ALL_TOOLS) == 36, len(client.ALL_TOOLS)
 
     class StubClient:
         def send(self, method, params):
@@ -66,6 +66,59 @@ def main():
     assert len(results) == 4
     assert "result" in results[0] and results[1]["error"] == "boom"
     assert results[2]["result"]["isError"] and "result" in results[3]
+    # R2: connector.json validation
+    import os
+    def write_config(doc):
+        f = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+        json.dump(doc, f); f.close(); return f.name
+    good = {"provider": "custom.vm_muse",
+            "endpoint": "https://vm-muse.tail1d4696.ts.net/mcp",
+            "tools": ["device_info", "exec_command"]}
+    cfg = client.load_connector_config(write_config(good))
+    assert cfg["tools"] == {"device_info", "exec_command"}
+    assert cfg["host"] == "vm-muse.tail1d4696.ts.net"
+    for bad in [
+            {**good, "extra": 1},
+            {**good, "provider": "vm_muse"},
+            {**good, "endpoint": "http://vm-muse.tail1d4696.ts.net/mcp"},
+            {**good, "endpoint": "https://evil.example.com/mcp"},
+            {**good, "endpoint": "https://vm-muse.tail1d4696.ts.net/other"},
+            {**good, "tools": []},
+            {**good, "tools": ["rm_rf"]},
+            {**good, "tools": ["device_info", "device_info"]},
+    ]:
+        try:
+            client.load_connector_config(write_config(bad))
+        except client.McpError:
+            pass
+        else:
+            raise AssertionError(f"bad config accepted: {bad}")
+    try:
+        client.load_connector_config("/nonexistent/connector.json")
+    except client.McpError:
+        pass
+    else:
+        raise AssertionError("missing config accepted")
+
+    # R2: image content saved to /tmp 0600, no base64 out;
+    # duplicate structured text dropped, differing text kept.
+    import base64 as b64
+    png = b"\x89PNG-fake"
+    result = {"content": [
+        {"type": "image", "data": b64.b64encode(png).decode(),
+         "mimeType": "image/png"},
+        {"type": "text", "text": json.dumps({"ok": True})},
+        {"type": "text", "text": "different"}],
+        "structuredContent": {"ok": True}}
+    shown = client.present_result(result)
+    assert b64.b64encode(png).decode() not in json.dumps(shown)
+    img = shown["content"][0]
+    assert img["type"] == "image" and img["bytes"] == len(png)
+    assert open(img["path"], "rb").read() == png
+    assert oct(os.stat(img["path"]).st_mode & 0o777) == "0o600"
+    os.unlink(img["path"])
+    texts = [c["text"] for c in shown["content"] if c["type"] == "text"]
+    assert texts == ["different"], texts
     print("batch client tests pass")
 
 

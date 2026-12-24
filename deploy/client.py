@@ -1,23 +1,29 @@
 #!/usr/bin/env python3
-"""CLI for the juju-muse MCP server (native tools on juju PC, WSL or Windows). Copy to ~/workspace/custom-connectors/custom.juju_muse/bin/client.py once the vault credential exists."""
+"""CLI for a remote-mcp instance (one client for every instance, R2).
+
+Installed by deploy/install_client.py into a connector directory:
+bin/client.py plus connector.json in the parent directory:
+{"provider": "custom.<name>", "endpoint":
+"https://<node>.tail1d4696.ts.net/mcp", "tools": [...]}.
+The tools list is the allowlist for that instance. Missing or
+invalid connector.json is an error, never a default."""
 
 import argparse
+import base64
 import json
 import os
 from pathlib import Path
+import secrets
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
 
-sys.path.insert(0, "/opt/muse/skills/custom-connector-setup/bin")
-from dynamic_credentials import DynamicCredentialError, add_surrogate_to_request
 
-
-PROVIDER = "custom.juju_muse"
 ACK_SUPPORTED = True  # server deployed 2026-12-18
-ENDPOINT = "https://juju-muse.tail1d4696.ts.net/mcp"
-ALLOWED_TOOLS: set[str] = {
+# Every tool remote-mcp can serve; an instance's connector.json
+# tools list (the allowlist) must be a subset.
+ALL_TOOLS: set[str] = {
     "exec_command",
     "write_stdin",
     "list_processes",
@@ -55,11 +61,71 @@ ALLOWED_TOOLS: set[str] = {
     "journal_search",
     "wait_for",
 }
+ALLOWED_TOOLS = ALL_TOOLS  # replaced by config tools in main()
 PROTOCOLS = {"2025-11-25", "2025-06-18", "2025-03-26"}
+TAILNET_SUFFIX = ".tail1d4696.ts.net"
 
 
 class McpError(RuntimeError):
     """A transport or protocol failure with no automatic replay."""
+
+
+def _add_surrogate(request, provider, host):
+    # Imported lazily: only present on the Muse VM, so offline
+    # tests run anywhere (R2).
+    sys.path.insert(0, "/opt/muse/skills/custom-connector-setup/bin")
+    from dynamic_credentials import add_surrogate_to_request
+    add_surrogate_to_request(request, provider, allowed_hosts=[host])
+
+
+def connector_config_path():
+    env = os.environ.get("REMOTE_MCP_CONNECTOR_JSON")
+    if env:
+        return Path(env)
+    here = Path(__file__).resolve()
+    # Installed layout: <connector>/bin/client.py, config beside bin/.
+    return here.parent.parent / "connector.json"
+
+
+def load_connector_config(path=None):
+    path = Path(path) if path else connector_config_path()
+    try:
+        doc = json.loads(path.read_text())
+    except FileNotFoundError:
+        raise McpError(f"connector.json missing at {path}; "
+                       "run deploy/install_client.py") from None
+    except ValueError:
+        raise McpError(f"connector.json at {path} is not JSON") from None
+    if not isinstance(doc, dict) or set(doc) != {"provider",
+                                                 "endpoint", "tools"}:
+        raise McpError("connector.json must have exactly provider, "
+                       "endpoint, tools")
+    provider, endpoint, tools = doc["provider"], doc["endpoint"], doc["tools"]
+    if not isinstance(provider, str) or not provider.startswith("custom."):
+        raise McpError("connector.json provider must be custom.<name>")
+    parsed = urllib.parse.urlsplit(endpoint if isinstance(endpoint, str)
+                                   else "")
+    if (parsed.scheme != "https" or not parsed.hostname
+            or not parsed.hostname.endswith(TAILNET_SUFFIX)
+            or parsed.path != "/mcp" or parsed.username
+            or parsed.password or parsed.query or parsed.fragment
+            or parsed.port not in (None, 443)):
+        raise McpError("connector.json endpoint must be "
+                       "https://<node>" + TAILNET_SUFFIX + "/mcp")
+    if (not isinstance(tools, list) or not tools
+            or not all(isinstance(x, str) for x in tools)
+            or not set(tools) <= ALL_TOOLS
+            or len(set(tools)) != len(tools)):
+        raise McpError("connector.json tools must be a nonempty "
+                       "duplicate-free subset of ALL_TOOLS")
+    return {"provider": provider, "endpoint": endpoint,
+            "tools": set(tools), "host": parsed.hostname}
+
+
+def daemon_sock_path(config):
+    short = config["provider"].removeprefix("custom.").replace("_", "-")
+    return Path.home() / "workspace" / f".{short}-mcp.sock"
+
 
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -68,20 +134,11 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class Client:
-    def __init__(self):
-        endpoint = urllib.parse.urlsplit(ENDPOINT)
-        if (
-            not PROVIDER.startswith("custom.")
-            or endpoint.scheme != "https"
-            or not endpoint.hostname
-            or endpoint.username
-            or endpoint.password
-            or endpoint.query
-            or endpoint.fragment
-            or endpoint.port not in (None, 443)
-        ):
-            raise McpError("Configure a registered provider and its fixed HTTPS endpoint")
-        self.host = endpoint.hostname
+    def __init__(self, config=None):
+        self.config = config or load_connector_config()
+        self.endpoint = self.config["endpoint"]
+        self.provider = self.config["provider"]
+        self.host = self.config["host"]
         proxy = os.environ["HTTPS_PROXY"].rsplit(":", 1)[0] + ":3130"
         self.opener = urllib.request.build_opener(NoRedirect(), urllib.request.ProxyHandler({"https": proxy}))
         self.session = None
@@ -102,8 +159,8 @@ class Client:
         }
         if self.session:
             headers["Mcp-Session-Id"] = self.session
-        request = urllib.request.Request(ENDPOINT, data=encoded, headers=headers, method="POST")
-        add_surrogate_to_request(request, PROVIDER, allowed_hosts=[self.host])
+        request = urllib.request.Request(self.endpoint, data=encoded, headers=headers, method="POST")
+        _add_surrogate(request, self.provider, self.host)
         try:
             with self.opener.open(request, timeout=45) as response:
                 if session := response.headers.get("Mcp-Session-Id"):
@@ -160,11 +217,11 @@ class Client:
     def close(self):
         if not self.session:
             return
-        request = urllib.request.Request(ENDPOINT, method="DELETE", headers={
+        request = urllib.request.Request(self.endpoint, method="DELETE", headers={
             "MCP-Protocol-Version": self.protocol,
             "Mcp-Session-Id": self.session,
         })
-        add_surrogate_to_request(request, PROVIDER, allowed_hosts=[self.host])
+        _add_surrogate(request, self.provider, self.host)
         try:
             with self.opener.open(request, timeout=15):
                 pass
@@ -219,6 +276,50 @@ def slim_ack(result):
     return ack
 
 
+_IMAGE_EXT = {"image/png": ".png", "image/jpeg": ".jpg",
+              "image/gif": ".gif", "image/webp": ".webp"}
+
+
+def present_result(result):
+    """Shape a tool result for the agent (R2): image content is
+    saved to /tmp (0600, O_EXCL) and replaced by its path -- base64
+    in stdout would land ~133k chars of text in context per 100KB
+    image. A text item duplicating structuredContent is dropped
+    (the server sends both; that doubles context)."""
+    if not isinstance(result, dict):
+        return result
+    content = result.get("content")
+    if not isinstance(content, list):
+        return result
+    structured = result.get("structuredContent")
+    out = []
+    for item in content:
+        if not isinstance(item, dict):
+            out.append(item); continue
+        if item.get("type") == "image" and isinstance(
+                item.get("data"), str):
+            mime = item.get("mimeType", "image/png")
+            data = base64.b64decode(item["data"])
+            path = Path("/tmp") / (
+                f"remote-mcp-{secrets.token_hex(8)}"
+                f"{_IMAGE_EXT.get(mime, '.img')}")
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                         0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
+            out.append({"type": "image", "path": str(path),
+                        "mimeType": mime, "bytes": len(data)})
+            continue
+        if item.get("type") == "text" and structured is not None:
+            try:
+                if json.loads(item.get("text", "")) == structured:
+                    continue
+            except ValueError:
+                pass
+        out.append(item)
+    return {**result, "content": out}
+
+
 def load_calls(path):
     """Read and validate a batch calls file before connecting.
 
@@ -267,7 +368,7 @@ def run_batch(client, calls):
 # One long-lived process holds the MCP session so interactive calls skip
 # initialize/close (~6s on a slow path). CLI talks to it over a Unix
 # socket in the workspace; if no daemon answers, calls go direct.
-DAEMON_SOCK = Path.home() / "workspace" / ".juju-muse-mcp.sock"
+DAEMON_SOCK = None  # set from connector.json in main()
 
 
 def daemon_request(payload, timeout=120):
@@ -314,13 +415,13 @@ def ensure_daemon(wait_seconds=30):
     return False
 
 
-def serve_daemon(idle_seconds=4 * 3600):
+def serve_daemon(config, idle_seconds=4 * 3600):
     """Hold one MCP session; serve calls until idle timeout or stop."""
     import socket
     import threading
     import time
 
-    client = Client()
+    client = Client(config)
     client.initialize()
     if DAEMON_SOCK.exists():
         DAEMON_SOCK.unlink()
@@ -428,6 +529,10 @@ def main():
     calls_src.add_argument("--calls-file", type=Path)
     calls_src.add_argument("--calls-stdin", action="store_true")
     args = parser.parse_args()
+    config = load_connector_config()
+    global ALLOWED_TOOLS, DAEMON_SOCK
+    ALLOWED_TOOLS = config["tools"]
+    DAEMON_SOCK = daemon_sock_path(config)
     arguments = None
     calls = None
     if args.command == "call-tool":
@@ -443,7 +548,7 @@ def main():
         except ValueError as error:
             parser.error(str(error))
     if args.command == "serve":
-        return serve_daemon()
+        return serve_daemon(config)
     if args.command == "daemon-status":
         print(json.dumps(daemon_request({"command": "status"}, timeout=5)
                          or {"ok": False, "running": False}))
@@ -465,23 +570,28 @@ def main():
             if "error" in reply:
                 print(f"error: {reply['error']}", file=sys.stderr)
                 return 1
-            out = slim_ack(reply["result"]) if args.ack else reply["result"]
+            shown = present_result(reply["result"])
+            out = slim_ack(shown) if args.ack else shown
             print(json.dumps(out, ensure_ascii=False))
             return 1 if reply["result"].get("isError") else 0
-    client = Client()
+    client = Client(config)
     try:
         client.initialize()
         if args.command == "list-tools":
             result = client.send("tools/list", {"cursor": args.cursor} if args.cursor else {})
         elif args.command == "batch":
             results, any_error = run_batch(client, calls)
+            for entry in results:
+                if "result" in entry:
+                    entry["result"] = present_result(entry["result"])
             print(json.dumps(results, ensure_ascii=False))
             return 1 if any_error else 0
         else:
             result = client.send("tools/call", {"name": args.name, "arguments": arguments})
     finally:
         client.close()
-    out = slim_ack(result) if getattr(args, "ack", False) else result
+    shown = present_result(result)
+    out = slim_ack(shown) if getattr(args, "ack", False) else shown
     print(json.dumps(out, ensure_ascii=False))
     return 1 if result.get("isError") else 0
 
@@ -489,6 +599,6 @@ def main():
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (McpError, DynamicCredentialError, ValueError, OSError) as error:
+    except (McpError, ValueError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
         raise SystemExit(1)
