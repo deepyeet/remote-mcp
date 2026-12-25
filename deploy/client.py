@@ -38,6 +38,10 @@ ALL_TOOLS: set[str] = {
     "read",
     "search",
     "code_search",
+    "lsp_status",
+    "lsp_diagnostics",
+    "lsp_navigate",
+    "lsp_rename",
     "write_file",
     "move_path",
     "apply_patch",
@@ -88,6 +92,9 @@ TOOL_TIMEOUTS = {
     "write_stdin": 55,      # 30s yield + 5s stdin wait + 15, floor 45
     "search": 45,           # 20s search budget + margin, floor 45
     "code_search": 45,      # 20s index build budget + margin, floor 45
+    "lsp_diagnostics": 75,  # 30s cold start + 20s diag budget + margin
+    "lsp_navigate": 75,     # 30s cold start + 30s request budget + margin
+    "lsp_rename": 75,       # 30s cold start + 30s request budget + margin
     "http_probe": 45,       # 30s timeout_ms cap + 15, floor 45
 }
 # Daemon layer: a caller may queue behind in-flight calls when
@@ -151,11 +158,14 @@ LONG_CALL_SECONDS = 10
 # Tools safe to run in parallel in one batch and to retry after a
 # lost reply: read-only with no side effects. Deliberately absent
 # although read-only: http_probe (a GET can have side effects),
-# view_image and wait_for. A Go consistency test requires every
-# entry to be ReadOnly in the server Tools() table.
+# view_image, wait_for, and lsp_diagnostics (an unfiltered check
+# advances server-side baseline state, so replaying a lost reply
+# would silently drop new=true flags). A Go consistency test requires
+# every entry to be ReadOnly in the server Tools() table.
 PARALLEL_SAFE_TOOLS = frozenset({
     "read", "read_multiple_files", "tail_file", "file_info",
     "directory_tree", "search", "code_search",
+    "lsp_status", "lsp_navigate",
     "git_status", "git_diff", "git_log", "git_show", "git_blame",
     "device_info", "host_overview", "gpu_status", "list_processes",
     "unit_status", "unit_logs", "journal_search",
@@ -1154,7 +1164,10 @@ def run_batch(client, calls, fail_fast=False, should_continue=None):
 # order and one failure does not hide the others; every U1A drop
 # rule still holds for work queued waiting for a lane.
 
-_LONG_TOOLS = frozenset({"wait_for", "docker_control", "unit_control"})
+_LONG_TOOLS = frozenset({
+    "wait_for", "docker_control", "unit_control",
+    "lsp_diagnostics", "lsp_navigate", "lsp_rename",
+})
 _YIELD_TOOLS = frozenset({"exec_command", "write_stdin"})
 
 
@@ -1171,9 +1184,10 @@ def _single_call_is_long(name, arguments):
 
 def is_long(payload):
     """True if a daemon payload counts against the long-lane cap:
-    wait_for/docker_control/unit_control, exec_command/write_stdin
-    yielding over LONG_CALL_SECONDS, or a batch containing one of
-    those or more than 8 calls."""
+    wait_for/docker_control/unit_control, lsp_diagnostics/lsp_navigate/
+    lsp_rename (30s cold start + 20-30s budget must not take the reserve
+    lane), exec_command/write_stdin yielding over LONG_CALL_SECONDS, or
+    a batch containing one of those or more than 8 calls."""
     if not isinstance(payload, dict):
         return False
     if payload.get("command") == "batch":

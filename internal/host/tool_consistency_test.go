@@ -135,6 +135,9 @@ func TestToolAllowlistConsistency(t *testing.T) {
 	if !strings.Contains(cli, `"atomic-edit"`) || !strings.Contains(cli, "do_atomic_edit") {
 		t.Error("CLI full-word atomic-edit subcommand not wired")
 	}
+	if !strings.Contains(cli, `"lsp"`) || !strings.Contains(cli, "do_lsp") {
+		t.Error("CLI lsp subcommand not wired")
+	}
 }
 
 // TestEveryToolDispatches catches a Tools() entry with no Runtime.Call
@@ -183,7 +186,7 @@ func TestToolAllowlistParallelSafeReadOnly(t *testing.T) {
 			t.Errorf("PARALLEL_SAFE_TOOLS %q is not ReadOnly in Tools()", name)
 		}
 	}
-	for _, excluded := range []string{"http_probe", "view_image", "wait_for"} {
+	for _, excluded := range []string{"http_probe", "view_image", "wait_for", "lsp_diagnostics"} {
 		if parallel[excluded] {
 			t.Errorf("%q must not be parallel-safe (read-only but not side-effect-free)", excluded)
 		}

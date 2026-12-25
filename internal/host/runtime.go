@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/deepyeet/remote-mcp/internal/codeidx"
+	"github.com/deepyeet/remote-mcp/internal/lsp"
 	"github.com/deepyeet/remote-mcp/internal/protocol"
 )
 
@@ -50,6 +51,7 @@ type Runtime struct {
 	disabled  map[string]bool
 	features  Features
 	codeIdx   *codeidx.Manager
+	lsp       *lsp.Manager
 }
 
 // SetDisabledTools removes tools from this instance server-side: they
@@ -135,11 +137,16 @@ func (r *Runtime) Close() error {
 		r.codeIdx.Close()
 		r.codeIdx = nil
 	}
+	lspMgr := r.lsp
+	r.lsp = nil
 	ss := make([]*session, 0, len(r.sessions))
 	for _, s := range r.sessions {
 		ss = append(ss, s)
 	}
 	r.mu.Unlock()
+	if lspMgr != nil {
+		lspMgr.Close()
+	}
 	for _, s := range ss {
 		s.stop("TERM", false)
 	}
@@ -362,6 +369,30 @@ func (r *Runtime) Call(ctx context.Context, principal, name string, raw json.Raw
 			return protocol.Result{}, err
 		}
 		return r.codeSearch(ctx, in)
+	case "lsp_status":
+		var in struct{}
+		if err := decodeArgs(raw, &in); err != nil {
+			return protocol.Result{}, err
+		}
+		return r.lspStatus(ctx)
+	case "lsp_diagnostics":
+		var in LSPDiagnosticsInput
+		if err := decodeArgs(raw, &in); err != nil {
+			return protocol.Result{}, err
+		}
+		return r.lspDiagnostics(ctx, in)
+	case "lsp_navigate":
+		var in LSPNavigateInput
+		if err := decodeArgs(raw, &in); err != nil {
+			return protocol.Result{}, err
+		}
+		return r.lspNavigate(ctx, in)
+	case "lsp_rename":
+		var in LSPRenameInput
+		if err := decodeArgs(raw, &in); err != nil {
+			return protocol.Result{}, err
+		}
+		return r.lspRename(ctx, in)
 	case "view_image":
 		var in ImageInput
 		if err := decodeArgs(raw, &in); err != nil {
@@ -677,7 +708,7 @@ func (r *Runtime) Tools() []protocol.Tool {
 	disabled := r.disabled
 	features := r.features
 	r.mu.Unlock()
-	if len(disabled) == 0 && features.CodeIndex {
+	if len(disabled) == 0 && features.CodeIndex && features.LSP {
 		return Tools()
 	}
 	out := []protocol.Tool{}
@@ -686,6 +717,9 @@ func (r *Runtime) Tools() []protocol.Tool {
 			continue
 		}
 		if t.Name == "code_search" && !features.CodeIndex {
+			continue
+		}
+		if strings.HasPrefix(t.Name, "lsp_") && !features.LSP {
 			continue
 		}
 		out = append(out, t)
@@ -707,6 +741,10 @@ func Tools() []protocol.Tool {
 		{Name: "move_path", Description: "Rename a file, directory or symlink within one filesystem, like mv without copying: the entry keeps its inode, owner, mode and hard links, and a final symlink is renamed, not followed. Never replaces an existing destination unless overwrite=true, which replaces it atomically like rename(2); a directory can replace only an empty directory. Fails across filesystems instead of copying. Parent directories must exist.", InputSchema: obj(map[string]any{"from": str("Existing native path"), "to": str("New native path"), "cwd": str("Base for relative paths"), "overwrite": boolean("Atomically replace an existing destination")}, "from", "to")},
 		{Name: "search", Description: "Find files and search their contents without a shell; read-only. Without pattern, lists entries under path that match glob. With pattern (an RE2 regular expression, or a fixed string with literal), returns matching lines with line numbers, and with context_lines the lines around each match. Skips dot-named entries unless include_hidden; dependency and cache directories below path (node_modules, bower_components, __pycache__, Python virtual environments and CACHEDIR.TAG directories such as Rust target) unless include_dependencies, naming the ones skipped; binary files (NUL in the first 8 KiB) and files over 16 MiB, and does not follow symlinks. Results are bounded by max_results, max_bytes, 200000 visited entries and 20 seconds, and report truncation and skip counts. Uses normal OS file permissions.", ReadOnly: true, InputSchema: obj(map[string]any{"path": str("File or directory to search; default the working directory"), "cwd": str("Base for relative paths"), "pattern": str("RE2 regular expression matched against each line; omit to list files"), "literal": boolean("Treat pattern as a fixed string"), "case_insensitive": boolean("Match pattern case-insensitively"), "glob": str("Only paths matching this glob: *.go matches base names at any depth; a glob containing / matches the relative path, and ** spans directories, e.g. internal/**/*_test.go"), "exclude": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 32, "description": "Globs to skip, e.g. node_modules or build/**; matching directories are not descended"}, "include_hidden": boolean("Include dot-named files and directories such as .github (and .git)"), "include_dependencies": boolean("Also descend dependency and cache directories that are skipped by default. Naming one as path searches it either way"), "context_lines": integer("With pattern, also return up to this many lines before and after each match as before/after arrays; default 0. Lines already returned for the previous match are not repeated, and after stops before the next match", 0, 10), "max_depth": integer("Maximum directory depth below path; default 64; 1 covers only direct entries", 1, 64), "max_results": integer("Maximum matches or entries; default 200", 1, 2000), "max_bytes": integer("Approximate result budget in bytes; default 65536", 1024, 1048576)})},
 		{Name: "code_search", Description: "Ranked multi-word code lookup inside a git repository, from an in-memory index refreshed on every call: BM25F over declarations (Go) or 40-line windows, symbol x4, path x3, body x1, test files x0.7. Query is words, not a pattern: identifiers match whole and by camelCase/snake_case parts, CJK text by character pairs. Returns repo_root, results (path, start_line, end_line, symbol, score, snippet), files_indexed, files_skipped, truncated, index_ms. Honours .gitignore; symlinks never followed; secret-named files and directories (.env*, *.env, *.pem, *.key, *credential*, *secret*, secrets/, credentials/, .netrc, ...) and binaries skipped and counted; nothing written to disk. Outside a git repository it errors: use search for exact text or regular expressions. Read-only; opt-in per instance (code_index.enabled).", ReadOnly: true, InputSchema: obj(map[string]any{"query": str("Words to rank by, 1-512 bytes, e.g. rollback concurrent write conflict"), "path": str("File or directory inside the repository to restrict to; default the working directory"), "cwd": str("Base for relative paths"), "glob": str("Only paths matching this glob: *.go matches base names at any depth; a glob containing / matches the relative path, and ** spans directories"), "max_results": integer("Maximum hits; default 10, maximum 50", 1, 50), "max_bytes": integer("Snippet byte budget across hits; default 16384, maximum 65536", 1024, 65536)}, "query")},
+		{Name: "lsp_status", Description: "Report configured language servers (path, present, usable, version once run, install command) and running/stopped instances (root, state, memory, memory_limit cgroup/watchdog, uptime, restarts, last 2 KiB of stderr). Starts and executes nothing. Read-only; opt-in per instance (lsp.enabled).", ReadOnly: true, InputSchema: obj(map[string]any{})},
+		{Name: "lsp_diagnostics", Description: "Pull diagnostics across every file of a language in a git repository under lsp.allowed_roots, git-dirty files first. The first complete unfiltered check sets a baseline; later checks mark items absent from the previous baseline with new=true. Limits: 2000 files and 20s, reporting complete=false if hit or if files changed mid-sync. Read-only; opt-in per instance (lsp.enabled).", ReadOnly: true, InputSchema: obj(map[string]any{"path": str("Repository directory or file; default cwd"), "cwd": str("Base for relative paths"), "language": map[string]any{"type": "string", "enum": []string{"go", "python", "typescript", "javascript"}, "description": "Language to check; auto-detected when unambiguous"}, "paths": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 64, "description": "Optional files or directories inside the repository to restrict results to; compares against baseline without replacing it"}, "severity": map[string]any{"type": "string", "enum": []string{"error", "warning", "info", "hint"}, "description": "Least severe level returned; default error"}, "max_results": integer("Maximum diagnostics returned; default 50, maximum 1000", 1, 1000)})},
+		{Name: "lsp_navigate", Description: "Navigate code in a git repository under lsp.allowed_roots using the language server: definition, references, hover, document symbols, or workspace_symbols. Locations include their source line text and mark targets outside the repository with outside_repo=true. Specify symbol (identifier text on line) or 1-based character column. Read-only; opt-in per instance (lsp.enabled).", ReadOnly: true, InputSchema: obj(map[string]any{"action": map[string]any{"type": "string", "enum": []string{"definition", "references", "hover", "symbols", "workspace_symbols"}, "description": "Navigation query kind"}, "path": str("Source file inside the repository (required except workspace_symbols)"), "line": integer("1-based line number (required for definition, references, hover)", 1, 10000000), "symbol": str("Identifier text on line; if it occurs more than once, the error lists 1-based character columns"), "column": integer("1-based character column (code points); disambiguates symbol or locates position directly", 1, 1000000), "query": str("Search string for workspace_symbols"), "language": map[string]any{"type": "string", "enum": []string{"go", "python", "typescript", "javascript"}, "description": "Language (derived from path extension when omitted)"}, "cwd": str("Base for relative paths"), "max_results": integer("Maximum locations or symbols; default 50, maximum 500", 1, 500)}, "action")},
+		{Name: "lsp_rename", Description: "Safely rename a symbol across a git repository under lsp.allowed_roots using the language server. Refuses resource operations, edits outside the repository or snapshot, symlinks, overlapping edits, and >200 files or >32 MiB. Commits through the hash-guarded multi-file commit engine (same result shape as atomic_edit with dry_run support and atomic_across_files=false), plus unrenamed_matches for whole-word uses of the old name in files the server did not edit (such as build-tag exclusions, comments, and strings). Opt-in per instance (lsp.enabled).", InputSchema: obj(map[string]any{"path": str("Source file inside the repository"), "line": integer("1-based line number", 1, 10000000), "symbol": str("Identifier text on line; required unless column is given"), "column": integer("1-based character column (code points)", 1, 1000000), "language": map[string]any{"type": "string", "enum": []string{"go", "python", "typescript", "javascript"}, "description": "Language (derived from path extension when omitted)"}, "new_name": str("Replacement identifier (non-empty, <=256 bytes, no whitespace, control chars or slashes)"), "dry_run": boolean("Plan and return diffs and unrenamed_matches without writing any file"), "cwd": str("Base for relative paths")}, "path", "line", "new_name")},
 		{Name: "view_image", Description: "Return a PNG/JPEG/GIF image as MCP image content. Maximum 2 MiB file and 40 million pixels; no resizing. Uses normal OS file permissions.", ReadOnly: true, InputSchema: obj(map[string]any{"path": str("Native image path"), "cwd": str("Base for relative paths")}, "path")},
 		{Name: "host_overview", Description: "One-call structured host snapshot, read-only and bounded: hostname/OS/arch, uptime, loadavg, memory, disk usage per real mount, failed systemd user units, top 5 processes by CPU (250ms sample) and by memory, listening TCP addresses (no process attribution), thermal zones. Partial failures appear in an errors field instead of failing the call.", ReadOnly: true, InputSchema: obj(map[string]any{})},
 		{Name: "unit_status", Description: "Status of one systemd --user unit via systemctl show: LoadState, ActiveState, SubState, Result, ExecMainPID, ExecMainStatus, NRestarts, ActiveEnterTimestamp, UnitFileState. Read-only; user units only, never system units.", ReadOnly: true, InputSchema: obj(map[string]any{"name": str("User unit name, e.g. remote-mcp.service")}, "name")},

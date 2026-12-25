@@ -13,8 +13,13 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/user"
+	"path/filepath"
 	"runtime"
 	"strings"
+	"time"
+
+	"github.com/deepyeet/remote-mcp/internal/lsp"
 )
 
 type Config struct {
@@ -39,6 +44,10 @@ type Config struct {
 	// means the tool is neither advertised nor callable; the index
 	// is memory-only and built per repository on first use.
 	CodeIndex CodeIndexConfig `json:"code_index,omitempty"`
+	// LSP gates the lsp_* tools (U4). Absent or disabled means the
+	// tools are neither advertised nor callable and no Manager is
+	// constructed.
+	LSP LSPConfig `json:"lsp,omitempty"`
 
 	tokenHash [sha256.Size]byte
 }
@@ -48,6 +57,31 @@ type Config struct {
 // cannot silently leave the feature off (or on).
 type CodeIndexConfig struct {
 	Enabled bool `json:"enabled"`
+}
+
+// LSPConfig is the lsp config block (PLAN2-OPUS 4.4).
+type LSPConfig struct {
+	Enabled            bool              `json:"enabled"`
+	AllowedRoots       []string          `json:"allowed_roots"`
+	MaxInstances       int               `json:"max_instances,omitempty"`
+	IdleTimeoutSeconds int               `json:"idle_timeout_seconds,omitempty"`
+	MaxRSSMB           int               `json:"max_rss_mb,omitempty"`
+	Servers            map[string]string `json:"servers,omitempty"`
+}
+
+// ToManagerConfig converts the validated config into an lsp.Config.
+func (c LSPConfig) ToManagerConfig() lsp.Config {
+	servers := make(map[string]string, len(c.Servers))
+	for k, v := range c.Servers {
+		servers[k] = v
+	}
+	return lsp.Config{
+		Roots:    append([]string(nil), c.AllowedRoots...),
+		Servers:  servers,
+		MaxInst:  c.MaxInstances,
+		Idle:     time.Duration(c.IdleTimeoutSeconds) * time.Second,
+		MaxRSSMB: c.MaxRSSMB,
+	}
 }
 
 func LoadConfig(path string) (*Config, error) {
@@ -100,7 +134,98 @@ func LoadConfig(path string) (*Config, error) {
 			return nil, fmt.Errorf("config: allowed_callers entry %q must be node:<name>, user:<login>, or tag:<tag>", c)
 		}
 	}
+	if err := validateLSPConfig(cfg.LSP); err != nil {
+		return nil, err
+	}
 	return &cfg, nil
+}
+
+func validateLSPConfig(c LSPConfig) error {
+	if c.MaxInstances != 0 && (c.MaxInstances < 1 || c.MaxInstances > 4) {
+		return errors.New("config: lsp.max_instances must be between 1 and 4")
+	}
+	if c.IdleTimeoutSeconds != 0 && (c.IdleTimeoutSeconds < 60 || c.IdleTimeoutSeconds > 3600) {
+		return errors.New("config: lsp.idle_timeout_seconds must be between 60 and 3600")
+	}
+	if c.MaxRSSMB != 0 && (c.MaxRSSMB < 256 || c.MaxRSSMB > 4096) {
+		return errors.New("config: lsp.max_rss_mb must be between 256 and 4096")
+	}
+	for lang, p := range c.Servers {
+		switch lang {
+		case "go", "python", "typescript":
+		default:
+			return fmt.Errorf("config: lsp.servers unknown language %q (allowed: go, python, typescript)", lang)
+		}
+		if p != "" && !filepath.IsAbs(p) {
+			return fmt.Errorf("config: lsp.servers.%s must be an absolute path", lang)
+		}
+		// Missing server binary is NOT a startup error (PLAN2-OPUS 4.4);
+		// lsp_status reports it.
+	}
+	if c.Enabled && len(c.AllowedRoots) == 0 {
+		return errors.New("config: lsp.allowed_roots must not be empty when lsp.enabled is true")
+	}
+	home := configUserHome()
+	resolvedHome := ""
+	if home != "" {
+		if rh, err := filepath.EvalSymlinks(home); err == nil {
+			resolvedHome = filepath.Clean(rh)
+		}
+	}
+	isHome := func(p string) bool {
+		if home == "" {
+			return false
+		}
+		cp := filepath.Clean(p)
+		return cp == filepath.Clean(home) || (resolvedHome != "" && cp == resolvedHome)
+	}
+	isFSRoot := func(p string) bool {
+		cp := filepath.Clean(p)
+		return cp == filepath.Dir(cp)
+	}
+	for _, r := range c.AllowedRoots {
+		if r == "" {
+			return errors.New("config: lsp.allowed_roots contains an empty entry")
+		}
+		if !filepath.IsAbs(r) {
+			return fmt.Errorf("config: lsp.allowed_roots entry %q must be an absolute path", r)
+		}
+		if isFSRoot(r) {
+			return fmt.Errorf("config: lsp.allowed_roots entry %q cannot be the filesystem root", r)
+		}
+		if isHome(r) {
+			return fmt.Errorf("config: lsp.allowed_roots entry %q cannot be the home directory itself", r)
+		}
+		resolved, err := filepath.EvalSymlinks(r)
+		if err != nil {
+			return fmt.Errorf("config: lsp.allowed_roots entry %q cannot be resolved: %w", r, err)
+		}
+		resolved = filepath.Clean(resolved)
+		info, err := os.Stat(resolved)
+		if err != nil {
+			return fmt.Errorf("config: lsp.allowed_roots entry %q: %w", r, err)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("config: lsp.allowed_roots entry %q is not a directory", r)
+		}
+		if isFSRoot(resolved) {
+			return fmt.Errorf("config: lsp.allowed_roots entry %q resolves to the filesystem root", r)
+		}
+		if isHome(resolved) {
+			return fmt.Errorf("config: lsp.allowed_roots entry %q resolves to the home directory itself", r)
+		}
+	}
+	return nil
+}
+
+func configUserHome() string {
+	if h, err := os.UserHomeDir(); err == nil && h != "" {
+		return h
+	}
+	if u, err := user.Current(); err == nil {
+		return u.HomeDir
+	}
+	return ""
 }
 
 // CheckToken reports whether the presented bearer token matches the

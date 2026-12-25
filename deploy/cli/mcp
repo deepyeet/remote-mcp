@@ -27,6 +27,11 @@
                           ranked code lookup in the cwd/@repo git
                           repository (code_search; opt-in per
                           instance); exit 1 no hits.
+  vm lsp status|diagnostics [--warnings]|definition|references|hover
+         <path:line> <symbol>|symbols <path>|find <query>|
+         rename <path:line> <old> <new> [--dry-run]
+                          language-server tools (opt-in per instance);
+                          diagnostics exit 1 errors, 3 incomplete.
   vm git [status|log [N] [ref] [-f FILE]|diff [-S] [--stat] [ref]
          [-- FILE]|show <ref> [--stat]|blame <file[:a-b]>]
                           structured git (aliases: g s|l|d).
@@ -86,7 +91,7 @@ OLD_MARKS = ("@@@OLD@@@", "<<<OLD")
 NEW_MARKS = ("@@@NEW@@@", ">>>NEW")
 KNOWN = {"x", "r", "s", "e", "w", "wf", "w!", "wa", "w+", "p", "tools",
          "img", "repos", "g", "b", "wait", "bridge", "atomic-edit",
-         "attach", "code-search"}
+         "attach", "code-search", "lsp"}
 # vm exec / vm attach. The first exec wait is short so a long command shows
 # its resume line early; later polls wait long and coalesce output.
 FIRST_WAIT_MS = 10000
@@ -146,6 +151,16 @@ SUBHELP = {
                    "multi-word lookup (code_search) in the git "
                    "repository at the cwd/@repo; words are ranked, "
                    "not a pattern; exit 1 no hits",
+    "lsp": "lsp status\n"
+           "  lsp diagnostics [--warnings|--info|--hint] [--lang LANG] "
+           "[-n N] [paths...]\n"
+           "    exit 1 if errors, 3 if incomplete\n"
+           "  lsp definition|references|hover <path:line> <symbol> "
+           "[--col N] [--lang LANG]\n"
+           "  lsp symbols <path> [--lang LANG] [-n N]\n"
+           "  lsp find <query...> [--lang LANG] [-n N]\n"
+           "  lsp rename <path:line> <old> <new> [--dry-run] [--col N] "
+           "[--lang LANG]",
     "img": "image <remote-path> (alias img)  prints [host] /tmp/remote-mcp-*.ext "
            "(WxH, N bytes); -q prints path only",
     "repos": "repos list | repos sync [path...] | repos add <name> <path> "
@@ -775,6 +790,309 @@ def do_code_search(ctx, rest):
     return 0
 
 
+def _parse_path_line(spec, usage):
+    """Parse path:line or path:line:col -> (path, line, col_or_None)."""
+    parts = spec.rsplit(":", 2)
+    if len(parts) == 3 and parts[1].isdigit() and parts[2].isdigit():
+        path, line, col = parts[0], int(parts[1]), int(parts[2])
+        if path and line >= 1 and col >= 1:
+            return path, line, col
+    parts2 = spec.rsplit(":", 1)
+    if len(parts2) == 2 and parts2[1].isdigit():
+        path, line = parts2[0], int(parts2[1])
+        if path and line >= 1:
+            return path, line, None
+    die(f"{usage}: expected <path:line> (got {spec!r})")
+
+
+def do_lsp(ctx, rest):
+    if not rest:
+        die("lsp: subcommand required (status|diagnostics|definition|"
+            "references|hover|symbols|find|rename)")
+    sub, tail = rest[0], rest[1:]
+
+    if sub == "status":
+        if tail:
+            die("lsp status: takes no arguments")
+        sc, _ = call(ctx, "lsp_status", {})
+        enabled = sc.get("enabled", False)
+        cfg_err = sc.get("config_error")
+        header = (f"lsp enabled={enabled} max_instances={sc.get('max_instances')} "
+                  f"idle={sc.get('idle_timeout_seconds')}s "
+                  f"max_rss={sc.get('max_rss_mb')}MB")
+        if cfg_err:
+            header += f" config_error={cfg_err}"
+        print(header)
+        for lang in sc.get("languages") or []:
+            ver = f" v={lang['version']}" if lang.get("version") else ""
+            prob = f" ({lang['problem']})" if lang.get("problem") else ""
+            print(f"  {lang.get('language')}: present={lang.get('present')} "
+                  f"usable={lang.get('usable')}{ver}{prob} "
+                  f"path={lang.get('path') or '-'}")
+            if not lang.get("usable") and lang.get("install_command"):
+                print(f"    install: {lang['install_command']}")
+        for inst in sc.get("instances") or []:
+            rss_mb = (inst.get("memory_bytes") or 0) / (1024 * 1024)
+            reason = f" reason={inst['reason']}" if inst.get("reason") else ""
+            print(f"  instance {inst.get('language')} {inst.get('root')} "
+                  f"state={inst.get('state')} limit={inst.get('memory_limit') or '-'} "
+                  f"rss={rss_mb:.1f}MB up={inst.get('uptime_seconds', 0)}s "
+                  f"restarts={inst.get('restarts', 0)}{reason}")
+        return 0
+
+    if sub == "diagnostics":
+        args = {}
+        paths = []
+        i = 0
+        while i < len(tail):
+            tok = tail[i]
+            if tok == "--warnings":
+                args["severity"] = "warning"
+                i += 1
+            elif tok == "--info":
+                args["severity"] = "info"
+                i += 1
+            elif tok == "--hint":
+                args["severity"] = "hint"
+                i += 1
+            elif tok in ("--lang", "-l"):
+                if i + 1 >= len(tail):
+                    die(f"lsp diagnostics: {tok} needs a value")
+                args["language"] = tail[i + 1]
+                i += 2
+            elif tok == "-n":
+                if i + 1 >= len(tail):
+                    die("lsp diagnostics: -n needs an integer")
+                args["max_results"] = _int_flag("lsp diagnostics -n", tail[i + 1])
+                i += 2
+            elif tok == "--":
+                paths.extend(tail[i + 1:])
+                break
+            elif tok.startswith("-"):
+                die(f"lsp diagnostics: unknown flag {tok!r}")
+            else:
+                paths.append(tok)
+                i += 1
+        if paths:
+            args["paths"] = paths
+        sc, _ = call(ctx, "lsp_diagnostics", args)
+        diags = sc.get("diagnostics") or []
+        for d in diags:
+            tag = " [new]" if d.get("new") else ""
+            code_s = f" [{d['code']}]" if d.get("code") else ""
+            print(f"{d.get('path')}:{d.get('line')}:{d.get('column')} "
+                  f"{d.get('severity')}{tag}{code_s}: {d.get('message')}")
+            if d.get("text"):
+                print(f"  {d['text']}")
+        totals = sc.get("totals") or {}
+        complete = bool(sc.get("complete", False))
+        flags = []
+        if sc.get("baseline"):
+            flags.append("baseline")
+        if sc.get("truncated"):
+            flags.append("truncated")
+        if not complete:
+            flags.append("incomplete")
+        suffix = f" ({', '.join(flags)})" if flags else ""
+        print(f"lsp diagnostics ({sc.get('language')}): "
+              f"errors={totals.get('errors', 0)} "
+              f"warnings={totals.get('warnings', 0)} "
+              f"new={totals.get('new', 0)} "
+              f"checked={sc.get('files_checked', 0)}/{sc.get('files_total', 0)}"
+              f"{suffix}")
+        if not complete:
+            print("lsp diagnostics: incomplete check (hit file/time limit or "
+                  "files changed during sync)", file=sys.stderr)
+        if totals.get("errors", 0) > 0:
+            return 1
+        if not complete:
+            return 3
+        return 0
+
+    if sub in ("definition", "references", "hover"):
+        args = {"action": sub}
+        pos = []
+        i = 0
+        while i < len(tail):
+            tok = tail[i]
+            if tok in ("--lang", "-l"):
+                if i + 1 >= len(tail):
+                    die(f"lsp {sub}: {tok} needs a value")
+                args["language"] = tail[i + 1]
+                i += 2
+            elif tok == "--col":
+                if i + 1 >= len(tail):
+                    die(f"lsp {sub}: --col needs an integer")
+                args["column"] = _int_flag(f"lsp {sub} --col", tail[i + 1])
+                i += 2
+            elif tok == "-n" and sub != "hover":
+                if i + 1 >= len(tail):
+                    die(f"lsp {sub}: -n needs an integer")
+                args["max_results"] = _int_flag(f"lsp {sub} -n", tail[i + 1])
+                i += 2
+            elif tok.startswith("-"):
+                die(f"lsp {sub}: unknown flag {tok!r}")
+            else:
+                pos.append(tok)
+                i += 1
+        if len(pos) < 1 or len(pos) > 2:
+            die(f"lsp {sub}: <path:line> <symbol> [--col N] [--lang LANG]")
+        path, line, col = _parse_path_line(pos[0], f"lsp {sub}")
+        args["path"] = path
+        args["line"] = line
+        if col is not None and "column" not in args:
+            args["column"] = col
+        if len(pos) == 2:
+            args["symbol"] = pos[1]
+        elif "column" not in args:
+            die(f"lsp {sub}: <path:line> <symbol> (or pass --col N / path:line:col)")
+        sc, _ = call(ctx, "lsp_navigate", args)
+        if sub == "hover":
+            if sc.get("hover"):
+                print(sc["hover"])
+            if sc.get("hover_truncated"):
+                print("lsp hover: truncated at 8 KiB", file=sys.stderr)
+            return 0
+        locs = sc.get("locations") or []
+        for loc in locs:
+            out_tag = " [outside_repo]" if loc.get("outside_repo") else ""
+            text = f"  {loc['text']}" if loc.get("text") else ""
+            print(f"{loc.get('path')}:{loc.get('line')}:{loc.get('column')}"
+                  f"{out_tag}{text}")
+        if sc.get("truncated"):
+            print(f"lsp {sub}: truncated (total {sc.get('total')})",
+                  file=sys.stderr)
+        return 0
+
+    if sub == "symbols":
+        args = {"action": "symbols"}
+        pos = []
+        i = 0
+        while i < len(tail):
+            tok = tail[i]
+            if tok in ("--lang", "-l"):
+                if i + 1 >= len(tail):
+                    die("lsp symbols: --lang needs a value")
+                args["language"] = tail[i + 1]
+                i += 2
+            elif tok == "-n":
+                if i + 1 >= len(tail):
+                    die("lsp symbols: -n needs an integer")
+                args["max_results"] = _int_flag("lsp symbols -n", tail[i + 1])
+                i += 2
+            elif tok.startswith("-"):
+                die(f"lsp symbols: unknown flag {tok!r}")
+            else:
+                pos.append(tok)
+                i += 1
+        if len(pos) != 1:
+            die("lsp symbols: <path> [--lang LANG] [-n N]")
+        args["path"] = pos[0]
+        sc, _ = call(ctx, "lsp_navigate", args)
+        for sym in sc.get("symbols") or []:
+            indent = "  " * int(sym.get("depth") or 0)
+            print(f"{indent}{sym.get('kind')} {sym.get('name')} "
+                  f"{sym.get('path')}:{sym.get('line')}:{sym.get('column')}")
+        if sc.get("truncated"):
+            print(f"lsp symbols: truncated (total {sc.get('total')})",
+                  file=sys.stderr)
+        return 0
+
+    if sub == "find":
+        args = {"action": "workspace_symbols"}
+        words = []
+        i = 0
+        while i < len(tail):
+            tok = tail[i]
+            if tok in ("--lang", "-l"):
+                if i + 1 >= len(tail):
+                    die("lsp find: --lang needs a value")
+                args["language"] = tail[i + 1]
+                i += 2
+            elif tok == "-n":
+                if i + 1 >= len(tail):
+                    die("lsp find: -n needs an integer")
+                args["max_results"] = _int_flag("lsp find -n", tail[i + 1])
+                i += 2
+            elif tok == "--":
+                words.extend(tail[i + 1:])
+                break
+            elif tok.startswith("-"):
+                die(f"lsp find: unknown flag {tok!r}")
+            else:
+                words.append(tok)
+                i += 1
+        if not words:
+            die("lsp find: <query> [--lang LANG] [-n N]")
+        args["query"] = " ".join(words)
+        sc, _ = call(ctx, "lsp_navigate", args)
+        for sym in sc.get("symbols") or []:
+            cont = f" ({sym['container']})" if sym.get("container") else ""
+            out_tag = " [outside_repo]" if sym.get("outside_repo") else ""
+            print(f"{sym.get('kind')} {sym.get('name')}{cont} "
+                  f"{sym.get('path')}:{sym.get('line')}:{sym.get('column')}"
+                  f"{out_tag}")
+        if sc.get("truncated"):
+            print(f"lsp find: truncated (total {sc.get('total')})",
+                  file=sys.stderr)
+        return 0
+
+    if sub == "rename":
+        args = {}
+        pos = []
+        i = 0
+        while i < len(tail):
+            tok = tail[i]
+            if tok == "--dry-run":
+                args["dry_run"] = True
+                i += 1
+            elif tok in ("--lang", "-l"):
+                if i + 1 >= len(tail):
+                    die("lsp rename: --lang needs a value")
+                args["language"] = tail[i + 1]
+                i += 2
+            elif tok == "--col":
+                if i + 1 >= len(tail):
+                    die("lsp rename: --col needs an integer")
+                args["column"] = _int_flag("lsp rename --col", tail[i + 1])
+                i += 2
+            elif tok.startswith("-"):
+                die(f"lsp rename: unknown flag {tok!r}")
+            else:
+                pos.append(tok)
+                i += 1
+        if len(pos) != 3:
+            die("lsp rename: <path:line> <old> <new> [--dry-run] [--col N] [--lang LANG]")
+        path, line, col = _parse_path_line(pos[0], "lsp rename")
+        args["path"] = path
+        args["line"] = line
+        if col is not None and "column" not in args:
+            args["column"] = col
+        args["symbol"] = pos[1]
+        args["new_name"] = pos[2]
+        sc, _ = call(ctx, "lsp_rename", args)
+        for f in sc.get("files") or []:
+            print(f"{f.get('status')} {f.get('path')} "
+                  f"sha256={f.get('sha256')} "
+                  f"replacements={f.get('replacements')}")
+            if f.get("diff"):
+                sys.stdout.write(f["diff"])
+                if not f["diff"].endswith("\n"):
+                    print()
+        unrenamed = sc.get("unrenamed_matches") or []
+        if unrenamed:
+            print(f"warning: {len(unrenamed)} unrenamed match(es) in files "
+                  "the language server did not edit (e.g. build tags, "
+                  "comments, strings):", file=sys.stderr)
+            for m in unrenamed:
+                print(f"  {m.get('path')}:{m.get('line')} "
+                      f"({m.get('count')}x)", file=sys.stderr)
+        return 0
+
+    die(f"lsp: unknown subcommand {sub!r} (status|diagnostics|definition|"
+        "references|hover|symbols|find|rename)")
+
+
 def do_tools(ctx):
     try:
         proc = subprocess.run([sys.executable, client_path(ctx.host),
@@ -1028,6 +1346,8 @@ def main(argv):
         return do_atomic_edit(ctx, rest)
     if cmd == "code-search":
         return do_code_search(ctx, rest)
+    if cmd == "lsp":
+        return do_lsp(ctx, rest)
     if cmd == "img":
         return do_img(ctx, rest)
     if cmd == "repos":

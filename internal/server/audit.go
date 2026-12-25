@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Audit appends JSONL records. A nil *Audit is a no-op sink (stderr only
@@ -97,9 +98,15 @@ func SummarizeArgs(tool string, raw json.RawMessage) map[string]any {
 			out[k] = summarizeAtomicFiles(v)
 			continue
 		}
-		if tool == "atomic_edit" && k == "dry_run" {
+		if (tool == "atomic_edit" || tool == "lsp_rename") && k == "dry_run" {
 			if b, ok := v.(bool); ok {
 				out[k] = b
+				continue
+			}
+		}
+		if isLSPTool(tool) {
+			if sum, ok := summarizeLSPArg(tool, k, v); ok {
+				out[k] = sum
 				continue
 			}
 		}
@@ -151,4 +158,58 @@ func summarizeAtomicFiles(v any) map[string]any {
 	return map[string]any{
 		"count": len(files), "paths": paths, "edit_count": editCount,
 	}
+}
+
+func isLSPTool(tool string) bool {
+	switch tool {
+	case "lsp_status", "lsp_diagnostics", "lsp_navigate", "lsp_rename":
+		return true
+	}
+	return false
+}
+
+// truncateUTF8 cuts s to at most maxBytes on a UTF-8 rune boundary,
+// appending "…" when truncated.
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := 0
+	for cut < len(s) {
+		_, size := utf8.DecodeRuneInString(s[cut:])
+		if cut+size > maxBytes {
+			break
+		}
+		cut += size
+	}
+	return s[:cut] + "…"
+}
+
+// summarizeLSPArg allows only path/cwd (via keep), language, action,
+// severity, numeric line/column, and capped paths lists for LSP tools.
+// query, symbol, new_name and any other argument stay redacted.
+func summarizeLSPArg(tool, k string, v any) (any, bool) {
+	switch k {
+	case "language", "action", "severity":
+		if s, ok := v.(string); ok {
+			return truncateUTF8(s, 40), true
+		}
+	case "line", "column":
+		if n, ok := v.(float64); ok {
+			return n, true
+		}
+	case "paths":
+		if tool == "lsp_diagnostics" {
+			if arr, ok := v.([]any); ok {
+				paths := make([]string, 0, min(len(arr), 32))
+				for _, item := range arr {
+					if s, ok := item.(string); ok && len(paths) < 32 {
+						paths = append(paths, truncateUTF8(s, 200))
+					}
+				}
+				return map[string]any{"count": len(arr), "paths": paths}, true
+			}
+		}
+	}
+	return nil, false
 }

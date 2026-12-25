@@ -30,8 +30,15 @@ func callJSON(t *testing.T, r *Runtime, name string, args map[string]any) map[st
 }
 
 func TestTools2CountAndDisabled(t *testing.T) {
-	if got := len(Tools()); got != 38 {
-		t.Fatalf("tool count = %d, want 38", got)
+	all := Tools()
+	optIn := 0
+	for _, tool := range all {
+		if tool.Name == "code_search" || strings.HasPrefix(tool.Name, "lsp_") {
+			optIn++
+		}
+	}
+	if got := len(all); got != 42 || optIn != 5 {
+		t.Fatalf("tool count = %d (opt-in = %d), want 42 (5 opt-in)", got, optIn)
 	}
 	r, err := New()
 	if err != nil {
@@ -44,10 +51,10 @@ func TestTools2CountAndDisabled(t *testing.T) {
 	if err := r.SetDisabledTools([]string{"unit_control", "docker_control"}); err != nil {
 		t.Fatal(err)
 	}
-	// 38 total, minus code_search (feature off by default), minus
-	// the two disabled above.
-	if got := len(r.Tools()); got != 35 {
-		t.Fatalf("advertised = %d, want 35", got)
+	// Total minus opt-in features (off by default) minus the two disabled above.
+	wantAdvertised := len(all) - optIn - 2
+	if got := len(r.Tools()); got != wantAdvertised {
+		t.Fatalf("advertised = %d, want %d", got, wantAdvertised)
 	}
 	raw, _ := json.Marshal(map[string]any{"name": "x.service", "action": "restart"})
 	if _, err := r.Call(context.Background(), "test", "unit_control", raw); err == nil ||

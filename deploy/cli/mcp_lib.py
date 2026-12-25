@@ -16,10 +16,11 @@ from dataclasses import dataclass, field
 HOSTS = {"vm": "custom.juju_vm_mcp", "pi": "custom.pi_muse"}
 HOST_LABEL = {"vm": "juju-vm", "pi": "pi"}
 HOST_HOME = "/home/muse"
-# Exact 22 server tools accepting cwd (internal/host/runtime.go).
+# Exact server tools accepting cwd (internal/host/runtime.go).
 CWD_TOOLS = frozenset({
     "exec_command", "read", "write_file", "apply_patch", "move_path",
-    "search", "code_search", "view_image", "edit_block", "atomic_edit",
+    "search", "code_search", "lsp_diagnostics", "lsp_navigate", "lsp_rename",
+    "view_image", "edit_block", "atomic_edit",
     "read_multiple_files",
     "tail_file", "git_status", "git_diff", "git_log", "git_show",
     "git_blame", "file_info", "directory_tree", "copy_path",
@@ -316,6 +317,9 @@ TOOL_TIMEOUTS = {
     "write_stdin": 55,
     "search": 45,
     "code_search": 45,
+    "lsp_diagnostics": 75,
+    "lsp_navigate": 75,
+    "lsp_rename": 75,
     "http_probe": 45,
 }
 DAEMON_QUEUE_ALLOWANCE = 180

@@ -477,6 +477,10 @@ class TestIsLongAndEnv(unittest.TestCase):
         self.assertTrue(client.is_long({"name": "wait_for"}))
         self.assertTrue(client.is_long({"name": "docker_control"}))
         self.assertTrue(client.is_long({"name": "unit_control"}))
+        self.assertTrue(client.is_long({"name": "lsp_diagnostics"}))
+        self.assertTrue(client.is_long({"name": "lsp_navigate"}))
+        self.assertTrue(client.is_long({"name": "lsp_rename"}))
+        self.assertFalse(client.is_long({"name": "lsp_status"}))
         self.assertTrue(client.is_long(
             {"name": "exec_command",
              "arguments": {"yield_time_ms": 10001}}))
@@ -514,8 +518,11 @@ class TestIsLongAndEnv(unittest.TestCase):
         self.assertEqual(
             client.lane_count_from_env({"MCP_LANES": "x"}), 4)
         self.assertEqual(client.DAEMON_PROTOCOL_VERSION, 3)
-        for excluded in ("http_probe", "view_image", "wait_for"):
+        for excluded in ("http_probe", "view_image", "wait_for",
+                         "lsp_diagnostics", "lsp_rename"):
             self.assertNotIn(excluded, client.PARALLEL_SAFE_TOOLS)
+        for included in ("lsp_status", "lsp_navigate"):
+            self.assertIn(included, client.PARALLEL_SAFE_TOOLS)
 
 
 def make_headers(pairs):

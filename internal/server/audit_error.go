@@ -191,6 +191,13 @@ var auditErrorClassPrefixes = []auditErrorClassRule{
 		"max_bytes_per_file must be between ", "max_depth must be between ", "max_results must be between ",
 		"query must be between ", "query has no usable tokens",
 		"glob must be at most ", "code_search needs a git repository",
+		"lsp_diagnostics requires a git repository",
+		"lsp_navigate requires a git repository",
+		"lsp_rename requires a git repository",
+		"invalid navigate action ", "invalid severity ",
+		"unknown language ", "new_name must ",
+		"workspace_symbols requires language",
+		"paths entries must not be empty",
 		"max_entries must be between ", "timeout_ms must be between ",
 		"timeout_seconds must be between ", "port must be between ",
 		"pattern must be at most ", "file_pattern must be at most ",
@@ -210,6 +217,7 @@ var auditErrorClassPrefixes = []auditErrorClassRule{
 	}},
 	{"permission", []string{
 		"refusing to ", "a nonempty authenticated principal is required",
+		"repository root ", "lsp is disabled:",
 	}},
 	{"timeout", []string{
 		"context deadline exceeded", "code index build exceeded ",
@@ -224,5 +232,6 @@ var auditErrorClassPrefixes = []auditErrorClassRule{
 		"idempotency record capacity reached",
 		"earlier stdin input is still waiting",
 		"request_id already executed", "request_id was already used",
+		"all ",
 	}},
 }

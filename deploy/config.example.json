@@ -1,1 +1,22 @@
-{"allowed_callers":["node:REPLACE_WITH_MUSE_VM_MAGICDNS_NAME"],"audit_log":"/home/muse/.local/state/remote-mcp/audit.jsonl","token_sha256":"REPLACE_WITH_64_HEX_CHARS_FROM_gen-token","code_index":{"enabled":false}}
+{
+  "allowed_callers": [
+    "node:REPLACE_WITH_MUSE_VM_MAGICDNS_NAME"
+  ],
+  "audit_log": "/home/muse/.local/state/remote-mcp/audit.jsonl",
+  "token_sha256": "REPLACE_WITH_64_HEX_CHARS_FROM_gen-token",
+  "code_index": {
+    "enabled": false
+  },
+  "lsp": {
+    "enabled": false,
+    "allowed_roots": [],
+    "max_instances": 2,
+    "idle_timeout_seconds": 600,
+    "max_rss_mb": 1536,
+    "servers": {
+      "go": "/home/muse/.local/bin/gopls",
+      "python": "/home/muse/.local/lib/lsp/node_modules/.bin/basedpyright-langserver",
+      "typescript": "/home/muse/.local/lib/lsp/node_modules/.bin/tsc"
+    }
+  }
+}

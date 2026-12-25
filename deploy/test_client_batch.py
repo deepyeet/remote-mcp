@@ -43,9 +43,13 @@ def main():
     expect_value_error([{"name": "device_info", "extra": 1}], "extra key")
     expect_value_error([{"name": "device_info"}] * 65, "over cap")
     for tool in ("host_overview", "unit_status", "unit_logs",
-                 "docker_ps", "docker_logs", "docker_stats"):
+                 "docker_ps", "docker_logs", "docker_stats",
+                 "lsp_status", "lsp_diagnostics", "lsp_navigate", "lsp_rename"):
         assert tool in client.ALLOWED_TOOLS, tool
-    assert len(client.ALL_TOOLS) == 38, len(client.ALL_TOOLS)
+    with open(pathlib.Path(__file__).resolve().parent / "connector.example.json") as fh:
+        example_tools = set(json.load(fh)["tools"])
+    assert client.ALL_TOOLS == example_tools, (
+        len(client.ALL_TOOLS), len(example_tools))
 
     class StubClient:
         def send(self, method, params):

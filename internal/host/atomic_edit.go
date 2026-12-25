@@ -30,6 +30,12 @@ package host
 // Error strings never interpolate old_string/new_string or file
 // content: audit records carry the full error text, so content in an
 // error would be an audit leak.
+//
+// The engine is split in two. A plan is one validated file with its
+// prepared after-content: validateAtomicFile builds plans from
+// find/replace hunks (atomic_edit), planContent from bytes computed
+// elsewhere (lsp_rename). commitAtomicPlans stages, re-verifies,
+// renames, fsyncs and rolls back either kind.
 
 import (
 	"bytes"
@@ -73,6 +79,16 @@ const (
 	// Total diff bytes across all files in one result; each file's
 	// diff is additionally bounded by boundedDiff.
 	maxAtomicDiffBytes = 64 << 10
+
+	// Commit-engine limits. A rename touches more and larger files
+	// than a hand-written atomic_edit, so prepared contents get their
+	// own caps. maxCommitPlans bounds every commit;
+	// maxCommitAfterBytes bounds one prepared file, and the total
+	// after-content of a commit that holds any prepared plan.
+	// atomic_edit keeps its own, smaller per-file and file-count caps
+	// and no total cap.
+	maxCommitPlans      = 200
+	maxCommitAfterBytes = 32 << 20
 )
 
 // Fault-injection seams for tests; production code always uses the
@@ -115,6 +131,14 @@ type atomicPlan struct {
 	diff         string
 	diffTrunc    bool
 
+	// maxBytes is the per-file content cap the plan was validated
+	// against, also applied when re-reading it; 0 means
+	// maxAtomicFileBytes.
+	maxBytes int
+	// prepared marks a plan built by planContent; the commit-wide
+	// after-content cap applies when any plan is prepared.
+	prepared bool
+
 	newTmp  string // staged new content, "" once consumed/removed
 	origTmp string // staged original bytes, "" once consumed/removed
 	status  string
@@ -126,20 +150,45 @@ func contentSHA256(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// validateAtomicFile checks one file end to end and computes its
-// post-edit content. It writes nothing.
-func (r *Runtime) validateAtomicFile(in AtomicEditFile, cwd string) (*atomicPlan, error) {
-	want := strings.ToLower(in.ExpectedSHA256)
+// fileLimit is the per-file content cap for p.
+func (p *atomicPlan) fileLimit() int {
+	if p.maxBytes > 0 {
+		return p.maxBytes
+	}
+	return maxAtomicFileBytes
+}
+
+// atomicLimitName names a per-file cap in error text.
+func atomicLimitName(limit int) string {
+	if limit == maxAtomicFileBytes {
+		return "4 MiB atomic_edit"
+	}
+	return fmt.Sprintf("%d MiB commit", limit>>20)
+}
+
+// atomicTarget is an existing file that passed every on-disk check.
+type atomicTarget struct {
+	path       string
+	data       []byte
+	info       os.FileInfo
+	dev, ino   uint64
+	identityOK bool
+}
+
+// checkAtomicSHAFormat rejects a missing or malformed expected hash and
+// returns it lower-cased. name is the path as the caller wrote it.
+func checkAtomicSHAFormat(name, expected string) (string, error) {
+	want := strings.ToLower(expected)
 	if len(want) != 64 || strings.Trim(want, "0123456789abcdef") != "" {
-		return nil, fmt.Errorf("%s: expected_sha256 is required and must be 64 hexadecimal characters; read the file to get its current sha256", in.Path)
+		return "", fmt.Errorf("%s: expected_sha256 is required and must be 64 hexadecimal characters; read the file to get its current sha256", name)
 	}
-	if len(in.Edits) == 0 {
-		return nil, fmt.Errorf("%s: edits must contain at least one edit", in.Path)
-	}
-	path, err := r.path(in.Path, cwd)
-	if err != nil {
-		return nil, err
-	}
+	return want, nil
+}
+
+// readAtomicTarget reads an existing regular text file of at most limit
+// bytes, refusing symlinks, setuid/setgid bits, hard links and binary
+// content. path is already resolved by r.path. It writes nothing.
+func readAtomicTarget(path string, limit int) (*atomicTarget, error) {
 	linfo, err := os.Lstat(path)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -159,8 +208,8 @@ func (r *Runtime) validateAtomicFile(in AtomicEditFile, cwd string) (*atomicPlan
 	if _, _, _, links, ok := statFields(linfo); ok && links > 1 {
 		return nil, fmt.Errorf("%s has %d hard links; atomic_edit refuses it because rename install would break the link relationship — use apply_patch to edit in place", path, links)
 	}
-	if linfo.Size() > maxAtomicFileBytes {
-		return nil, fmt.Errorf("%s exceeds the 4 MiB atomic_edit per-file limit", path)
+	if linfo.Size() > int64(limit) {
+		return nil, fmt.Errorf("%s exceeds the %s per-file limit", path, atomicLimitName(limit))
 	}
 	f, err := openRegular(path, os.O_RDONLY, 0)
 	if err != nil {
@@ -186,23 +235,71 @@ func (r *Runtime) validateAtomicFile(in AtomicEditFile, cwd string) (*atomicPlan
 		f.Close()
 		return nil, fmt.Errorf("%s was replaced while opening; nothing was written, retry", path)
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxAtomicFileBytes+1))
+	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
 	f.Close()
 	if err != nil {
 		return nil, err
 	}
-	if len(data) > maxAtomicFileBytes {
-		return nil, fmt.Errorf("%s exceeds the 4 MiB atomic_edit per-file limit", path)
+	if len(data) > limit {
+		return nil, fmt.Errorf("%s exceeds the %s per-file limit", path, atomicLimitName(limit))
 	}
 	if bytes.IndexByte(data, 0) >= 0 || !utf8.Valid(data) {
 		return nil, fmt.Errorf("%s is binary or not valid UTF-8; atomic_edit is text only", path)
 	}
-	beforeSHA := contentSHA256(data)
-	if beforeSHA != want {
-		return nil, fmt.Errorf("%s has changed: its sha256 is %s, not the expected %s. Nothing was written; read the file again and retry with the current sha256", path, beforeSHA, want)
+	return &atomicTarget{path: path, data: data, info: info, dev: dev, ino: ino, identityOK: identityOK}, nil
+}
+
+// expect fails unless the content read hashes to want.
+func (t *atomicTarget) expect(want string) (string, error) {
+	got := contentSHA256(t.data)
+	if got != want {
+		return "", fmt.Errorf("%s has changed: its sha256 is %s, not the expected %s. Nothing was written; read the file again and retry with the current sha256", t.path, got, want)
+	}
+	return got, nil
+}
+
+// plan turns a checked target and its prepared content into a plan.
+// name is the path shown in the diff header.
+func (t *atomicTarget) plan(name string, after []byte, replacements int) *atomicPlan {
+	diff, trunc := boundedDiff(name, string(t.data), string(after))
+	beforeSHA := contentSHA256(t.data)
+	uid, gid, _, _, ownerOK := statFields(t.info)
+	return &atomicPlan{
+		path: t.path, before: t.data, after: after,
+		beforeSHA: beforeSHA, afterSHA: contentSHA256(after),
+		mode: t.info.Mode() & (os.ModePerm | os.ModeSticky), info: t.info,
+		dev: t.dev, ino: t.ino, identityOK: t.identityOK,
+		validatedMode: t.info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky),
+		uid:           uid, gid: gid, ownerOK: ownerOK,
+		shaInPlace:   beforeSHA,
+		replacements: replacements, diff: diff, diffTrunc: trunc,
+		status: "not_attempted",
+	}
+}
+
+// validateAtomicFile checks one file end to end and computes its
+// post-edit content. It writes nothing.
+func (r *Runtime) validateAtomicFile(in AtomicEditFile, cwd string) (*atomicPlan, error) {
+	want, err := checkAtomicSHAFormat(in.Path, in.ExpectedSHA256)
+	if err != nil {
+		return nil, err
+	}
+	if len(in.Edits) == 0 {
+		return nil, fmt.Errorf("%s: edits must contain at least one edit", in.Path)
+	}
+	path, err := r.path(in.Path, cwd)
+	if err != nil {
+		return nil, err
+	}
+	target, err := readAtomicTarget(path, maxAtomicFileBytes)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := target.expect(want); err != nil {
+		return nil, err
 	}
 	// Edits apply sequentially, each against the result of the last.
-	after := string(data)
+	after := string(target.data)
 	replacements := 0
 	for i, e := range in.Edits {
 		if e.OldString == "" {
@@ -228,19 +325,70 @@ func (r *Runtime) validateAtomicFile(in AtomicEditFile, cwd string) (*atomicPlan
 			return nil, fmt.Errorf("%s: edited content exceeds the 4 MiB atomic_edit per-file limit; nothing written", path)
 		}
 	}
-	diff, trunc := boundedDiff(in.Path, string(data), after)
-	uid, gid, _, _, ownerOK := statFields(info)
-	return &atomicPlan{
-		path: path, before: data, after: []byte(after),
-		beforeSHA: beforeSHA, afterSHA: contentSHA256([]byte(after)),
-		mode: info.Mode() & (os.ModePerm | os.ModeSticky), info: info,
-		dev: dev, ino: ino, identityOK: identityOK,
-		validatedMode: info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky),
-		uid:           uid, gid: gid, ownerOK: ownerOK,
-		shaInPlace:   beforeSHA,
-		replacements: replacements, diff: diff, diffTrunc: trunc,
-		status: "not_attempted",
-	}, nil
+	return target.plan(in.Path, []byte(after), replacements), nil
+}
+
+// planContent plans replacing the whole content of path (absolute) with
+// after, for a caller that computed the new bytes itself. expectedSHA
+// is the sha256 of the content after was derived from. The file and
+// content checks are those of atomic_edit, with the commit engine's
+// larger per-file cap. replacements is reported in the result. It
+// writes nothing; hand the plan to commitAtomicPlans.
+func (r *Runtime) planContent(path, expectedSHA string, after []byte, replacements int) (*atomicPlan, error) {
+	want, err := checkAtomicSHAFormat(path, expectedSHA)
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := r.path(path, "")
+	if err != nil {
+		return nil, err
+	}
+	if replacements < 0 {
+		return nil, fmt.Errorf("%s: replacements must not be negative", resolved)
+	}
+	if len(after) > maxCommitAfterBytes {
+		return nil, fmt.Errorf("%s: edited content exceeds the %s per-file limit; nothing written", resolved, atomicLimitName(maxCommitAfterBytes))
+	}
+	if bytes.IndexByte(after, 0) >= 0 || !utf8.Valid(after) {
+		return nil, fmt.Errorf("%s: edited content is binary or not valid UTF-8; atomic_edit is text only", resolved)
+	}
+	target, err := readAtomicTarget(resolved, maxCommitAfterBytes)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := target.expect(want); err != nil {
+		return nil, err
+	}
+	// Copy: the plan must not change if the caller reuses its buffer.
+	p := target.plan(path, append([]byte{}, after...), replacements)
+	p.maxBytes, p.prepared = maxCommitAfterBytes, true
+	return p, nil
+}
+
+// atomicSeen refuses one file appearing twice in a commit, by path or
+// by inode.
+type atomicSeen struct {
+	paths map[string]bool
+	ids   map[[2]uint64]string
+}
+
+func newAtomicSeen() *atomicSeen {
+	return &atomicSeen{paths: map[string]bool{}, ids: map[[2]uint64]string{}}
+}
+
+func (s *atomicSeen) add(p *atomicPlan) error {
+	if s.paths[p.path] {
+		return fmt.Errorf("%s appears more than once; duplicate paths are refused, merge its edits into one entry", p.path)
+	}
+	s.paths[p.path] = true
+	if p.identityOK {
+		id := [2]uint64{p.dev, p.ino}
+		if other, dup := s.ids[id]; dup {
+			return fmt.Errorf("%s and %s are the same file; duplicate paths are refused, merge their edits into one entry", other, p.path)
+		}
+		s.ids[id] = p.path
+	}
+	return nil
 }
 
 // stageAtomicTemp writes content to a same-directory temp file: created
@@ -382,15 +530,15 @@ func verifyAtomicCurrent(p *atomicPlan, exp atomicExpect, since string) (string,
 			return "", false, fmt.Errorf("%s was replaced while opening since %s (different inode)", p.path, since)
 		}
 	}
-	data, err := io.ReadAll(io.LimitReader(f, maxAtomicFileBytes+1))
+	data, err := io.ReadAll(io.LimitReader(f, int64(p.fileLimit())+1))
 	f.Close()
 	if err != nil {
 		return "", false, err
 	}
-	if len(data) > maxAtomicFileBytes {
+	if len(data) > p.fileLimit() {
 		// Hash of a truncated read would be a false sha256; report
 		// the change with the in-place hash unknown instead.
-		return "", false, fmt.Errorf("%s has changed since %s: it now exceeds the 4 MiB atomic_edit per-file limit", p.path, since)
+		return "", false, fmt.Errorf("%s has changed since %s: it now exceeds the %s per-file limit", p.path, since, atomicLimitName(p.fileLimit()))
 	}
 	current := contentSHA256(data)
 	if current != exp.sha {
@@ -495,7 +643,7 @@ func rollbackAtomic(plans []*atomicPlan, committed []int) {
 	}
 }
 
-func atomicResult(in AtomicEditInput, plans []*atomicPlan) map[string]any {
+func atomicResult(dryRun bool, plans []*atomicPlan) map[string]any {
 	files := make([]map[string]any, 0, len(plans))
 	diffBudget := maxAtomicDiffBytes
 	for _, p := range plans {
@@ -526,7 +674,7 @@ func atomicResult(in AtomicEditInput, plans []*atomicPlan) map[string]any {
 		files = append(files, entry)
 	}
 	return map[string]any{
-		"dry_run": in.DryRun, "atomic_across_files": false, "files": files,
+		"dry_run": dryRun, "atomic_across_files": false, "files": files,
 	}
 }
 
@@ -551,34 +699,47 @@ func (r *Runtime) atomicEdit(in AtomicEditInput) (protocol.Result, error) {
 	// Validate everything before staging anything: a validation
 	// failure writes nothing and leaves no temps behind.
 	plans := make([]*atomicPlan, 0, len(in.Files))
-	seenPaths := map[string]bool{}
-	type identity struct{ dev, ino uint64 }
-	seenIdentities := map[identity]string{}
+	seen := newAtomicSeen()
 	for _, f := range in.Files {
 		p, err := r.validateAtomicFile(f, in.Cwd)
 		if err != nil {
 			return protocol.Result{}, err
 		}
-		if seenPaths[p.path] {
-			return protocol.Result{}, fmt.Errorf("%s appears more than once; duplicate paths are refused, merge its edits into one entry", p.path)
-		}
-		seenPaths[p.path] = true
-		if p.identityOK {
-			id := identity{p.dev, p.ino}
-			if other, dup := seenIdentities[id]; dup {
-				return protocol.Result{}, fmt.Errorf("%s and %s are the same file; duplicate paths are refused, merge their edits into one entry", other, p.path)
-			}
-			seenIdentities[id] = p.path
+		if err := seen.add(p); err != nil {
+			return protocol.Result{}, err
 		}
 		plans = append(plans, p)
 	}
+	return r.commitAtomicPlans(plans, in.DryRun)
+}
 
-	if in.DryRun {
+// commitAtomicPlans stages, re-verifies and renames validated plans,
+// rolling back on failure; dryRun only reports what would happen. It
+// consumes the plans: build new ones for another attempt. The caller
+// holds filesMu.
+func (r *Runtime) commitAtomicPlans(plans []*atomicPlan, dryRun bool) (protocol.Result, error) {
+	if len(plans) > maxCommitPlans {
+		return protocol.Result{}, fmt.Errorf("at most %d files can be committed at once, got %d; nothing written", maxCommitPlans, len(plans))
+	}
+	seen := newAtomicSeen()
+	total, prepared := 0, false
+	for _, p := range plans {
+		if err := seen.add(p); err != nil {
+			return protocol.Result{}, err
+		}
+		total += len(p.after)
+		prepared = prepared || p.prepared
+	}
+	if prepared && total > maxCommitAfterBytes {
+		return protocol.Result{}, fmt.Errorf("edited content totals %d bytes, over the %d MiB commit limit; nothing written", total, maxCommitAfterBytes>>20)
+	}
+
+	if dryRun {
 		for _, p := range plans {
 			p.status = "would_commit"
 			p.shaInPlace = p.afterSHA
 		}
-		return protocol.JSONResult(atomicResult(in, plans)), nil
+		return protocol.JSONResult(atomicResult(dryRun, plans)), nil
 	}
 
 	// Stage new content and original bytes for every file before the
@@ -652,7 +813,7 @@ func (r *Runtime) atomicEdit(in AtomicEditInput) (protocol.Result, error) {
 			plans[failedAt].errText = commitErr.Error()
 		}
 		rollbackAtomic(plans, committed)
-		out := protocol.JSONResult(atomicResult(in, plans))
+		out := protocol.JSONResult(atomicResult(dryRun, plans))
 		rolled, failed, conflicts := 0, 0, 0
 		for _, p := range plans {
 			switch p.status {
@@ -667,5 +828,5 @@ func (r *Runtime) atomicEdit(in AtomicEditInput) (protocol.Result, error) {
 		out.Error = fmt.Sprintf("atomic_edit commit failed: %v. %d file(s) rolled back, %d rollback failure(s), %d rollback conflict(s) (concurrent change left in place); see per-path status. The multi-file edit is not a filesystem transaction (atomic_across_files: false)", commitErr, rolled, failed, conflicts)
 		return out, nil
 	}
-	return protocol.JSONResult(atomicResult(in, plans)), nil
+	return protocol.JSONResult(atomicResult(dryRun, plans)), nil
 }
