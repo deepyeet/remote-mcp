@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -185,5 +186,54 @@ func TestCodeSearchOutsideRepoAndValidation(t *testing.T) {
 		`{"query":"session","max_bytes":10}`); err == nil ||
 		!strings.HasPrefix(err.Error(), "max_bytes must be between") {
 		t.Fatalf("max_bytes error = %v", err)
+	}
+}
+
+// M2 (REVIEW-U5): a path restriction that resolves outside the
+// repository (symlink to an outside file) errors instead of
+// silently widening to a whole-repository search.
+func TestCodeSearchPathSymlinkOutsideErrors(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation needs privilege on Windows")
+	}
+	root := codeSearchRepo(t)
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, []byte("session outside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "extlink.txt")); err != nil {
+		t.Fatal(err)
+	}
+	r, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	r.SetFeatures(Features{CodeIndex: true})
+	args, _ := json.Marshal(map[string]any{
+		"query": "session", "path": "extlink.txt", "cwd": root,
+	})
+	if _, err := callCodeSearch(t, r, string(args)); err == nil ||
+		!strings.Contains(err.Error(), "resolves outside the repository") {
+		t.Fatalf("symlink-outside path error = %v, want resolves-outside", err)
+	}
+	// A dir symlink to a non-repository also errors, never widens.
+	if err := os.Symlink(filepath.Dir(outside), filepath.Join(root, "extdir")); err != nil {
+		t.Fatal(err)
+	}
+	args, _ = json.Marshal(map[string]any{
+		"query": "session", "path": "extdir", "cwd": root,
+	})
+	if _, err := callCodeSearch(t, r, string(args)); err == nil {
+		t.Fatal("dir-symlink path to outside tree succeeded")
+	}
+	// Omitting path still searches the whole repository.
+	args, _ = json.Marshal(map[string]any{"query": "session", "cwd": root})
+	out, err := callCodeSearch(t, r, string(args))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if results, _ := out["results"].([]any); len(results) == 0 {
+		t.Fatalf("whole-repo search after path errors: %v", out)
 	}
 }
