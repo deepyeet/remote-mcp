@@ -528,9 +528,9 @@ def test_dockerfile_static_pins():
     # No pipe-to-shell installs, no public publish hints.
     assert "| sh" not in text and "| bash" not in text
     for pkg in (
-        "poppler-utils=22.12.0-2+deb12u2",
+        "poppler-utils=22.12.0-2+deb12u3",
         "qpdf=11.3.0-1+deb12u1",
-        "ghostscript=10.0.0~dfsg-11+deb12u8",
+        "ghostscript=10.0.0~dfsg-11+deb12u9",
     ):
         assert pkg in text
     pyproject = (DOC_WORKER / "pyproject.toml").read_text()

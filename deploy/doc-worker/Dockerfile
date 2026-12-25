@@ -57,7 +57,7 @@ RUN set -eux; \
     python3 /opt/remote-mcp/deploy/doc-worker/models/fetch_models.py \
         --dest /tmp/debs --include deb --arch "${TARGETARCH}"; \
     if [ "${INCLUDE_GHOSTSCRIPT}" = "1" ]; then \
-        GS_PKG="ghostscript=10.0.0~dfsg-11+deb12u8"; \
+        GS_PKG="ghostscript=10.0.0~dfsg-11+deb12u9"; \
     elif [ "${INCLUDE_GHOSTSCRIPT}" = "0" ]; then \
         GS_PKG=""; \
     else \
@@ -65,7 +65,7 @@ RUN set -eux; \
     fi; \
     apt-get install -y --no-install-recommends \
         /tmp/debs/*.deb \
-        "poppler-utils=22.12.0-2+deb12u2" \
+        "poppler-utils=22.12.0-2+deb12u3" \
         "qpdf=11.3.0-1+deb12u1" \
         "libglib2.0-0=2.74.6-2+deb12u9" \
         "libgomp1=12.2.0-14+deb12u1" \
