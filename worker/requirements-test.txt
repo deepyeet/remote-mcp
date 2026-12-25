@@ -1,5 +1,28 @@
-# Test-only dependencies for worker/tests (worker/proto.py itself is stdlib-only).
-# Install in a virtualenv or run ephemerally via:
-#   uv run --with-requirements worker/requirements-test.txt python -m pytest worker/tests
-pytest>=8.0,<10.0
-jsonschema>=4.23,<5.0
+# Test-only dependencies for worker/tests (worker/proto.py itself is
+# stdlib-only). Exact pins only, matching deploy/doc-worker/pyproject.toml
+# (the doc-worker container) so the venv route and the container route
+# exercise identical pikepdf/qpdf/pypdfium2/Pillow versions. Do not
+# loosen these to ranges: a floating pikepdf once let the transform /
+# sanitize tests silently skip (importorskip) and report green.
+#
+# Reproducible venv route (from repo root):
+#   uv run --no-project --python 3.12 \
+#     --with-requirements worker/requirements-test.txt \
+#     python -m pytest worker/tests/test_transform_sanitize.py -q
+#
+# Reproducible container route (image built from
+# deploy/doc-worker/Dockerfile; pikepdf/pypdfium2/Pillow/jsonschema
+# and qpdf are in the image, only pytest is added, from the same
+# pin, into a throwaway target dir -- verified 2026-12-26):
+#   docker run --rm -v "$PWD":/work -w /work \
+#     --entrypoint sh remote-mcp-doc-worker:<tag> -c \
+#     "uv pip install --python /opt/remote-mcp/.venv/bin/python \
+#        --target /tmp/testdeps pytest==9.2.0 && \
+#      PYTHONPATH=/tmp/testdeps python3 -m pytest \
+#        -p no:cacheprovider \
+#        worker/tests/test_transform_sanitize.py -q"
+pytest==9.2.0
+jsonschema==4.26.0
+pikepdf[pdfa]==10.19.0
+pypdfium2==5.16.0
+Pillow==13.0.0
