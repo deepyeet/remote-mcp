@@ -50,7 +50,7 @@ const maxEditBytes = 4 << 20
 // output caps: inputs over diffMaxSplitLines lines per side take the
 // streaming single-hunk path (boundedDiffLarge, O(input bytes) time,
 // O(output cap) extra memory); the Myers middle is refused up front
-// when it exceeds the line/product/byte bounds below, the edit count
+// when it exceeds the line/byte bounds below, the edit count
 // is capped, snake comparisons are counted against a work cap, and
 // the backtrack trace stores at most O(diffMaxEdits^2) int32 values.
 // Every refusal falls back to the old single-hunk shape (all middle
@@ -60,9 +60,8 @@ const (
 	diffMaxBodyLines   = 200
 	diffMaxBytes       = 16 << 10
 	diffMaxSplitLines  = 20000
-	diffMaxMiddleLines = 4000
+	diffMaxMiddleLines = diffMaxSplitLines
 	diffMaxMiddleBytes = 16 << 20
-	diffMaxMiddleProd  = 16000000
 	diffMaxEdits       = 1000
 	diffMaxMyersWork   = 4000000
 )
@@ -249,8 +248,7 @@ func myersDiffOpsBounded(a, b []string, workCap int) ([]diffOp, bool) {
 	n, m := len(a), len(b)
 	// Input bound first (B5): discovering >diffMaxEdits edits must
 	// not itself be unbounded work on a huge middle.
-	if n > diffMaxMiddleLines || m > diffMaxMiddleLines ||
-		int64(n)*int64(m) > diffMaxMiddleProd {
+	if n > diffMaxMiddleLines || m > diffMaxMiddleLines {
 		return nil, false
 	}
 	if n == 0 {

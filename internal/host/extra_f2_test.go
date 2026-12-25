@@ -182,33 +182,13 @@ func TestBoundedDiffHunkMergeAndEmptySides(t *testing.T) {
 }
 
 func TestBoundedDiffFallbacksAndCaps(t *testing.T) {
-	// Middle over the line bound: single-hunk fallback, truncated.
-	var before, after strings.Builder
-	for i := 0; i < 5000; i++ {
-		fmt.Fprintf(&before, "line %d\n", i)
-		if i == 0 || i == 4999 {
-			fmt.Fprintf(&after, "changed %d\n", i)
-		} else {
-			fmt.Fprintf(&after, "line %d\n", i)
-		}
-	}
-	diff, truncated := boundedDiff("f", before.String(), after.String())
-	if !truncated || strings.Count(diff, "@@ -") != 1 ||
-		!strings.HasSuffix(diff, "... diff truncated ...\n") {
-		t.Fatalf("middle-bound fallback: truncated=%v hunks=%d",
-			truncated, strings.Count(diff, "@@ -"))
-	}
-	if len(diff) > diffMaxBytes+64 {
-		t.Fatalf("fallback diff %d bytes over cap", len(diff))
-	}
 	// More edits than the cap, middle within bounds: fallback.
-	before.Reset()
-	after.Reset()
+	var before, after strings.Builder
 	for i := 0; i < 2000; i++ {
 		fmt.Fprintf(&before, "old %d\n", i)
 		fmt.Fprintf(&after, "new %d\n", i)
 	}
-	diff, truncated = boundedDiff("f", before.String(), after.String())
+	diff, truncated := boundedDiff("f", before.String(), after.String())
 	if !truncated || strings.Count(diff, "@@ -") != 1 {
 		t.Fatalf("edit-cap fallback: truncated=%v hunks=%d",
 			truncated, strings.Count(diff, "@@ -"))
@@ -230,6 +210,43 @@ func TestBoundedDiffFallbacksAndCaps(t *testing.T) {
 		strings.Repeat("a", 100000)+"\n", strings.Repeat("b", 100000)+"\n")
 	if !truncated || len(diff) > diffMaxBytes+64 {
 		t.Fatalf("long line: truncated=%v len=%d", truncated, len(diff))
+	}
+}
+
+// REVIEW-F2 M-2: the Myers middle limit is 20000 lines a side (the
+// same as the whole-file split limit), with no line-product check;
+// the comparison counter bounds the work. Three renames spread over
+// 19000 lines must give three small hunks, not the single-hunk
+// fallback the old 4000-line middle limit forced.
+func TestBoundedDiffMiddleLimit20000Lines(t *testing.T) {
+	if diffMaxMiddleLines != 20000 {
+		t.Fatalf("diffMaxMiddleLines = %d, want 20000", diffMaxMiddleLines)
+	}
+	var before, after strings.Builder
+	for i := 0; i < 19000; i++ {
+		fmt.Fprintf(&before, "line %d\n", i)
+		if i == 0 || i == 9500 || i == 18999 {
+			fmt.Fprintf(&after, "renamed %d\n", i)
+		} else {
+			fmt.Fprintf(&after, "line %d\n", i)
+		}
+	}
+	diff, truncated := boundedDiff("f", before.String(), after.String())
+	if truncated {
+		t.Fatalf("19000-line rename diff truncated:\n%s", diff)
+	}
+	if hunks := strings.Count(diff, "@@ -"); hunks != 3 {
+		t.Fatalf("hunks = %d, want 3:\n%s", hunks, diff)
+	}
+	changed := 0
+	for _, line := range strings.Split(diff, "\n") {
+		if (strings.HasPrefix(line, "+") || strings.HasPrefix(line, "-")) &&
+			!strings.HasPrefix(line, "---") && !strings.HasPrefix(line, "+++") {
+			changed++
+		}
+	}
+	if changed != 6 {
+		t.Fatalf("+/- lines = %d, want 6:\n%s", changed, diff)
 	}
 }
 
