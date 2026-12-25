@@ -111,8 +111,8 @@ RUN set -eux; \
         > /usr/share/doc/remote-mcp-doc-worker/NOTICE; \
     dpkg-query -W -f='${Package} ${Version} ${Architecture}\n' \
         > /usr/share/doc/remote-mcp-doc-worker/packages.txt; \
-    groupadd --gid 10001 docworker; \
-    useradd --uid 10001 --gid 10001 --no-create-home \
+    /usr/sbin/groupadd --gid 10001 docworker; \
+    /usr/sbin/useradd --uid 10001 --gid 10001 --no-create-home \
         --shell /usr/sbin/nologin docworker; \
     chown -R docworker:docworker /run/worker-sock
 
