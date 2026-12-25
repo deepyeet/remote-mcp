@@ -21,6 +21,14 @@
   vm2 wa path <<'MCP_EOF'            append (blind retry duplicates)
   vm2 p [cwd] <<'MCP_EOF'            apply_patch
   vm2 img <remote-path>   view_image; prints local /tmp path, never base64.
+  vm2 wait unit|port|file|bridge ... [-t SEC] [-q]
+                          wait_for in <=30s slices; exit 0 matched,
+                          124 timeout, 1 error/worker-died, 2 usage.
+                          bridge needs --turn <8hex> (per-turn ledger).
+  vm2 bridge usage [--json] [--fresh] | bridge status [name] [--turn ID]
+  vm2 bridge run <name> <cwd> [--model M] [--bg]
+        --prompt-file F|--prompt-stdin   new bridge session; prompt
+                          never in argv/audit cmd (0600 temp upload).
   vm2 repos [list|sync [path...]|add <name> <path> [--env K=V]...
              [--env-script PATH]]
   vm2 tools               list tool names
@@ -45,10 +53,15 @@ try:
 except ImportError:  # T0a seed without T0b module installed beside it
     mcp_shortcuts = None
 
+try:
+    import mcp_wait
+except ImportError:  # older install without T1 module beside it
+    mcp_wait = None
+
 OLD_MARKS = ("@@@OLD@@@", "<<<OLD")
 NEW_MARKS = ("@@@NEW@@@", ">>>NEW")
 KNOWN = {"x", "r", "s", "e", "w", "wf", "w!", "wa", "w+", "p", "tools",
-         "img", "repos", "g", "b"}
+         "img", "repos", "g", "b", "wait", "bridge"}
 SUBHELP = {
     "x": "x cmd... | x 'shell string' | x <<'EOF' script EOF\n"
          "  --cap N caps displayed output (spill file keeps the rest);\n"
@@ -71,6 +84,18 @@ SUBHELP = {
     "repos": "repos list | repos sync [path...] | repos add <name> <path> "
              "[--env K=V]... [--env-script PATH]",
     "tools": "tools  list remote tool names",
+    "wait": "wait unit <unit> [-t SEC] | wait port <port> [-t SEC] |\n"
+            "  wait file <path> <regex> [-t SEC] |\n"
+            "  wait bridge <name> --turn <8hex> [-t SEC]\n"
+            "  Slices wait_for at <=30s (--slice-ms/MCP_WAIT_SLICE_MS,\n"
+            "  max 60000 post-T3). Exit 0 matched, 124 timeout,\n"
+            "  1 error/worker-died, 2 usage. Default -t 300. -q quiet.\n"
+            "  Use instead of sleep-polling.",
+    "bridge": "bridge usage [--json] [--fresh]  one factual quota line\n"
+              "  bridge status [name] [--turn <8hex>]\n"
+              "  bridge run <name> <cwd> [--model M] [--timeout SEC]\n"
+              "    [--bg] --prompt-file F|--prompt-stdin\n"
+              "  juju-vm only. Prompt never in argv/audit cmd.",
 }
 
 
@@ -600,6 +625,12 @@ def main(argv):
         return mcp_shortcuts.do_git(ctx, rest, call)
     if cmd == "b":
         return mcp_shortcuts.do_batch(ctx, rest, batch_call)
+    if cmd in ("wait", "bridge") and mcp_wait is None:
+        die(f"{cmd}: mcp_wait.py not installed beside mcp")
+    if cmd == "wait":
+        return mcp_wait.do_wait(ctx, rest, call)
+    if cmd == "bridge":
+        return mcp_wait.do_bridge(ctx, rest, call)
     if cmd == "e":
         return do_edit(ctx, rest)
     if cmd in ("w", "wf", "w!"):
