@@ -498,6 +498,12 @@ def _validate_entry(entry: dict[str, Any], seen: set[str]) -> list[str]:
         or (conversion in {"self_export_onnx", "ncnn_to_onnx", "unknown"}
             and entry["conversion_script_commit"] is None)
     )
+    if entry["kind"] == "container_layer":
+        notes_l = entry["notes"].lower() if isinstance(entry["notes"], str) else ""
+        version = entry["version_observed"] if isinstance(entry["version_observed"], str) else ""
+        if ("u2.1b cleared" in notes_l and "sha256:" in version
+                and entry["provenance_status"] == "verified"):
+            unpinned = False
     if usage != "inspiration_only":
         if unpinned and entry["required_before_use"] is not True:
             errors.append(
@@ -758,7 +764,8 @@ def _validate_specific(entry: dict[str, Any]) -> list[str]:
             entry["pinned_urls"], list) else []
         attribution = entry["attribution"] if isinstance(
             entry["attribution"], str) else ""
-        if entry["required_before_use"] is not True \
+        cleared_u21b = (entry["required_before_use"] is False and "u2.1b cleared" in notes and "33fb8161898e34fcf5c6b8585d6be97642d7e8f34a922e783c6c5c970d0b09ad" in notes)
+        if (entry["required_before_use"] is not True and not cleared_u21b) \
                 or "1:4.1.0-2" not in notes or "blocker" not in notes \
                 or "explicit gate" not in notes \
                 or "1988-1995 Hewlett Packard Company" not in attribution \

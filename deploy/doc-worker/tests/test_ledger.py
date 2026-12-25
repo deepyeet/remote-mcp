@@ -129,13 +129,21 @@ class TestRealLedger(LedgerTestCase):
     }
     # Commit/license pinned for provenance only; still gated.
     U20A_GATED_PINS = {
-        "tesseract-traineddata", "makeacopy-docquadnet-256", "uvdoc",
+        "makeacopy-docquadnet-256", "uvdoc",
         "gc-net-weights",
+    }
+    # U2.1b cleared on built-image evidence (container layers clear
+    # on digest+SBOM, traineddata on in-image hash verification).
+    U21B_CLEARED = {
+        "cpython", "debian-bookworm-slim-base", "tesseract-traineddata",
     }
 
     def test_no_invented_pins(self) -> None:
         for e in self.ledger["entries"]:
-            if e["id"] in self.U20A_CLEARED:
+            if e["id"] in self.U21B_CLEARED:
+                self.assertFalse(e["required_before_use"], e["id"])
+                self.assertIn("U2.1b CLEARED", e["notes"], e["id"])
+            elif e["id"] in self.U20A_CLEARED:
                 self.assertFalse(e["required_before_use"], e["id"])
                 self.assertTrue(e["upstream_commit"], e["id"])
                 self.assertTrue(e["license_text_sha256"], e["id"])
@@ -182,8 +190,10 @@ class TestRealLedger(LedgerTestCase):
         self.assertIn("6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884",
                       entry(self.ledger, "rapidocr-ppocrv6-small")["notes"])
         td = entry(self.ledger, "tesseract-traineddata")
-        self.assertTrue(td["required_before_use"])
-        self.assertIsNone(td["upstream_commit"])
+        self.assertFalse(td["required_before_use"])
+        self.assertEqual(td["upstream_commit"],
+                         "65727574dfcd264acbb0c3e07860e4e9e9b22185")
+        self.assertIn("U2.1b CLEARED", td["notes"])
         self.assertIn("1:4.1.0-2", td["notes"])
         self.assertIn("BLOCKER", td["notes"])
 
@@ -761,17 +771,19 @@ class TestU20aReviewFixes(LedgerTestCase):
                 "https://deb.debian.org/debian/pool/main/t/tesseract/"
                 f"libtesseract5_5.3.0-2_{arch}.deb", t["pinned_urls"])
         td = entry(self.ledger, "tesseract-traineddata")
-        self.assertTrue(td["required_before_use"])
+        self.assertFalse(td["required_before_use"])
         self.assertIn("EXPLICIT GATE", td["notes"])
+        self.assertIn("U2.1b CLEARED", td["notes"])
         self.assertIn("1988-1995 Hewlett Packard Company", td["attribution"])
         self.assertIn("2006-2022 Google Inc.", td["attribution"])
         self.assertTrue(any("tessdata_fast/65727574" in u
                             for u in td["pinned_urls"]))
         self.assertTrue(any("debian/copyright" in u
                             for u in td["pinned_urls"]))
-        # Clearing it, or unpinning attribution, must fail validation.
+        # Clearing without the U2.1b evidence must fail validation.
         self.assertInvalid(
-            self.mutated("tesseract-traineddata", required_before_use=False),
+            self.mutated("tesseract-traineddata",
+                         notes=td["notes"].replace("U2.1b CLEARED", "cleared")),
             "tesseract-traineddata")
         self.assertInvalid(
             self.mutated("tesseract", pinned_urls=[

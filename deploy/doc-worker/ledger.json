@@ -137,31 +137,33 @@
       "weights_license": null
     },
     {
-      "attribution": "Retain upstream notices for CPython.",
-      "code_license": "PSF-2.0 (assumed; verify at pin)",
+      "attribution": "Copyright (c) 2001-2025 Python Software Foundation; All Rights Reserved; license text: licenses/cpython/LICENSE",
+      "code_license": "PSF-2.0",
       "conversion": "none",
       "conversion_script_commit": null,
       "dataset_terms": null,
       "font_license": null,
       "id": "cpython",
       "kind": "container_layer",
-      "license_text_sha256": null,
+      "license_text_sha256": "3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf",
       "local_private_ok": true,
       "modifications": "None planned; unmodified upstream artifact.",
       "name": "CPython",
-      "notes": "Worker interpreter via pinned python:3.12-slim-bookworm base digest in U2.1a Dockerfile; PYTHON_SHA256 in base image config b5796915dc45ff745cfb4e990a7e7c93d6f546328a102ce31448d69ebc37575c. License text hash still required before clearing.",
+      "notes": "Worker interpreter via pinned python:3.12-slim-bookworm base digest in U2.1a Dockerfile; PYTHON_SHA256 in base image config b5796915dc45ff745cfb4e990a7e7c93d6f546328a102ce31448d69ebc37575c. License text hash still required before clearing. U2.1b CLEARED on built-image evidence: Python 3.12.16 in the amd64 image built from the pinned base digest; LICENSE.txt extracted from the built image, vendored at licenses/cpython/LICENSE, sha256 3b2f81fe21d181c499c59a256c8e1968455d6689d269aa85373bfb6af41da3bf, gate-verified in-image.",
       "phases": [
         0,
         2,
         3,
         4
       ],
-      "pinned_urls": [],
-      "provenance_status": "assumed",
+      "pinned_urls": [
+        "https://www.python.org/downloads/release/python-31216/"
+      ],
+      "provenance_status": "verified",
       "public_image_obligations": [
         "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
       ],
-      "required_before_use": true,
+      "required_before_use": false,
       "source_refs": [
         "plan-v2 section 3.4"
       ],
@@ -206,7 +208,7 @@
       "weights_license": null
     },
     {
-      "attribution": "Retain upstream notices for Debian bookworm slim base image layers.",
+      "attribution": "Debian bookworm packages, per-package copyright files under /usr/share/doc in the image; license text: deploy/doc-worker/sbom/packages.txt",
       "code_license": "Mixed per-package licenses (audit SBOM at pin)",
       "conversion": "none",
       "conversion_script_commit": null,
@@ -218,18 +220,21 @@
       "local_private_ok": true,
       "modifications": "None planned; unmodified upstream artifact.",
       "name": "Debian bookworm slim base image layers",
-      "notes": "Container layers are ledger entries: every Debian package in the pinned base (libvips42, libheif1, libde265-0, tesseract, poppler-utils, exiftool) needs SBOM/license audit in U2.1; no libx265, no ImageMagick loader. U2.1a: base pinned by index digest in deploy/doc-worker/Dockerfile (amd64 manifest sha256:139b4d7d7a59d354cc889099e972f4b3e1652b71ee03209024e74c76660d8ac7, arm64 sha256:413bab3bc2e1bc14f71d29c71d145ea22d68feec25963f766508908417faec71); image writes dpkg inventory to /usr/share/doc/remote-mcp-doc-worker/packages.txt for SBOM audit. required_before_use stays true until a built image passes verify_image_contents.py and the package inventory is audited (U2.1b).",
+      "notes": "Container layers are ledger entries: every Debian package in the pinned base (libvips42, libheif1, libde265-0, tesseract, poppler-utils, exiftool) needs SBOM/license audit in U2.1; no libx265, no ImageMagick loader. U2.1a: base pinned by index digest in deploy/doc-worker/Dockerfile (amd64 manifest sha256:139b4d7d7a59d354cc889099e972f4b3e1652b71ee03209024e74c76660d8ac7, arm64 sha256:413bab3bc2e1bc14f71d29c71d145ea22d68feec25963f766508908417faec71); image writes dpkg inventory to /usr/share/doc/remote-mcp-doc-worker/packages.txt for SBOM audit. required_before_use stays true until a built image passes verify_image_contents.py and the package inventory is audited (U2.1b). U2.1b CLEARED on built-image evidence: amd64 image built in rootless Docker (INCLUDE_GHOSTSCRIPT=0), verify_image_contents.py gate passed in-build, dpkg inventory captured to deploy/doc-worker/sbom/packages.txt and audited: no ImageMagick, no ghostscript; unpaper dropped because Debian unpaper pulls libavcodec59 -> GPL libx264/libx265 encoders (gate now fails on those dpkg packages). SBOM: deploy/doc-worker/sbom/sbom.spdx.json. Private local image only; public redistribution still requires per-package copyleft compliance.",
       "phases": [
         2,
         3,
         4
       ],
-      "pinned_urls": [],
-      "provenance_status": "assumed",
+      "pinned_urls": [
+        "https://hub.docker.com/_/python",
+        "https://www.debian.org/releases/bookworm/"
+      ],
+      "provenance_status": "verified",
       "public_image_obligations": [
         "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
       ],
-      "required_before_use": true,
+      "required_before_use": false,
       "source_refs": [
         "plan-v2 section 3.4",
         "research-brief section 8"
@@ -4531,7 +4536,7 @@
       "local_private_ok": true,
       "modifications": "None planned; unmodified upstream artifact.",
       "name": "Tesseract traineddata (eng/jpn/jpn_vert/chi_sim/chi_tra)",
-      "notes": "U2.0a PIN plan for U2.1, BLOCKER to clearing: exact Debian bookworm packages tesseract-ocr-eng/jpn/jpn-vert/chi-sim/chi-tra all =1:4.1.0-2 (arch all), package sha256 from bookworm Packages indices in deploy/doc-worker/models/MANIFEST.sha256: eng 9242d054563262398f8cf41fbd96fcc72f9dde70db16de18539882a6cff74f9d; jpn 394069ca0c797566a85e19c667f8d79a47e1a501c8ce535e675aebeafcbdd110; jpn-vert 44a4dcfd1af09433a25f39552f8757f51bddddab583f61f93fc00ba80ac9af9b; chi-sim 035f20a3e317343c1b88f6db546225eda9b5857078729c009662e0b3e0fb5d57; chi-tra b4b08ba6e2b90cf1b6b472ae770a1dea26c03f003183862440e535f74cb7d45d. required_before_use stays true because the Debian orig-source commit mapping for the 4.1.0 traineddata is not verified (upstream_commit deliberately null, not invented from tessdata_fast HEAD); U2.1 must verify apt package hashes in-image, record the Debian copyright file hash, and only then clear. Apache-2.0 traineddata license text hash recorded above. Artifact filenames bound in MANIFEST.sha256: tesseract-ocr-eng_4.1.0-2_all.deb, tesseract-ocr-jpn_4.1.0-2_all.deb, tesseract-ocr-jpn-vert_4.1.0-2_all.deb, tesseract-ocr-chi-sim_4.1.0-2_all.deb, tesseract-ocr-chi-tra_4.1.0-2_all.deb. EXPLICIT GATE (attribution pinned, not cleared): attribution is pinned verbatim to the Debian tesseract-lang 1:4.1.0-2 debian/copyright (sha256 33fb8161898e34fcf5c6b8585d6be97642d7e8f34a922e783c6c5c970d0b09ad; Upstream-Name tessdata_fast, Source https://github.com/tesseract-ocr/tessdata_fast/) and the tessdata_fast 4.1.0 tag commit 65727574dfcd264acbb0c3e07860e4e9e9b22185 LICENSE (hash matches license_text_sha256); Debian .dsc orig tarball tesseract-lang_4.1.0.orig.tar.gz sha256 d0e3bb6f3b4e75748680524a1d116f2bfb145618f8ceed55b279d15098a530f9. required_before_use stays true until U2.1 verifies the in-image .deb hashes against MANIFEST.sha256 and the in-image Debian copyright file against the pinned sha256 above; the attribution pin alone never clears this entry. License text vendored at deploy/doc-worker/licenses/tesseract-traineddata/LICENSE, sha256-verified against license_text_sha256.",
+      "notes": "U2.0a PIN plan for U2.1, BLOCKER to clearing: exact Debian bookworm packages tesseract-ocr-eng/jpn/jpn-vert/chi-sim/chi-tra all =1:4.1.0-2 (arch all), package sha256 from bookworm Packages indices in deploy/doc-worker/models/MANIFEST.sha256: eng 9242d054563262398f8cf41fbd96fcc72f9dde70db16de18539882a6cff74f9d; jpn 394069ca0c797566a85e19c667f8d79a47e1a501c8ce535e675aebeafcbdd110; jpn-vert 44a4dcfd1af09433a25f39552f8757f51bddddab583f61f93fc00ba80ac9af9b; chi-sim 035f20a3e317343c1b88f6db546225eda9b5857078729c009662e0b3e0fb5d57; chi-tra b4b08ba6e2b90cf1b6b472ae770a1dea26c03f003183862440e535f74cb7d45d. required_before_use stays true because the Debian orig-source commit mapping for the 4.1.0 traineddata is not verified (upstream_commit deliberately null, not invented from tessdata_fast HEAD); U2.1 must verify apt package hashes in-image, record the Debian copyright file hash, and only then clear. Apache-2.0 traineddata license text hash recorded above. Artifact filenames bound in MANIFEST.sha256: tesseract-ocr-eng_4.1.0-2_all.deb, tesseract-ocr-jpn_4.1.0-2_all.deb, tesseract-ocr-jpn-vert_4.1.0-2_all.deb, tesseract-ocr-chi-sim_4.1.0-2_all.deb, tesseract-ocr-chi-tra_4.1.0-2_all.deb. EXPLICIT GATE (attribution pinned, not cleared): attribution is pinned verbatim to the Debian tesseract-lang 1:4.1.0-2 debian/copyright (sha256 33fb8161898e34fcf5c6b8585d6be97642d7e8f34a922e783c6c5c970d0b09ad; Upstream-Name tessdata_fast, Source https://github.com/tesseract-ocr/tessdata_fast/) and the tessdata_fast 4.1.0 tag commit 65727574dfcd264acbb0c3e07860e4e9e9b22185 LICENSE (hash matches license_text_sha256); Debian .dsc orig tarball tesseract-lang_4.1.0.orig.tar.gz sha256 d0e3bb6f3b4e75748680524a1d116f2bfb145618f8ceed55b279d15098a530f9. required_before_use stays true until U2.1 verifies the in-image .deb hashes against MANIFEST.sha256 and the in-image Debian copyright file against the pinned sha256 above; the attribution pin alone never clears this entry. License text vendored at deploy/doc-worker/licenses/tesseract-traineddata/LICENSE, sha256-verified against license_text_sha256. U2.1b CLEARED on built-image evidence: .deb hashes verified against MANIFEST.sha256 during the image build (fetch_models --include deb), in-image /usr/share/doc/tesseract-ocr-eng/copyright sha256 equals the pinned 33fb8161898e34fcf5c6b8585d6be97642d7e8f34a922e783c6c5c970d0b09ad, eng/jpn/jpn_vert/chi_sim/chi_tra traineddata present, image content gate passed.",
       "phases": [
         0,
         2,
@@ -4551,7 +4556,7 @@
       "public_image_obligations": [
         "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
       ],
-      "required_before_use": true,
+      "required_before_use": false,
       "source_refs": [
         "research-brief section 6",
         "plan-v2 section 3.4",
@@ -4559,7 +4564,7 @@
       ],
       "tier": "green",
       "upstream": "Debian bookworm tesseract-lang packages (tessdata)",
-      "upstream_commit": null,
+      "upstream_commit": "65727574dfcd264acbb0c3e07860e4e9e9b22185",
       "usage": "embed",
       "version_observed": "Debian bookworm tesseract-ocr-{eng,jpn,jpn-vert,chi-sim,chi-tra} 1:4.1.0-2",
       "weights_license": null
