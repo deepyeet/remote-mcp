@@ -121,18 +121,29 @@ const hashLimit = 16 << 20
 // fileSHA256 hashes an open file from its start. ok is false when the file is
 // larger than hashLimit.
 func fileSHA256(f *os.File) (sum string, ok bool, err error) {
+	sum, _, ok, err = fileSHA256Limit(f, hashLimit)
+	return sum, ok, err
+}
+
+// fileSHA256Limit is fileSHA256 with a caller-chosen cap: it reads at
+// most limit+1 bytes (the extra byte distinguishes an exact fit from
+// overflow) and reports n, the bytes actually read, so a caller with
+// a byte budget can charge what was read rather than what a stat
+// claimed the size was. ok is false when n exceeds limit; no partial
+// hash is returned then. limit must be non-negative.
+func fileSHA256Limit(f *os.File, limit int64) (sum string, n int64, ok bool, err error) {
 	if _, err = f.Seek(0, io.SeekStart); err != nil {
-		return "", false, err
+		return "", 0, false, err
 	}
 	h := sha256.New()
-	n, err := io.Copy(h, io.LimitReader(f, hashLimit+1))
+	n, err = io.Copy(h, io.LimitReader(f, limit+1))
 	if err != nil {
-		return "", false, err
+		return "", n, false, err
 	}
-	if n > hashLimit {
-		return "", false, nil
+	if n > limit {
+		return "", n, false, nil
 	}
-	return hex.EncodeToString(h.Sum(nil)), true, nil
+	return hex.EncodeToString(h.Sum(nil)), n, true, nil
 }
 
 // withSHA256 adds the whole file's sha256 to a read entry when it is small
