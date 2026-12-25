@@ -407,3 +407,14 @@ def test_summary_and_contact_sheet_tune_only():
                                   ["wilson95"]}
     assert summary["failures"][0]["failure_category"] == "kv_rule"
     assert "spent" in summary["note"]
+
+
+def test_heldout_v2_not_scored_by_prototype_runner():
+    # U2.0a preregisters/generates heldout_v2; U2.0b scores one-shot in
+    # the U2.1 container. Every heldout_v2 invocation here is refused,
+    # including sweeps/summary/contact-sheet shapes.
+    for extra in ([], ["--sweeps"], ["--summary-out", "/tmp/s.json"],
+                  ["--contact-sheet", "/tmp/c.png"]):
+        with pytest.raises(SystemExit):
+            run_all.main(["--split", "heldout_v2", "--out",
+                          "/tmp/never.json"] + extra)

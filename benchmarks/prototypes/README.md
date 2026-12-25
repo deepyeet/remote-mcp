@@ -25,13 +25,19 @@ uv run --project benchmarks pytest benchmarks/tests/test_prototypes.py benchmark
 Thresholds are frozen on tune; `--sweeps`, `--summary-out` and
 `--contact-sheet` are refused on the test split. The U0.4 gate failed
 as scored (673/675, run once); the test split is spent and must not
-be rescored -- a fresh held-out amendment is required for a gate
-pass, and the report's engine defaults are provisional until then
+be rescored. The U2.0a fresh held-out amendment is preregistered in
+`benchmarks/preregistration-v2-amendment.json` (heldout_v2, 50/class,
+100 for 1.0 classes, harder variants; see
+`docs/u20a-heldout-preregistration.md`); this runner refuses
+`--split heldout_v2` -- U2.0b scores it one-shot inside the U2.1
+container, and engine defaults stay provisional until the E6 lock
 (expire before U2.3/U2.4).
 Tiny/medium OCR models are fetched once by pinned URL into
 `.model-cache/` (gitignored, transient) and SHA-256-verified before
 execution; a mismatch fails closed. Delete the cache after a run.
 
-Blocked candidates (ledger provenance, see `docs/u04-prototype-report.md`):
-DocAligner, DocQuadNet ONNX/NCNN parity, UVDoc, GC-Net, veraPDF,
-Tesseract/OCRmyPDF. None were run or faked.
+Candidates (ledger provenance, see `docs/u04-prototype-report.md` and
+`docs/license-ledger.md` U2.0a section): DocAligner/RapidOCR/veraPDF/
+Tesseract pinned in U2.0a but not run on heldout_v2 until U2.0b;
+DocQuadNet/UVDoc deferred v1.1, GC-Net rejected. None were run or
+faked on heldout_v2.

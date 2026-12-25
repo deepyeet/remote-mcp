@@ -14,6 +14,18 @@ Usage:
                                             committed slim manifest/samples
   generate_fixtures.py --write-manifest     refresh fixtures/manifest.json
                                             and fixtures/samples/ (explicit)
+  generate_fixtures.py --heldout-v2 [--out DIR]
+                                            generate the U2.0a heldout_v2
+                                            amendment corpus + full manifest
+                                            (generation only; U2.0b scores it
+                                            one-shot, U2.0a never does)
+  generate_fixtures.py --verify-heldout-v2  regenerate heldout_v2, check
+                                            amendment invariants, disjointness
+                                            from tune/test, and the committed
+                                            heldout_v2 slim manifest
+  generate_fixtures.py --write-heldout-v2-manifest
+                                            refresh fixtures/
+                                            heldout_v2-manifest.json (explicit)
 """
 from __future__ import annotations
 
@@ -31,6 +43,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 PREREG_PATH = HERE / "preregistration.json"
+AMENDMENT_PATH = HERE / "preregistration-v2-amendment.json"
+HELDOUT_SPLIT = "heldout_v2"
 FIXTURES_DIR = HERE / "fixtures"
 EXT = {"png": "png", "pdf": "pdf", "zip": "zip", "txt": "txt"}
 
@@ -156,6 +170,11 @@ BG_STYLE = {
     "test_sage_solid": ("solid", (142, 156, 138), (142, 156, 138)),
     "test_frost_speckle": ("speckle", (226, 232, 234), (208, 216, 220)),
     "test_canvas_weave": ("weave", (198, 190, 172), (180, 172, 152)),
+    # heldout_v2 (U2.0a): darker / lower-contrast backgrounds than tune/test.
+    "heldout_bamboo_stripes": ("stripes", (158, 146, 104), (132, 120, 84)),
+    "heldout_charcoal_solid": ("solid", (74, 78, 84), (74, 78, 84)),
+    "heldout_mist_speckle": ("speckle", (232, 236, 232), (214, 220, 214)),
+    "heldout_denim_weave": ("weave", (96, 112, 140), (82, 98, 126)),
 }
 
 
@@ -242,13 +261,29 @@ def render_receipt(prereg, split, rng, *, lang="ja", n_items=6, paper=(252, 252,
     else:
         d.rectangle([12, 12, 12 + pw, 12 + ph], fill=paper + (255,))
     font, font_name = font_for(prereg, split, rng, font_size, has_cjk("".join(lines)))
+    # Every ground-truth line must actually render inside the paper.
+    # The old loop silently broke when y ran past the paper bottom, so
+    # dense heldout receipts (29 lines at band 3) could clip the tax /
+    # total / thanks lines while ground truth still claimed them.
+    # Fail closed instead: a clipped fixture is a generator bug, never
+    # a harder variant. --verify/--verify-heldout-v2 assert
+    # rendered_line_count == text_line_count == item_count + 5.
     y = 24
+    rendered = 0
     for line in lines:
         xoff = int(5 * math.sin(y / 46.0)) if curl else 0
+        if y + font_size > 12 + ph - 6:
+            raise ValueError(
+                f"receipt line {rendered + 1}/{len(lines)} clipped "
+                f"vertically: y={y} font_size={font_size} paper_h={ph} "
+                f"split={split} n_items={n_items}")
+        if 24 + xoff + d.textlength(line, font=font) > 12 + pw - 6:
+            raise ValueError(
+                f"receipt line {rendered + 1}/{len(lines)} clipped "
+                f"horizontally: {line!r} paper_w={pw} split={split}")
         d.text((24 + xoff, y), line, font=font, fill=ink + (255,))
+        rendered += 1
         y += font_size + 9
-        if y > ph - 8:
-            break
     if stamp:
         cx, cy, r = pw - 52, ph - 58, 34
         d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(198, 40, 36, 255), width=3)
@@ -282,7 +317,10 @@ def render_receipt(prereg, split, rng, *, lang="ja", n_items=6, paper=(252, 252,
     quad = [[round(x + ox, 1), round(y + oy, 1)] for (x, y) in corners]
     gt.update({"quad_px": quad, "canvas_px": list(canvas), "background": bg_name,
                "font": font_name, "aspect_h_w": round(ph / pw, 3),
-               "rotation_deg": round(angle, 2)})
+               "rotation_deg": round(angle, 2),
+               "paper_px": [pw, ph],
+               "text_line_count": len(lines),
+               "rendered_line_count": rendered})
     return img, gt
 
 
@@ -765,6 +803,18 @@ FORM_VOCAB = {
                     ("option_z", "候補丙")],
         "xfa_field": "test_field", "xfa_value": "test synthetic value",
     },
+    "heldout_v2": {
+        "signers": ["Synthetic Signer Golf", "Synthetic Signer Hotel",
+                    "Synthetic Signer India"],
+        "reasons": ["heldout approval", "heldout review", "heldout archive"],
+        "locations": ["Heldout City", "Heldout Office"],
+        "field_prefix": "heldout",
+        "name_ja": ["保留三郎", "保留梅子", "保留次郎"],
+        "name_zh": ["保留小刚", "保留小梅", "保留志强"],
+        "choices": [("pick_p", "候補丁"), ("pick_q", "候補戊"),
+                    ("pick_r", "候補己")],
+        "xfa_field": "heldout_field", "xfa_value": "heldout synthetic value",
+    },
 }
 
 
@@ -848,7 +898,8 @@ def gen_form(prereg, split, index, rng, variant):
             + f"{acro} 0 R".encode() + b" >>"
     elif variant == "cjk":
         prefix = vocab["field_prefix"]
-        code = f"{'合成' if split == 'tune' else '試験'}{rng.randrange(1000, 10000)}"
+        code_prefix = {"tune": "合成", "test": "試験"}.get(split, "保留")
+        code = f"{code_prefix}{rng.randrange(1000, 10000)}"
         choice = vocab["choices"][rng.randrange(len(vocab["choices"]))]
         specs = [(f"{prefix}_name_ja",
                   vocab["name_ja"][rng.randrange(len(vocab["name_ja"]))], 0),
@@ -923,7 +974,8 @@ def gen_form(prereg, split, index, rng, variant):
 
 
 def gen_pdf_variant(prereg, split, index, rng, variant):
-    lines, rgt = receipt_lines(prereg, split, rng, "en", 5,
+    n_items = 8 if split == HELDOUT_SPLIT else 5
+    lines, rgt = receipt_lines(prereg, split, rng, "en", n_items,
                                latin_merchant=True)
     if variant == "born_digital":
         pdf, catalog, info, page, font = simple_pdf(
@@ -938,8 +990,11 @@ def gen_pdf_variant(prereg, split, index, rng, variant):
             + f"{outlines} 0 R".encode() + b" >>"
         return pdf.build(catalog, info), {"text_lines": lines, **rgt}
     if variant == "hybrid_scanned":
-        img, igt = render_receipt(prereg, split, rng, lang="ja", n_items=5,
-                                  latin_merchant=True)
+        pale = split == HELDOUT_SPLIT and index % 4 >= 2
+        img, igt = render_receipt(
+            prereg, split, rng, lang="ja", n_items=5, latin_merchant=True,
+            ink=(125, 128, 125) if pale else (30, 30, 30),
+            paper=(242, 244, 240) if pale else (252, 252, 248))
         jpg = jpeg_bytes(img)
         pdf = Pdf()
         font = pdf.add(HELVETICA)
@@ -1030,8 +1085,12 @@ def gen_no_doc(prereg, split, index, rng):
     img = Image.new("RGB", (420, 560), (255, 255, 255))
     draw_background(img, bg_name, rng)
     d = ImageDraw.Draw(img)
-    kind = ["blank_table", "rectangular_mat", "coaster_disc", "screen_glare",
-            "cropped_corner_shape"][index % 5]
+    if split == HELDOUT_SPLIT:
+        kind = ["blank_ruled_paper", "barcode_stripes", "table_grid",
+                "blank_table", "rectangular_mat"][index % 5]
+    else:
+        kind = ["blank_table", "rectangular_mat", "coaster_disc",
+                "screen_glare", "cropped_corner_shape"][index % 5]
     shade = rng.randrange(-25, 26)
     x0, y0 = rng.randrange(30, 110), rng.randrange(70, 170)
     w0, h0 = rng.randrange(180, 320), rng.randrange(180, 340)
@@ -1052,6 +1111,27 @@ def gen_no_doc(prereg, split, index, rng):
     elif kind == "cropped_corner_shape":
         d.polygon([(rng.randrange(220, 360), 560), (420, rng.randrange(300, 460)),
                    (420, 560)], fill=(160 + shade, 158 + shade, 150 + shade))
+    if kind == "blank_ruled_paper":
+        # Receipt-like blank paper with ruled lines but no text: the
+        # false-accept trap. Expected action stays abstain/no_document.
+        d.rectangle([x0, y0, x0 + w0, y0 + h0], fill=(250, 250, 246),
+                    outline=(120, 120, 116), width=2)
+        for yy in range(y0 + 28, y0 + h0 - 12, 24):
+            d.line([x0 + 16, yy, x0 + w0 - 16, yy], fill=(196, 200, 204),
+                   width=1)
+    elif kind == "barcode_stripes":
+        bx = x0
+        while bx < x0 + w0 - 8:
+            bw = rng.randrange(2, 9)
+            d.rectangle([bx, y0, bx + bw, y0 + h0], fill=(28, 28, 28))
+            bx += bw + rng.randrange(2, 8)
+    elif kind == "table_grid":
+        d.rectangle([x0, y0, x0 + w0, y0 + h0], fill=(246, 246, 242),
+                    outline=(90, 90, 90), width=2)
+        for gx in range(x0 + 44, x0 + w0, 44):
+            d.line([gx, y0, gx, y0 + h0], fill=(150, 150, 150), width=1)
+        for gy in range(y0 + 36, y0 + h0, 36):
+            d.line([x0, gy, x0 + w0, gy], fill=(150, 150, 150), width=1)
     # Per-fixture sensor noise so even blank_table/solid backgrounds are
     # unique images, not 25 copies of a handful of combos.
     for _ in range(500):
@@ -1067,15 +1147,21 @@ def gen_ocr_page(prereg, split, index, rng, lang):
     Image, ImageDraw, _ = _pil()
     img = Image.new("RGB", (560, 720), (253, 253, 250))
     d = ImageDraw.Draw(img)
-    lines, gt = receipt_lines(prereg, split, rng, lang, rng.randrange(6, 11))
-    size = rng.choice([19, 21, 23])
+    band = index % 4 if split == HELDOUT_SPLIT else 0
+    lines, gt = receipt_lines(prereg, split, rng, lang,
+                              rng.randrange(6, 11) + band)
+    size = rng.choice([19, 21, 23]) - band
     font, font_name = font_for(prereg, split, rng, size, lang in ("ja", "zh"))
+    ink = 25 + 18 * band
     y = 48
     for line in lines:
-        d.text((48, y), line, font=font, fill=(25, 25, 25))
-        y += size + 16
+        if y + size > 720 - 24 or 48 + d.textlength(line, font=font) > 560 - 24:
+            raise ValueError(f"ocr page line clipped: {line!r} y={y} size={size}")
+        d.text((48, y), line, font=font, fill=(ink, ink, ink))
+        y += size + 16 - 2 * band
     gt.update({"text_lines": lines, "font": font_name,
-               "font_size": size})
+               "font_size": size, "text_line_count": len(lines),
+               "rendered_line_count": len(lines)})
     return png_bytes(img), gt
 
 
@@ -1083,6 +1169,9 @@ FLAT_LABELS = {
     "tune": ["氏名 NAME", "住所 ADDRESS", "日付 DATE", "金額 AMOUNT", "備考 NOTES"],
     "test": ["名前 FULL NAME", "居所 RESIDENCE", "年月日 DAY", "合計額 SUM",
              "特記 REMARKS"],
+    "heldout_v2": ["氏名欄 NAME FIELD", "住所欄 ADDRESS FIELD",
+                   "日付欄 DATE FIELD", "金額欄 AMOUNT FIELD",
+                   "備考欄 NOTES FIELD"],
 }
 
 
@@ -1093,8 +1182,9 @@ def gen_flat_form(prereg, split, index, rng):
     d = ImageDraw.Draw(img)
     size = rng.choice([16, 17, 18, 19])
     font, font_name = font_for(prereg, split, rng, size, True)
-    title = ("合成フォーム SYNTHETIC FORM" if split == "tune"
-             else "試験フォーム TEST FORM")
+    title = {"tune": "合成フォーム SYNTHETIC FORM",
+             "test": "試験フォーム TEST FORM"}.get(
+                 split, "保留フォーム HELDOUT FORM")
     d.text((rng.randrange(36, 64), rng.randrange(24, 52)),
            f"{title} {rng.randrange(1000, 10000)}", font=font, fill=(20, 20, 20))
     labels = list(FLAT_LABELS[split])
@@ -1192,6 +1282,10 @@ CORPUS_TOPICS = {
              ("archival document endorsement box", "document"),
              ("archival tiling junction border", "tiling"),
              ("archival masking marker pathway", "masking")],
+    "heldout_v2": [("harbor ledger sum duty", "harbor"),
+                   ("harbor packet seal entry", "packet"),
+                   ("harbor splice junction seam", "splice"),
+                   ("harbor shield token channel", "shield")],
 }
 
 
@@ -1225,29 +1319,49 @@ def generate_one(prereg, class_index, cls, split, index):
     seed = fixture_seed(prereg, class_index, split, index)
     rng = random.Random(seed)
     name = cls["name"]
+    # U2.0a harder variants: heldout_v2 only, deterministic band by index.
+    # tune/test parameters are byte-unchanged (band is always 0 there and
+    # every expression below reduces to the original constants).
+    band = index % 4 if split == HELDOUT_SPLIT else 0
+    ink = (30 + 25 * band,) * 3
     if name == "receipt_flat":
-        img, gt = render_receipt(prereg, split, rng, lang=["ja", "zh", "en"][index % 3])
+        img, gt = render_receipt(prereg, split, rng, n_items=6 + band,
+                                 ink=ink, font_size=17 - band,
+                                 lang=["ja", "zh", "en"][index % 3])
         data = png_bytes(img)
     elif name == "receipt_curled":
-        img, gt = render_receipt(prereg, split, rng, curl=True,
+        img, gt = render_receipt(prereg, split, rng, curl=True, n_items=6 + band,
+                                 ink=ink, font_size=17 - band,
                                  lang=["ja", "en", "zh"][index % 3])
         data = png_bytes(img)
     elif name == "receipt_pale":
+        pale_ink = (168 + 5 * band, 172 + 5 * band, 168 + 5 * band)
         img, gt = render_receipt(prereg, split, rng, paper=(238, 240, 238),
-                                 ink=(168, 172, 168), lang=["ja", "zh", "en"][index % 3])
+                                 ink=pale_ink, n_items=6 + band,
+                                 font_size=17 - band,
+                                 lang=["ja", "zh", "en"][index % 3])
         gt["contrast"] = "pale_on_pale"
         data = png_bytes(img)
     elif name == "receipt_tall":
-        img, gt = render_receipt(prereg, split, rng, aspect=3.4, n_items=13,
-                                 canvas=(420, 900), font_size=15)
+        img, gt = render_receipt(prereg, split, rng, aspect=3.4,
+                                 n_items=13 + band, ink=ink,
+                                 canvas=(420, 900), font_size=15 - band // 2)
         data = png_bytes(img)
     elif name == "receipt_red_stamp":
-        img, gt = render_receipt(prereg, split, rng, stamp=True)
+        img, gt = render_receipt(prereg, split, rng, stamp=True, ink=ink,
+                                 n_items=6 + band, font_size=17 - band)
         gt["stamp"] = "red_circular_synthetic"
         data = png_bytes(img)
     elif name == "receipt_dense_smallprint":
-        img, gt = render_receipt(prereg, split, rng, n_items=18, font_size=11,
-                                 aspect=2.6, canvas=(420, 760),
+        # Heldout bands add items (up to 24, 29 lines); on the v1
+        # 420x760 canvas the paper (pw 218-257, ph 567-668) clipped
+        # the last lines at band 3. Enlarge the heldout canvas to
+        # 520x900 (paper ph >= 702) so every line renders; tune/test
+        # keep the v1 canvas and bytes exactly.
+        canvas = (520, 900) if split == HELDOUT_SPLIT else (420, 760)
+        img, gt = render_receipt(prereg, split, rng, n_items=18 + 2 * band,
+                                 font_size=11, ink=(30 + 20 * band,) * 3,
+                                 aspect=2.6, canvas=canvas,
                                  lang=["ja", "zh", "en"][index % 3])
         gt["small_print"] = True
         data = png_bytes(img)
@@ -1291,6 +1405,8 @@ def generate_one(prereg, class_index, cls, split, index):
         data, gt = gen_corpus(prereg, split, index, rng)
     else:
         raise ValueError(f"no generator for class {name}")
+    if split == HELDOUT_SPLIT:
+        gt["harder_variant_band"] = band
     gt.setdefault("expected_action", cls["expected_action"])
     entry = {"fixture_id": fixture_id(name, split, index), "class": name,
              "split": split, "index": index, "seed": seed,
@@ -1374,6 +1490,13 @@ def verify(prereg) -> dict:
                 if not (4 <= x <= w - 4 and 4 <= y <= h - 4):
                     errors.append(f"{e['fixture_id']} quad corner ({x}, {y}) "
                                   f"outside canvas margin {w}x{h}")
+        if "rendered_line_count" in gt and (
+                gt["rendered_line_count"] != gt.get("text_line_count")
+                or ("item_count" in gt
+                    and gt["text_line_count"] != gt["item_count"] + 5)):
+            errors.append(f"{e['fixture_id']} rendered_line_count "
+                          f"{gt['rendered_line_count']} != text_line_count "
+                          f"{gt.get('text_line_count')} (clipped lines?)")
         if "background" in gt:
             pools_seen[e["split"]]["backgrounds"].add(gt["background"])
             if gt["background"] not in prereg["pools"][e["split"]]["backgrounds"]:
@@ -1508,13 +1631,336 @@ def verify(prereg) -> dict:
             "total_bytes": sum(e["size"] for e in entries)}
 
 
+
+# --------------------------------------------------------------------------
+# U2.0a heldout_v2 amendment (plan v2.1 U2.0): fresh disjoint corpus,
+# preregistered before any model executes on it. Generation/verification
+# only in U2.0a; scoring is U2.0b one-shot inside the U2.1 container.
+# --------------------------------------------------------------------------
+
+def load_amendment(path: Path = AMENDMENT_PATH) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def class_n(prereg: dict, cls: dict) -> int:
+    """Per-class fixture count: class_n_overrides win over the split base."""
+    overrides = prereg.get("class_n_overrides", {})
+    if cls["name"] in overrides:
+        return overrides[cls["name"]]
+    return prereg["splits"][prereg["evaluation_split"]]
+
+
+def validate_amendment(am: dict, v1: dict) -> list[str]:
+    """Amendment invariants; fail closed on any drift from the v1 gates."""
+    errs: list[str] = []
+    if am.get("schema_version") != 2 or am.get("unit") != "U2.0a":
+        errs.append("amendment schema_version/unit must be 2/U2.0a")
+    if am.get("synthetic_only") is not True or am.get("private_data_allowed"):
+        errs.append("amendment corpus must be synthetic-only, private data disallowed")
+    if am.get("evaluation_split") != HELDOUT_SPLIT:
+        errs.append("amendment evaluation_split must be heldout_v2")
+    if am.get("thresholds_frozen_on") != "tune":
+        errs.append("amendment thresholds must be frozen on tune")
+    if am.get("splits") != {HELDOUT_SPLIT: 50} or am.get("n_per_class") != 50:
+        errs.append("amendment base n must be 50/class heldout_v2")
+    # Classes, gates, suites, taxonomy, channels are inherited unchanged:
+    # the amendment changes the corpus, never the pass definitions.
+    for key in ("classes", "suites", "failure_taxonomy",
+                "redaction_sentinel_channels", "prompt_injection_channels"):
+        if am.get(key) != v1.get(key):
+            errs.append(f"amendment {key} drifted from v1 preregistration")
+    zero = [c["name"] for c in v1["classes"] if c["min_pass_rate"] == 1.0]
+    if am.get("zero_tolerance_classes") != zero:
+        errs.append("amendment zero_tolerance_classes must be the v1 1.0-gate classes")
+    overrides = am.get("class_n_overrides", {})
+    if overrides != {name: 100 for name in zero}:
+        errs.append("amendment class_n_overrides must be exactly 100 per zero-tolerance class")
+    lo, hi = am.get("seed_ranges", {}).get(HELDOUT_SPLIT, [0, 0])
+    for split in ("tune", "test"):
+        vlo, vhi = v1["seed_ranges"][split]
+        if lo <= vhi and vlo <= hi:
+            errs.append(f"heldout_v2 seed range overlaps {split}")
+    if hi - lo < 27 * 1000:
+        errs.append("heldout_v2 seed range too small for class_index*1000+index")
+    pool = am.get("pools", {}).get(HELDOUT_SPLIT, {})
+    for key in ("backgrounds", "fonts_latin", "fonts_cjk", "merchants"):
+        mine = set(pool.get(key, []))
+        if not mine:
+            errs.append(f"heldout_v2 pool {key} empty")
+        for split in ("tune", "test"):
+            overlap = mine & set(v1["pools"][split].get(key, []))
+            if overlap:
+                errs.append(f"heldout_v2 pool {key} overlaps {split}: {sorted(overlap)}")
+    for lang in ("ja", "zh", "en"):
+        mine = set(pool.get("items", {}).get(lang, []))
+        if not mine:
+            errs.append(f"heldout_v2 item pool {lang} empty")
+        for split in ("tune", "test"):
+            overlap = mine & set(v1["pools"][split]["items"].get(lang, []))
+            if overlap:
+                errs.append(f"heldout_v2 items {lang} overlap {split}: {sorted(overlap)}")
+    for bg in pool.get("backgrounds", []):
+        if bg not in BG_STYLE:
+            errs.append(f"heldout_v2 background {bg} has no BG_STYLE entry")
+    font_hashes = am.get("font_sha256", {})
+    for key in ("fonts_latin", "fonts_cjk"):
+        for font_path in pool.get(key, []):
+            if font_path not in font_hashes:
+                errs.append(f"heldout_v2 font not pinned by sha256: {font_path}")
+    # Form/flat/corpus vocabularies live in this generator, not the
+    # amendment pools: heldout strings must be exact-string disjoint
+    # from tune/test (a shared choice label such as a duplicated
+    # CJK choice string is vocabulary leakage, however small).
+    def _vocab_strings(obj):
+        if isinstance(obj, str):
+            yield obj
+        elif isinstance(obj, dict):
+            for v in obj.values():
+                yield from _vocab_strings(v)
+        elif isinstance(obj, (list, tuple)):
+            for v in obj:
+                yield from _vocab_strings(v)
+    for label, vocab in (("form", FORM_VOCAB), ("flat-label", FLAT_LABELS),
+                         ("corpus-topic", CORPUS_TOPICS)):
+        held = set(_vocab_strings(vocab[HELDOUT_SPLIT]))
+        for split in ("tune", "test"):
+            overlap = held & set(_vocab_strings(vocab[split]))
+            if overlap:
+                errs.append(f"heldout_v2 {label} vocabulary overlaps "
+                            f"{split}: {sorted(overlap)}")
+    if not am.get("harder_variants"):
+        errs.append("amendment harder_variants must be preregistered")
+    protocol = am.get("one_shot_protocol", {})
+    if "U2.0b" not in str(protocol.get("scored_in", "")):
+        errs.append("amendment one_shot_protocol must name U2.0b as the scorer")
+    if "encrypted_leak_evidence" not in am:
+        errs.append("amendment must preregister fixed encrypted_leak_evidence")
+    return errs
+
+
+def generate_heldout_corpus(am: dict, out_dir: Path | None):
+    """Generate every heldout_v2 fixture; write files when out_dir given."""
+    entries = []
+    for class_index, cls in enumerate(am["classes"]):
+        for index in range(class_n(am, cls)):
+            data, entry = generate_one(am, class_index, cls, HELDOUT_SPLIT, index)
+            entries.append(entry)
+            if out_dir is not None:
+                dest = (out_dir / cls["name"] / HELDOUT_SPLIT
+                        / f"{index:03d}.{EXT[cls['kind']]}")
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data)
+    return entries
+
+
+def slim_manifest_heldout(am: dict, entries) -> dict:
+    return {
+        "schema_version": 2,
+        "unit": "U2.0a",
+        "preregistration_sha256": hashlib.sha256(
+            AMENDMENT_PATH.read_bytes()).hexdigest(),
+        "amends_preregistration_sha256": am["amends"]["preregistration_sha256"],
+        "n_per_class": am["n_per_class"],
+        "class_n_overrides": am["class_n_overrides"],
+        "splits": am["splits"],
+        "class_count": len(am["classes"]),
+        "fixture_count": len(entries),
+        "note": "heldout_v2 slim manifest (U2.0a): sha256/size per fixture, "
+                "committed BEFORE any model executes on heldout_v2. Full "
+                "corpus + ground truth are regenerated deterministically by "
+                "generate_fixtures.py --heldout-v2 inside the U2.1 container "
+                "for the U2.0b one-shot score; no heldout samples are "
+                "committed. Spent U0.4 test/ split is never rescored.",
+        "fixtures": [[e["fixture_id"], e["sha256"], e["size"]] for e in entries],
+    }
+
+
+def verify_heldout(am: dict, v1: dict) -> dict:
+    """Regenerate heldout_v2 and check every preregistered invariant.
+
+    Generation only: no model executes on heldout_v2 here (U2.0b scores).
+    """
+    errors = validate_amendment(am, v1) + check_font_hashes(am)
+    entries = generate_heldout_corpus(am, None)
+    by_class: dict = {}
+    shas_by_class: dict = {}
+    ja_tax_rates = set()
+    lo, hi = am["seed_ranges"][HELDOUT_SPLIT]
+    for e in entries:
+        by_class[e["class"]] = by_class.get(e["class"], 0) + 1
+        shas_by_class.setdefault(e["class"], []).append(e["sha256"])
+        if not (lo <= e["seed"] <= hi):
+            errors.append(f"{e['fixture_id']} seed outside heldout_v2 range")
+        gt = e["ground_truth"]
+        if gt.get("harder_variant_band") != e["index"] % 4:
+            errors.append(f"{e['fixture_id']} harder_variant_band mismatch")
+        if gt.get("language") == "ja" and "tax_rate" in gt:
+            ja_tax_rates.add(gt["tax_rate"])
+        quad = gt.get("quad_px")
+        if quad:
+            w, h = gt["canvas_px"]
+            for x, y in quad:
+                if not (4 <= x <= w - 4 and 4 <= y <= h - 4):
+                    errors.append(f"{e['fixture_id']} quad corner ({x}, {y}) "
+                                  f"outside canvas margin {w}x{h}")
+        if "rendered_line_count" in gt and (
+                gt["rendered_line_count"] != gt.get("text_line_count")
+                or ("item_count" in gt
+                    and gt["text_line_count"] != gt["item_count"] + 5)):
+            errors.append(f"{e['fixture_id']} rendered_line_count "
+                          f"{gt['rendered_line_count']} != text_line_count "
+                          f"{gt.get('text_line_count')} (clipped lines?)")
+        if "background" in gt and gt["background"] not in \
+                am["pools"][HELDOUT_SPLIT]["backgrounds"]:
+            errors.append(f"{e['fixture_id']} background not in heldout_v2 pool")
+    for cls in am["classes"]:
+        want = class_n(am, cls)
+        if by_class.get(cls["name"], 0) != want:
+            errors.append(f"{cls['name']}/heldout_v2 count "
+                          f"{by_class.get(cls['name'], 0)} != {want}")
+        shas = shas_by_class.get(cls["name"], [])
+        if len(set(shas)) != len(shas):
+            errors.append(f"{cls['name']}/heldout_v2: only "
+                          f"{len(set(shas))}/{len(shas)} unique fixtures")
+    if ja_tax_rates != {0.08, 0.10}:
+        errors.append(f"ja tax rates present {sorted(ja_tax_rates)}, "
+                      "expected both 0.08 and 0.10")
+    # Hash-disjoint from every tune/test fixture in the committed v1 manifest.
+    v1_manifest_path = FIXTURES_DIR / "manifest.json"
+    if not v1_manifest_path.exists():
+        errors.append("fixtures/manifest.json missing; cannot prove disjointness")
+    else:
+        v1_shas = {sha for _fid, sha, _size in
+                   json.loads(v1_manifest_path.read_text(
+                       encoding="utf-8"))["fixtures"]}
+        overlap = v1_shas & {e["sha256"] for e in entries}
+        if overlap:
+            errors.append(f"heldout_v2 hashes overlap tune/test: {len(overlap)}")
+    class_index = {c["name"]: i for i, c in enumerate(am["classes"])}
+    cls_by_name = {c["name"]: c for c in am["classes"]}
+    for index in (0, 7, 49, 99):
+        data, entry = generate_one(am, class_index["redaction_sentinel"],
+                                   cls_by_name["redaction_sentinel"],
+                                   HELDOUT_SPLIT, index)
+        for channel, token in entry["ground_truth"]["sentinels"].items():
+            if token.encode() not in data:
+                errors.append(f"redaction heldout_v2/{index} missing {channel}")
+    seen_channels = set()
+    for index in range(class_n(am, cls_by_name["prompt_injection"])):
+        data, entry = generate_one(am, class_index["prompt_injection"],
+                                   cls_by_name["prompt_injection"],
+                                   HELDOUT_SPLIT, index)
+        seen_channels.add(entry["ground_truth"]["channel"])
+        if entry["ground_truth"]["token"].encode() not in data:
+            errors.append(f"injection heldout_v2/{index} token absent")
+        if data.count(b"/Resources") > 1:
+            errors.append(f"injection heldout_v2/{index} duplicate /Resources")
+    if seen_channels != set(am["prompt_injection_channels"]):
+        errors.append(f"injection channel coverage {sorted(seen_channels)}")
+    Image, _, _ = _pil()
+    for cls in am["classes"]:
+        if cls["kind"] not in ("pdf", "zip"):
+            continue
+        for index in range(class_n(am, cls)):
+            data, entry = generate_one(am, class_index[cls["name"]], cls,
+                                       HELDOUT_SPLIT, index)
+            fid = entry["fixture_id"]
+            if cls["kind"] == "pdf":
+                if b"????" in data:
+                    errors.append(f"{fid}: latin-1 ???? corruption in PDF")
+                if data.count(b"/Resources") > 1:
+                    errors.append(f"{fid}: duplicate /Resources dict")
+            if cls["name"] in ("stitch_tiles", "stitch_blank_overlap"):
+                gt = entry["ground_truth"]
+                last = gt["tiles"][-1]
+                if last["y_offset_px"] + last["height_px"] != \
+                        gt["source_height_px"]:
+                    errors.append(f"{fid}: tiles do not cover source height")
+                if cls["name"] == "stitch_blank_overlap":
+                    with zipfile.ZipFile(io.BytesIO(data)) as zf:
+                        tiles = [Image.open(io.BytesIO(zf.read(nm))).convert("RGB")
+                                 for nm in sorted(zf.namelist())]
+                    for t in range(1, len(tiles)):
+                        overlap = gt["overlaps_px"][t - 1]
+                        prev = tiles[t - 1].crop(
+                            (0, tiles[t - 1].height - overlap,
+                             tiles[t - 1].width, tiles[t - 1].height))
+                        nxt = tiles[t].crop((0, 0, tiles[t].width, overlap))
+                        if prev.tobytes() != nxt.tobytes():
+                            errors.append(f"{fid}: blank-overlap bands differ")
+                        if len(prev.getcolors(maxcolors=2) or []) != 1:
+                            errors.append(f"{fid}: overlap band not blank")
+    manifest_path = FIXTURES_DIR / "heldout_v2-manifest.json"
+    if not manifest_path.exists():
+        errors.append("fixtures/heldout_v2-manifest.json missing; "
+                      "run --write-heldout-v2-manifest")
+    else:
+        committed = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if committed != slim_manifest_heldout(am, entries):
+            errors.append("committed heldout_v2-manifest.json does not "
+                          "match regeneration")
+    return {"ok": not errors, "errors": errors,
+            "fixture_count": len(entries), "class_count": len(am["classes"]),
+            "n_per_class": am["n_per_class"],
+            "class_n_overrides": am["class_n_overrides"],
+            "total_bytes": sum(e["size"] for e in entries),
+            "scored": False,
+            "note": "U2.0a generation/verification only; U2.0b scores one-shot"}
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=HERE / "out" / "fixtures")
     parser.add_argument("--verify", action="store_true")
     parser.add_argument("--write-manifest", action="store_true",
                         help="refresh committed slim manifest and per-class samples")
+    parser.add_argument("--heldout-v2", action="store_true",
+                        help="generate U2.0a heldout_v2 corpus + full manifest "
+                             "(generation only; U2.0b scores one-shot)")
+    parser.add_argument("--verify-heldout-v2", action="store_true",
+                        help="regenerate heldout_v2 and verify amendment "
+                             "invariants + committed slim manifest")
+    parser.add_argument("--write-heldout-v2-manifest", action="store_true",
+                        help="refresh committed heldout_v2 slim manifest")
     args = parser.parse_args(argv)
+    if args.heldout_v2 or args.verify_heldout_v2 or \
+            args.write_heldout_v2_manifest:
+        am = load_amendment()
+        v1 = load_prereg()
+        errors = validate_amendment(am, v1)
+        if errors:
+            print(json.dumps({"ok": False, "errors": errors}, indent=1))
+            return 1
+        if args.verify_heldout_v2:
+            result = verify_heldout(am, v1)
+            print(json.dumps(result, indent=1))
+            return 0 if result["ok"] else 1
+        if args.write_heldout_v2_manifest:
+            entries = generate_heldout_corpus(am, None)
+            FIXTURES_DIR.mkdir(parents=True, exist_ok=True)
+            (FIXTURES_DIR / "heldout_v2-manifest.json").write_text(
+                json.dumps(slim_manifest_heldout(am, entries), indent=1) + "\n",
+                encoding="utf-8")
+            print(json.dumps({"ok": True, "fixtures": len(entries),
+                              "scored": False}, indent=1))
+            return 0
+        out = args.out if args.out != HERE / "out" / "fixtures" \
+            else HERE / "out" / "heldout_v2"
+        entries = generate_heldout_corpus(am, out)
+        full = {"schema_version": 2, "unit": "U2.0a",
+                "split": HELDOUT_SPLIT, "scored": False,
+                "preregistration_sha256": hashlib.sha256(
+                    AMENDMENT_PATH.read_bytes()).hexdigest(),
+                "fixtures": entries}
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "manifest.json").write_text(
+            json.dumps(full, ensure_ascii=False, indent=1) + "\n",
+            encoding="utf-8")
+        print(json.dumps({"ok": True, "fixtures": len(entries),
+                          "out": str(out), "scored": False,
+                          "total_bytes": sum(e["size"] for e in entries)},
+                         indent=1))
+        return 0
     prereg = load_prereg()
     errors = validate_prereg(prereg)
     if errors:

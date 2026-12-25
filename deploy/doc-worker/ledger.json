@@ -275,7 +275,7 @@
       "weights_license": "Apache-2.0 (official weights)"
     },
     {
-      "attribution": "Retain upstream notices for DocAligner FastViT-T8 heatmap model.",
+      "attribution": "\"Apache License\" \"Version 2.0, January 2004\" (no copyright line in pinned LICENSE; DocsaidLab/DocAligner commit 3275b0f07f8e99d8c01cb0774dea2549be1416b6); license text: licenses/docaligner-fastvit-t8/LICENSE",
       "code_license": "Apache-2.0",
       "conversion": "vendor_artifact",
       "conversion_script_commit": null,
@@ -283,37 +283,42 @@
       "font_license": null,
       "id": "docaligner-fastvit-t8",
       "kind": "model",
-      "license_text_sha256": null,
+      "license_text_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
       "local_private_ok": true,
       "modifications": "None planned; unmodified upstream artifact.",
       "name": "DocAligner FastViT-T8 heatmap model",
-      "notes": "Corner heatmap candidate; wrapper computes raw heatmap-peak confidence. Vendor pinned ONNX + SHA-256, reimplement pre/post.",
+      "notes": "U2.0a PIN v1.0: official ONNX fastvit_t8_h_e_bifpn_256_fp32.onnx (13167814 bytes) sha256 950070fd4a46e25d46db7c35d0ed77612d9063f70d4543c7c504f0da6a943a89 in deploy/doc-worker/models/MANIFEST.sha256, downloaded 2026-12-25 from the upstream Google Drive file_id 1W88oOkHjMza6xXbDxrG8k_C-Tf2aYKJ4 recorded in docaligner/heatmap_reg/infer.py at commit 3275b0f07f8e99d8c01cb0774dea2549be1416b6 and hash-verified (not executed on heldout_v2). Direct fetch URL is https://drive.usercontent.google.com/download with id=1W88oOkHjMza6xXbDxrG8k_C-Tf2aYKJ4 export=download confirm=t query parameters; pinned_urls carries the query-free Drive file URL per ledger URL rules, and U2.1 fetch_models must verify the MANIFEST sha256 before use and fail closed on mismatch. Third-party Hugging Face mirrors were rejected as provenance substitutes. No docaligner-docsaid pip package / runtime download; wrapper computes raw heatmap-peak confidence (256x256 preprocess). Training dataset terms separate; datasets not redistributed. License text vendored at deploy/doc-worker/licenses/docaligner-fastvit-t8/LICENSE, sha256-verified against license_text_sha256.",
       "phases": [
         0,
         2,
         3,
         4
       ],
-      "pinned_urls": [],
+      "pinned_urls": [
+        "https://drive.google.com/file/d/1W88oOkHjMza6xXbDxrG8k_C-Tf2aYKJ4/view",
+        "https://raw.githubusercontent.com/DocsaidLab/DocAligner/3275b0f07f8e99d8c01cb0774dea2549be1416b6/LICENSE"
+      ],
       "provenance_status": "verified",
       "public_image_obligations": [
         "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
       ],
-      "required_before_use": true,
+      "required_before_use": false,
       "source_refs": [
         "research-brief section 5.1",
         "deep-dive section 2.1.1",
-        "plan-v2 P0-1"
+        "plan-v2 P0-1",
+        "U2.0a pin 2026-12-25",
+        "plan v2.1 U2.0a / E6 adjudication Decision F"
       ],
       "tier": "green",
-      "upstream": "DocAligner FastViT-T8 heatmap model",
-      "upstream_commit": null,
+      "upstream": "DocsaidLab/DocAligner",
+      "upstream_commit": "3275b0f07f8e99d8c01cb0774dea2549be1416b6",
       "usage": "embed",
-      "version_observed": null,
+      "version_observed": "1.1.1 (tag 1.1.1 = upstream HEAD observed 2026-12-25)",
       "weights_license": "Apache-2.0 (official weights)"
     },
     {
-      "attribution": "Retain upstream notices for DocAligner LCNet100 (PP-LCNet100) heatmap model.",
+      "attribution": "\"Apache License\" \"Version 2.0, January 2004\" (no copyright line in pinned LICENSE; DocsaidLab/DocAligner commit 3275b0f07f8e99d8c01cb0774dea2549be1416b6); license text: licenses/docaligner-lcnet100/LICENSE",
       "code_license": "Apache-2.0",
       "conversion": "vendor_artifact",
       "conversion_script_commit": null,
@@ -321,33 +326,38 @@
       "font_license": null,
       "id": "docaligner-lcnet100",
       "kind": "model",
-      "license_text_sha256": null,
+      "license_text_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
       "local_private_ok": true,
       "modifications": "None planned; unmodified upstream artifact.",
       "name": "DocAligner LCNet100 (PP-LCNet100) heatmap model",
-      "notes": "Pi-favoured corner model candidate. Vendor pinned ONNX + SHA-256; pip package downloads weights/font at runtime and must not be depended on.",
+      "notes": "U2.0a PIN v1.0: official ONNX lcnet100_h_e_bifpn_256_fp32.onnx (4767987 bytes) sha256 f4117b786e3a18470f3865c93f3c2bd69d9b998edd60f385574a5c665e79594e in deploy/doc-worker/models/MANIFEST.sha256, downloaded 2026-12-25 from the upstream Google Drive file_id 1IlbLPkCv-TdaBLOPh_4J97P1_KHYYJ7a recorded in docaligner/heatmap_reg/infer.py at commit 3275b0f07f8e99d8c01cb0774dea2549be1416b6 and hash-verified (not executed on heldout_v2). Direct fetch URL is https://drive.usercontent.google.com/download with id=1IlbLPkCv-TdaBLOPh_4J97P1_KHYYJ7a export=download confirm=t query parameters; pinned_urls carries the query-free Drive file URL per ledger URL rules, and U2.1 fetch_models must verify the MANIFEST sha256 before use and fail closed on mismatch. Third-party Hugging Face mirrors were rejected as provenance substitutes. No docaligner-docsaid pip package / runtime download; wrapper computes raw heatmap-peak confidence (256x256 preprocess). Training dataset terms separate; datasets not redistributed. License text vendored at deploy/doc-worker/licenses/docaligner-lcnet100/LICENSE, sha256-verified against license_text_sha256.",
       "phases": [
         0,
         2,
         3,
         4
       ],
-      "pinned_urls": [],
+      "pinned_urls": [
+        "https://drive.google.com/file/d/1IlbLPkCv-TdaBLOPh_4J97P1_KHYYJ7a/view",
+        "https://raw.githubusercontent.com/DocsaidLab/DocAligner/3275b0f07f8e99d8c01cb0774dea2549be1416b6/LICENSE"
+      ],
       "provenance_status": "verified",
       "public_image_obligations": [
         "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
       ],
-      "required_before_use": true,
+      "required_before_use": false,
       "source_refs": [
         "research-brief section 5.1",
         "deep-dive section 2.1.1",
-        "plan-v2 P0-1"
+        "plan-v2 P0-1",
+        "U2.0a pin 2026-12-25",
+        "plan v2.1 U2.0a / E6 adjudication Decision F"
       ],
       "tier": "green",
-      "upstream": "DocAligner LCNet100 (PP-LCNet100) heatmap model",
-      "upstream_commit": null,
+      "upstream": "DocsaidLab/DocAligner",
+      "upstream_commit": "3275b0f07f8e99d8c01cb0774dea2549be1416b6",
       "usage": "embed",
-      "version_observed": null,
+      "version_observed": "1.1.1 (tag 1.1.1 = upstream HEAD observed 2026-12-25)",
       "weights_license": "Apache-2.0 (official weights)"
     },
     {
@@ -994,7 +1004,7 @@
       "weights_license": null
     },
     {
-      "attribution": "Retain upstream notices for GC-Net illumination weights (GCDRNet).",
+      "attribution": "Copyright (c) 2024 Jiaxin Zhang; MIT License (code LICENSE.txt only, does not grant the weights); license text: licenses/gc-net-weights/LICENSE",
       "code_license": "MIT",
       "conversion": "unknown",
       "conversion_script_commit": null,
@@ -1002,16 +1012,19 @@
       "font_license": null,
       "id": "gc-net-weights",
       "kind": "model",
-      "license_text_sha256": null,
+      "license_text_sha256": "2fa58d878abc9ea7b2e4780e736eb45c904ace4cb167504b8549210f3d32df1e",
       "local_private_ok": false,
       "modifications": "None planned; unmodified upstream artifact.",
       "name": "GC-Net illumination weights (GCDRNet)",
-      "notes": "Blocked until weights provenance, clarification evidence, pinned URL and hash are recorded and reviewed. GC-Net stays off unless pinned plus measurable shadow win.",
+      "notes": "REJECTED/DROPPED v1.0-v1.2 (E6 Decision F), amber blocked_pending_provenance: U2.0a pinned the upstream commit and the code LICENSE.txt (MIT, Copyright (c) 2024 Jiaxin Zhang; sha256 in license_text_sha256) for provenance only; that code license does NOT grant the GC-Net weights, whose license is absent from LICENSE (issue comment + OneDrive + unknown RealDAE terms). No weights URL/hash pinned, required_before_use stays true, classical luminance-ratio division is the v1.0 enhancement path. Amber never clears in place. License text vendored at deploy/doc-worker/licenses/gc-net-weights/LICENSE, sha256-verified against license_text_sha256.",
       "phases": [
         0,
         2
       ],
-      "pinned_urls": [],
+      "pinned_urls": [
+        "https://github.com/ZZZHANG-jx/GCDRNet/archive/415c97a9a64d0a796dbbad43485ce2ab102f2a7d.tar.gz",
+        "https://raw.githubusercontent.com/ZZZHANG-jx/GCDRNet/415c97a9a64d0a796dbbad43485ce2ab102f2a7d/LICENSE.txt"
+      ],
       "provenance_status": "verified",
       "public_image_obligations": [
         "Public image: must not include until provenance is pinned and reviewed."
@@ -1020,13 +1033,14 @@
       "source_refs": [
         "research-brief sections 5.1/8",
         "deep-dive section 2.3",
-        "plan-v2 section 9.3"
+        "plan-v2 section 9.3",
+        "U2.0a rejection 2026-12-25"
       ],
       "tier": "amber",
-      "upstream": "GC-Net illumination weights (GCDRNet)",
-      "upstream_commit": null,
+      "upstream": "ZZZHANG-jx/GCDRNet (GC-Net)",
+      "upstream_commit": "415c97a9a64d0a796dbbad43485ce2ab102f2a7d",
       "usage": "blocked_pending_provenance",
-      "version_observed": null,
+      "version_observed": "upstream HEAD observed 2026-12-25; REJECTED v1.0-v1.2",
       "weights_license": "Unknown: not named in LICENSE; author MIT clarification by issue only"
     },
     {
@@ -1785,7 +1799,7 @@
       "weights_license": null
     },
     {
-      "attribution": "Retain upstream notices for MakeACopy DocQuadNet-256 corner+mask model.",
+      "attribution": "Copyright (C) 2026 Christian Kierdorf; \"License: Apache License, Version 2.0 (as this project, see LICENSE)\" (verbatim NOTICE item 12, DocQuadNet-256); license text: licenses/makeacopy-docquadnet-256/LICENSE",
       "code_license": "Apache-2.0",
       "conversion": "ncnn_to_onnx",
       "conversion_script_commit": null,
@@ -1793,18 +1807,21 @@
       "font_license": null,
       "id": "makeacopy-docquadnet-256",
       "kind": "model",
-      "license_text_sha256": null,
+      "license_text_sha256": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
       "local_private_ok": true,
       "modifications": "None planned; unmodified upstream artifact.",
       "name": "MakeACopy DocQuadNet-256 corner+mask model",
-      "notes": "Shipped NCNN param/bin upstream; prefer regenerated/pinned ONNX after parity check (<=0.5% diag) or adopt NCNN runtime. Conversion script commit and model SHA-256 required before use.",
+      "notes": "DEFERRED v1.1/post-U2.7 (E6 Decision F), excluded from v1.0 image: commit and Apache-2.0 license text pinned in U2.0a for provenance only. Upstream ships NCNN param/bin; conversion_script_commit and model SHA-256 deliberately unpinned, so required_before_use stays true. Revisit only if post-U2.7 blind private receipts fail DocAligner+classical, with NCNN build or self-exported ONNX plus <=0.5% diag parity proof. Training datasets not redistributed. License text vendored at deploy/doc-worker/licenses/makeacopy-docquadnet-256/LICENSE, sha256-verified against license_text_sha256.",
       "phases": [
         0,
         2,
         3,
         4
       ],
-      "pinned_urls": [],
+      "pinned_urls": [
+        "https://github.com/egdels/makeacopy/archive/96fb5d49ee3f216883a0d4a1176966a5b08cdd76.tar.gz",
+        "https://raw.githubusercontent.com/egdels/makeacopy/96fb5d49ee3f216883a0d4a1176966a5b08cdd76/LICENSE"
+      ],
       "provenance_status": "verified",
       "public_image_obligations": [
         "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
@@ -1813,13 +1830,14 @@
       "source_refs": [
         "research-brief section 5.1",
         "deep-dive section 2.1.2",
-        "plan-v2 P0-1"
+        "plan-v2 P0-1",
+        "U2.0a deferral 2026-12-25"
       ],
       "tier": "green",
-      "upstream": "MakeACopy DocQuadNet-256 corner+mask model",
-      "upstream_commit": null,
-      "usage": "embed",
-      "version_observed": null,
+      "upstream": "egdels/makeacopy",
+      "upstream_commit": "96fb5d49ee3f216883a0d4a1176966a5b08cdd76",
+      "usage": "optional_escalation",
+      "version_observed": "upstream HEAD observed 2026-12-25; DEFERRED v1.1/post-U2.7",
       "weights_license": "Apache-2.0 (NOTICE grants trained weights)"
     },
     {
@@ -3582,7 +3600,7 @@
       "weights_license": null
     },
     {
-      "attribution": "Retain upstream notices for RapidOCR.",
+      "attribution": "Copyright (c) 2021 RapidOCR Authors. All rights reserved.; license text: licenses/rapidocr/LICENSE",
       "code_license": "Apache-2.0",
       "conversion": "none",
       "conversion_script_commit": null,
@@ -3590,32 +3608,36 @@
       "font_license": null,
       "id": "rapidocr",
       "kind": "component",
-      "license_text_sha256": null,
+      "license_text_sha256": "3e0af25fdd06aa9586ae97adb00ea927ebe5a3805ac77d2d3a81ce5f55693333",
       "local_private_ok": true,
       "modifications": "None planned; unmodified upstream artifact.",
       "name": "RapidOCR",
-      "notes": "Vendor pinned ONNX + dict + SHA-256; model-hosting endpoints never trusted at runtime, HF_HUB_OFFLINE=1.",
+      "notes": "U2.0a PIN v1.0: rapidocr 3.10.1 wheel rapidocr-3.10.1-py3-none-any.whl (27292350 bytes) sha256 2ee479ab844a802aaffb22b8dd3ae05b5a5f73094578cfdd533c16bf8431a31d from PyPI; default_models.yaml registry at commit b6aaed126997e958f6bd750780dd9de1e0a79bea pins the v3.10.0 ModelScope model artifacts below. Zero standalone dictionary/font files ship in v1.0 (rapidocr-dicts-fonts excluded; PP-OCRv6-small rec embeds its dictionary). Model-hosting endpoints never trusted at runtime; offline after pinned fetch, hash-verify before execution. The wheel artifact rapidocr-3.10.1-py3-none-any.whl sha256 2ee479ab844a802aaffb22b8dd3ae05b5a5f73094578cfdd533c16bf8431a31d is bound in deploy/doc-worker/models/MANIFEST.sha256 (downloaded from the pinned PyPI URL and hash-verified 2026-12-25). License text vendored at deploy/doc-worker/licenses/rapidocr/LICENSE, sha256-verified against license_text_sha256.",
       "phases": [
         0,
         2,
         3,
         4
       ],
-      "pinned_urls": [],
+      "pinned_urls": [
+        "https://files.pythonhosted.org/packages/95/6b/9867b4316ef83931a631470c9a79145a4f1206866085363b012b7bf58c75/rapidocr-3.10.1-py3-none-any.whl",
+        "https://raw.githubusercontent.com/RapidAI/RapidOCR/b6aaed126997e958f6bd750780dd9de1e0a79bea/LICENSE"
+      ],
       "provenance_status": "verified",
       "public_image_obligations": [
         "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
       ],
-      "required_before_use": true,
+      "required_before_use": false,
       "source_refs": [
         "research-brief section 6",
-        "deep-dive section 3.1"
+        "deep-dive section 3.1",
+        "U2.0a pin 2026-12-25"
       ],
       "tier": "green",
-      "upstream": "RapidOCR",
-      "upstream_commit": null,
+      "upstream": "RapidAI/RapidOCR",
+      "upstream_commit": "b6aaed126997e958f6bd750780dd9de1e0a79bea",
       "usage": "embed",
-      "version_observed": "3.10.1 observed",
+      "version_observed": "3.10.1 (tag v3.10.1, model registry v3.10.0)",
       "weights_license": "Apache-2.0 (explicit in default_models.yaml/MODEL_LICENSES.md)"
     },
     {
@@ -3631,7 +3653,7 @@
       "local_private_ok": false,
       "modifications": "None planned; unmodified upstream artifact.",
       "name": "RapidOCR dictionaries and bundled fonts",
-      "notes": "Blocked until each vendored dictionary/font file has pinned URL, hash, and license recorded; repository Apache-2.0 does not clear them.",
+      "notes": "EXCLUDED from v1.0 (E6 Decision F), amber blocked_pending_provenance: zero standalone dictionary/font files ship; PP-OCRv6-small rec embeds its dictionary and the U2.1 image must assert no standalone dict/font files are present. Blocked until each vendored dictionary/font file has pinned URL, hash, and license recorded; repository Apache-2.0 does not clear them.",
       "phases": [
         0,
         2,
@@ -3646,7 +3668,8 @@
       "required_before_use": true,
       "source_refs": [
         "research-brief section 6",
-        "deep-dive section 3.1"
+        "deep-dive section 3.1",
+        "U2.0a exclusion 2026-12-25"
       ],
       "tier": "amber",
       "upstream": "RapidOCR dictionaries and bundled fonts",
@@ -3656,7 +3679,7 @@
       "weights_license": null
     },
     {
-      "attribution": "Retain upstream notices for RapidOCR PP-OCRv4 cls model (ch_ppocr_mobile_v2.0_cls_mobile.onnx).",
+      "attribution": "Copyright (c) 2021 RapidOCR Authors. All rights reserved.; license text: licenses/rapidocr-ppocrv4-cls/LICENSE",
       "code_license": "Apache-2.0",
       "conversion": "vendor_artifact",
       "conversion_script_commit": null,
@@ -3664,33 +3687,37 @@
       "font_license": null,
       "id": "rapidocr-ppocrv4-cls",
       "kind": "model",
-      "license_text_sha256": null,
+      "license_text_sha256": "3e0af25fdd06aa9586ae97adb00ea927ebe5a3805ac77d2d3a81ce5f55693333",
       "local_private_ok": true,
       "modifications": "None planned; unmodified upstream artifact.",
       "name": "RapidOCR PP-OCRv4 cls model (ch_ppocr_mobile_v2.0_cls_mobile.onnx)",
-      "notes": "Distinct PP-OCRv4 cls model: PP-OCRv6 has no cls model, so the bundled PP-OCRv4 textline-orientation classifier ch_ppocr_mobile_v2.0_cls_mobile.onnx (RapidOCR registry onnx/PP-OCRv4/cls, labels 0/180) is reused alongside the PP-OCRv6 det/rec models; it is not a PP-OCRv5 model. Pin this cls ONNX artifact and its SHA-256 separately; a PP-OCRv6 det/rec pin does not clear the cls model, and vice versa.",
+      "notes": "U2.0a PIN v1.0 separately: distinct PP-OCRv4 cls model ch_ppocr_mobile_v2.0_cls_mobile.onnx sha256 e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c in deploy/doc-worker/models/MANIFEST.sha256, registry onnx/PP-OCRv4/cls in RapidOCR 3.10.1 default_models.yaml (v3.10.0), labels 0/180. PP-OCRv6 has no cls model, so this PP-OCRv4 textline-orientation classifier is reused alongside PP-OCRv6 det/rec; it is not a PP-OCRv5 model and a PP-OCRv6 det/rec pin does not clear it, or vice versa. License text vendored at deploy/doc-worker/licenses/rapidocr-ppocrv4-cls/LICENSE, sha256-verified against license_text_sha256.",
       "phases": [
         0,
         2,
         3,
         4
       ],
-      "pinned_urls": [],
+      "pinned_urls": [
+        "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_mobile.onnx",
+        "https://raw.githubusercontent.com/RapidAI/RapidOCR/b6aaed126997e958f6bd750780dd9de1e0a79bea/LICENSE"
+      ],
       "provenance_status": "verified",
       "public_image_obligations": [
         "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
       ],
-      "required_before_use": true,
+      "required_before_use": false,
       "source_refs": [
         "deep-dive section 3.1",
         "plan-v2 P0-2",
-        "U0.4 prototype report cls provenance correction"
+        "U0.4 prototype report cls provenance correction",
+        "U2.0a pin 2026-12-25"
       ],
       "tier": "green",
-      "upstream": "RapidOCR PP-OCRv4 cls model (ch_ppocr_mobile_v2.0_cls_mobile.onnx)",
-      "upstream_commit": null,
+      "upstream": "RapidAI/RapidOCR (PP-OCRv4 cls ONNX, ModelScope v3.10.0 registry)",
+      "upstream_commit": "b6aaed126997e958f6bd750780dd9de1e0a79bea",
       "usage": "embed",
-      "version_observed": null,
+      "version_observed": "ch_ppocr_mobile_v2.0_cls_mobile via RapidOCR 3.10.1 registry v3.10.0",
       "weights_license": "Apache-2.0"
     },
     {
@@ -3731,40 +3758,45 @@
       "weights_license": "Apache-2.0"
     },
     {
-      "attribution": "Retain upstream notices for RapidOCR PP-OCRv6-small models.",
+      "attribution": "Copyright (c) 2021 RapidOCR Authors. All rights reserved.; license text: licenses/rapidocr-ppocrv6-small/LICENSE",
       "code_license": "Apache-2.0",
       "conversion": "vendor_artifact",
       "conversion_script_commit": null,
-      "dataset_terms": "Dictionaries separate blocked entry",
+      "dataset_terms": "Dictionary embedded in rec ONNX; zero standalone dict/font files ship (rapidocr-dicts-fonts excluded)",
       "font_license": null,
       "id": "rapidocr-ppocrv6-small",
       "kind": "model",
-      "license_text_sha256": null,
+      "license_text_sha256": "3e0af25fdd06aa9586ae97adb00ea927ebe5a3805ac77d2d3a81ce5f55693333",
       "local_private_ok": true,
       "modifications": "None planned; unmodified upstream artifact.",
       "name": "RapidOCR PP-OCRv6-small models",
-      "notes": "Default PP-OCRv6-small ONNX (en+chi_sim+chi_tra+ja+Latin); Phase 0 tunes limit_side_len/box_thresh/unclip_ratio. Vendor pinned ONNX + SHA-256 per det/rec artifact; PP-OCRv6 has no cls model (see rapidocr-ppocrv4-cls).",
+      "notes": "U2.0a PIN v1.0: PP-OCRv6_det_small.onnx sha256 090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f and PP-OCRv6_rec_small.onnx sha256 6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884, both in deploy/doc-worker/models/MANIFEST.sha256 and matching RapidOCR 3.10.1 default_models.yaml (v3.10.0 registry) and the U0.4 bundled-wheel hash verification. PP-OCRv6 has no cls model; the cls artifact is pinned separately as rapidocr-ppocrv4-cls. Default small (en+chi_sim+chi_tra+ja+Latin); tiny hard-rejected for ja/zh/auto; medium escalation only. Zero standalone dict/font files ship. License text vendored at deploy/doc-worker/licenses/rapidocr-ppocrv6-small/LICENSE, sha256-verified against license_text_sha256.",
       "phases": [
         0,
         2,
         3,
         4
       ],
-      "pinned_urls": [],
+      "pinned_urls": [
+        "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/det/PP-OCRv6_det_small.onnx",
+        "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/rec/PP-OCRv6_rec_small.onnx",
+        "https://raw.githubusercontent.com/RapidAI/RapidOCR/b6aaed126997e958f6bd750780dd9de1e0a79bea/LICENSE"
+      ],
       "provenance_status": "verified",
       "public_image_obligations": [
         "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
       ],
-      "required_before_use": true,
+      "required_before_use": false,
       "source_refs": [
         "deep-dive section 3.1",
-        "plan-v2 P0-2"
+        "plan-v2 P0-2",
+        "U2.0a pin 2026-12-25"
       ],
       "tier": "green",
-      "upstream": "RapidOCR PP-OCRv6-small models",
-      "upstream_commit": null,
+      "upstream": "RapidAI/RapidOCR (PP-OCRv6-small ONNX, ModelScope v3.10.0 registry)",
+      "upstream_commit": "b6aaed126997e958f6bd750780dd9de1e0a79bea",
       "usage": "embed",
-      "version_observed": null,
+      "version_observed": "PP-OCRv6-small via RapidOCR 3.10.1 registry v3.10.0",
       "weights_license": "Apache-2.0"
     },
     {
@@ -4442,7 +4474,7 @@
       "weights_license": null
     },
     {
-      "attribution": "Retain upstream notices for Tesseract OCR.",
+      "attribution": "\"Apache License\" \"Version 2.0, January 2004\" (no copyright line in pinned LICENSE; tesseract-ocr/tesseract commit 080da83cc51c4ef8b324a7e03146fe0bd7e0944b); license text: licenses/tesseract/LICENSE",
       "code_license": "Apache-2.0",
       "conversion": "none",
       "conversion_script_commit": null,
@@ -4450,36 +4482,44 @@
       "font_license": null,
       "id": "tesseract",
       "kind": "component",
-      "license_text_sha256": null,
+      "license_text_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
       "local_private_ok": true,
       "modifications": "None planned; unmodified upstream artifact.",
       "name": "Tesseract OCR",
-      "notes": "Fallback/cross-check OCR CLI, argv-only subprocess.",
+      "notes": "U2.0a PIN plan for U2.1 worker image (Debian bookworm, exact apt versions): tesseract-ocr=5.3.0-2 and libtesseract5=5.3.0-2. Package sha256 from the bookworm Packages indices 2026-12-25, in deploy/doc-worker/models/MANIFEST.sha256: tesseract-ocr amd64 311fed91c7311cfee54c28a0f21d700377b8131a9d114628d36d2563f99e1730, arm64 b547619f12d974916322ca9a2c7628dff8fbcb4b097adc8e277891b03239a6c1; libtesseract5 amd64 19b1719f30235eaf209866b219d4dbdd4dddd813758a8d5b9715c78c40702ff1, arm64 d6c8de87768190ab1adfc9a9954bfb3c79c9dbd51b43eab06812db471f4ad1c3. U2.1 Dockerfile must apt-pin these exact versions (bookworm snapshot drift fails the build, never silently upgrades) and argv-only subprocess invocation. Fallback/cross-check OCR and jpn_vert path; evaluated inside U2.1 during U2.0b. Artifact filenames bound in MANIFEST.sha256: tesseract-ocr_5.3.0-2_amd64.deb, tesseract-ocr_5.3.0-2_arm64.deb, libtesseract5_5.3.0-2_amd64.deb, libtesseract5_5.3.0-2_arm64.deb (libtesseract5 .deb URLs pinned in pinned_urls, downloaded and hash-verified 2026-12-25). License text vendored at deploy/doc-worker/licenses/tesseract/LICENSE, sha256-verified against license_text_sha256.",
       "phases": [
         0,
         2,
         3,
         4
       ],
-      "pinned_urls": [],
+      "pinned_urls": [
+        "https://deb.debian.org/debian/pool/main/t/tesseract/tesseract-ocr_5.3.0-2_amd64.deb",
+        "https://deb.debian.org/debian/pool/main/t/tesseract/tesseract-ocr_5.3.0-2_arm64.deb",
+        "https://deb.debian.org/debian/pool/main/t/tesseract/libtesseract5_5.3.0-2_amd64.deb",
+        "https://deb.debian.org/debian/pool/main/t/tesseract/libtesseract5_5.3.0-2_arm64.deb",
+        "https://raw.githubusercontent.com/tesseract-ocr/tesseract/080da83cc51c4ef8b324a7e03146fe0bd7e0944b/LICENSE"
+      ],
       "provenance_status": "verified",
       "public_image_obligations": [
         "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
       ],
-      "required_before_use": true,
+      "required_before_use": false,
       "source_refs": [
         "research-brief section 6",
-        "deep-dive section 3.3"
+        "deep-dive section 3.3",
+        "U2.0a pin 2026-12-25",
+        "Debian bookworm Packages indices"
       ],
       "tier": "green",
-      "upstream": "Tesseract OCR",
-      "upstream_commit": null,
+      "upstream": "tesseract-ocr/tesseract (Debian bookworm package)",
+      "upstream_commit": "080da83cc51c4ef8b324a7e03146fe0bd7e0944b",
       "usage": "invoke_unmodified",
-      "version_observed": "5.5.6 observed",
+      "version_observed": "Debian bookworm tesseract-ocr 5.3.0-2 (upstream 5.3.0)",
       "weights_license": null
     },
     {
-      "attribution": "Retain upstream notices for Tesseract traineddata (eng/jpn/jpn_vert/chi_sim/chi_tra).",
+      "attribution": "Copyright: 1988-1995 Hewlett Packard Company. 2006-2022 Google Inc. (verbatim Debian tesseract-lang 1:4.1.0-2 debian/copyright, Files: *); license text: licenses/tesseract-traineddata/LICENSE",
       "code_license": null,
       "conversion": "none",
       "conversion_script_commit": null,
@@ -4487,18 +4527,26 @@
       "font_license": null,
       "id": "tesseract-traineddata",
       "kind": "dataset",
-      "license_text_sha256": null,
+      "license_text_sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
       "local_private_ok": true,
       "modifications": "None planned; unmodified upstream artifact.",
       "name": "Tesseract traineddata (eng/jpn/jpn_vert/chi_sim/chi_tra)",
-      "notes": "Debian tesseract-ocr-* package pins in U2.1; record exact package versions/hashes.",
+      "notes": "U2.0a PIN plan for U2.1, BLOCKER to clearing: exact Debian bookworm packages tesseract-ocr-eng/jpn/jpn-vert/chi-sim/chi-tra all =1:4.1.0-2 (arch all), package sha256 from bookworm Packages indices in deploy/doc-worker/models/MANIFEST.sha256: eng 9242d054563262398f8cf41fbd96fcc72f9dde70db16de18539882a6cff74f9d; jpn 394069ca0c797566a85e19c667f8d79a47e1a501c8ce535e675aebeafcbdd110; jpn-vert 44a4dcfd1af09433a25f39552f8757f51bddddab583f61f93fc00ba80ac9af9b; chi-sim 035f20a3e317343c1b88f6db546225eda9b5857078729c009662e0b3e0fb5d57; chi-tra b4b08ba6e2b90cf1b6b472ae770a1dea26c03f003183862440e535f74cb7d45d. required_before_use stays true because the Debian orig-source commit mapping for the 4.1.0 traineddata is not verified (upstream_commit deliberately null, not invented from tessdata_fast HEAD); U2.1 must verify apt package hashes in-image, record the Debian copyright file hash, and only then clear. Apache-2.0 traineddata license text hash recorded above. Artifact filenames bound in MANIFEST.sha256: tesseract-ocr-eng_4.1.0-2_all.deb, tesseract-ocr-jpn_4.1.0-2_all.deb, tesseract-ocr-jpn-vert_4.1.0-2_all.deb, tesseract-ocr-chi-sim_4.1.0-2_all.deb, tesseract-ocr-chi-tra_4.1.0-2_all.deb. EXPLICIT GATE (attribution pinned, not cleared): attribution is pinned verbatim to the Debian tesseract-lang 1:4.1.0-2 debian/copyright (sha256 33fb8161898e34fcf5c6b8585d6be97642d7e8f34a922e783c6c5c970d0b09ad; Upstream-Name tessdata_fast, Source https://github.com/tesseract-ocr/tessdata_fast/) and the tessdata_fast 4.1.0 tag commit 65727574dfcd264acbb0c3e07860e4e9e9b22185 LICENSE (hash matches license_text_sha256); Debian .dsc orig tarball tesseract-lang_4.1.0.orig.tar.gz sha256 d0e3bb6f3b4e75748680524a1d116f2bfb145618f8ceed55b279d15098a530f9. required_before_use stays true until U2.1 verifies the in-image .deb hashes against MANIFEST.sha256 and the in-image Debian copyright file against the pinned sha256 above; the attribution pin alone never clears this entry. License text vendored at deploy/doc-worker/licenses/tesseract-traineddata/LICENSE, sha256-verified against license_text_sha256.",
       "phases": [
         0,
         2,
         3,
         4
       ],
-      "pinned_urls": [],
+      "pinned_urls": [
+        "https://deb.debian.org/debian/pool/main/t/tesseract-lang/tesseract-ocr-eng_4.1.0-2_all.deb",
+        "https://deb.debian.org/debian/pool/main/t/tesseract-lang/tesseract-ocr-jpn_4.1.0-2_all.deb",
+        "https://deb.debian.org/debian/pool/main/t/tesseract-lang/tesseract-ocr-jpn-vert_4.1.0-2_all.deb",
+        "https://deb.debian.org/debian/pool/main/t/tesseract-lang/tesseract-ocr-chi-sim_4.1.0-2_all.deb",
+        "https://deb.debian.org/debian/pool/main/t/tesseract-lang/tesseract-ocr-chi-tra_4.1.0-2_all.deb",
+        "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/65727574dfcd264acbb0c3e07860e4e9e9b22185/LICENSE",
+        "https://sources.debian.org/data/main/t/tesseract-lang/1%3A4.1.0-2/debian/copyright"
+      ],
       "provenance_status": "verified",
       "public_image_obligations": [
         "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
@@ -4506,13 +4554,14 @@
       "required_before_use": true,
       "source_refs": [
         "research-brief section 6",
-        "plan-v2 section 3.4"
+        "plan-v2 section 3.4",
+        "U2.0a pin plan/blocker 2026-12-25"
       ],
       "tier": "green",
-      "upstream": "Tesseract traineddata (eng/jpn/jpn_vert/chi_sim/chi_tra)",
+      "upstream": "Debian bookworm tesseract-lang packages (tessdata)",
       "upstream_commit": null,
       "usage": "embed",
-      "version_observed": null,
+      "version_observed": "Debian bookworm tesseract-ocr-{eng,jpn,jpn-vert,chi-sim,chi-tra} 1:4.1.0-2",
       "weights_license": null
     },
     {
@@ -4650,7 +4699,7 @@
       "weights_license": null
     },
     {
-      "attribution": "Retain upstream notices for UVDoc dewarp model.",
+      "attribution": "Copyright (c) 2023 Tanguy MAGNE; MIT License; license text: licenses/uvdoc/LICENSE",
       "code_license": "MIT",
       "conversion": "self_export_onnx",
       "conversion_script_commit": null,
@@ -4658,18 +4707,21 @@
       "font_license": null,
       "id": "uvdoc",
       "kind": "model",
-      "license_text_sha256": null,
+      "license_text_sha256": "cf80bdbde76b47756c7fa62b56854ae54902979016bb08a6ba2edbebf93e9b90",
       "local_private_ok": true,
       "modifications": "None planned; unmodified upstream artifact.",
       "name": "UVDoc dewarp model",
-      "notes": "Self-export grid-only ONNX from pinned upstream checkpoint; conversion script commit, checkpoint hash and Jacobian>0 gate required before use. Curvature-gated only.",
+      "notes": "DEFERRED v1.1 book_scan/post-U2.7 (E6 Decision F), excluded from v1.0 image (dewarp defaults off/perspective-only): commit and MIT license text pinned in U2.0a for provenance only. Checkpoint hash and self-export conversion_script_commit deliberately unpinned, so required_before_use stays true; third-party UVDoc ONNX conversions stay amber/rejected. Revisit in U3.4 or if private page 5 fails OCR under perspective-only, with Jacobian>0 gate. Training-image terms unclear; dataset not redistributed. License text vendored at deploy/doc-worker/licenses/uvdoc/LICENSE, sha256-verified against license_text_sha256.",
       "phases": [
         0,
         2,
         3,
         4
       ],
-      "pinned_urls": [],
+      "pinned_urls": [
+        "https://github.com/tanguymagne/UVDoc/archive/4c9b82b537057aff2526e6dd118a847cdd072e82.tar.gz",
+        "https://raw.githubusercontent.com/tanguymagne/UVDoc/4c9b82b537057aff2526e6dd118a847cdd072e82/LICENSE"
+      ],
       "provenance_status": "verified",
       "public_image_obligations": [
         "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
@@ -4678,13 +4730,14 @@
       "source_refs": [
         "research-brief section 5.1",
         "deep-dive section 2.2",
-        "plan-v2 P0-3"
+        "plan-v2 P0-3",
+        "U2.0a deferral 2026-12-25"
       ],
       "tier": "green",
-      "upstream": "UVDoc dewarp model",
-      "upstream_commit": null,
-      "usage": "embed",
-      "version_observed": null,
+      "upstream": "tanguymagne/UVDoc",
+      "upstream_commit": "4c9b82b537057aff2526e6dd118a847cdd072e82",
+      "usage": "optional_escalation",
+      "version_observed": "upstream HEAD observed 2026-12-25; DEFERRED v1.1/post-U2.7",
       "weights_license": "MIT (released weights in repo)"
     },
     {
@@ -4756,7 +4809,7 @@
       "weights_license": null
     },
     {
-      "attribution": "Retain upstream notices for veraPDF.",
+      "attribution": "\"Mozilla Public License, version 2.0\" (no copyright line in pinned LICENSE.MPL; dual GPL-3.0+/MPL-2.0+, MPL-2.0 chosen); license text: licenses/verapdf/LICENSE",
       "code_license": "Dual GPL-3.0+ / MPL-2.0+ (MPL choice recorded)",
       "conversion": "none",
       "conversion_script_commit": null,
@@ -4764,35 +4817,40 @@
       "font_license": null,
       "id": "verapdf",
       "kind": "host_tooling",
-      "license_text_sha256": null,
+      "license_text_sha256": "af175b9d96ee93c21a036152e1b905b0b95304d4ae8c2c921c7609100ba8df7e",
       "local_private_ok": true,
       "modifications": "None planned; unmodified upstream artifact.",
       "name": "veraPDF",
-      "notes": "Occasional/CI PDF/A reference gate on the host, not per-job on Pi (JVM) and not in the default worker image. Record MPL license choice in NOTICE.",
+      "notes": "U2.0a PIN host/CI gate ONLY, WAIVE per-job worker JVM inclusion: verapdf-greenfield-1.30.4-installer.zip (32971924 bytes) sha256 04415ef3f149526a3048b9889723e81320ddf013bd891bcc7f0f297f3eadcc23 in deploy/doc-worker/models/MANIFEST.sha256, downloaded and hash-verified 2026-12-25 (installer not executed in U2.0a). MPL-2.0 license choice recorded (LICENSE.MPL sha256 above; LICENSE.GPL sha256 d62f065830aa3739cc031156b9690805c7b2e811b4a178c8b4acd8725d561c94 for the unchosen alternative). Host/CI agreement checks in U2.0b/U2.4/U2.7 against pikepdf.pdfa; never bundled into the worker container; runtime reports pass/fail/not_checked honestly. License text vendored at deploy/doc-worker/licenses/verapdf/LICENSE, sha256-verified against license_text_sha256.",
       "phases": [
         0,
         2,
         3
       ],
-      "pinned_urls": [],
+      "pinned_urls": [
+        "https://software.verapdf.org/releases/1.30/verapdf-greenfield-1.30.4-installer.zip",
+        "https://raw.githubusercontent.com/veraPDF/veraPDF-apps/0d326003b1f5b572bde3346b6d650fa2d465dd00/LICENSE.MPL"
+      ],
       "provenance_status": "verified",
       "public_image_obligations": [
         "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
       ],
-      "required_before_use": true,
+      "required_before_use": false,
       "source_refs": [
         "research-brief section 7.1",
-        "deep-dive section 4.4"
+        "deep-dive section 4.4",
+        "U2.0a pin 2026-12-25",
+        "E6 adjudication Decision F waiver"
       ],
       "tier": "yellow",
-      "upstream": "veraPDF",
-      "upstream_commit": null,
+      "upstream": "veraPDF/veraPDF-apps",
+      "upstream_commit": "0d326003b1f5b572bde3346b6d650fa2d465dd00",
       "usage": "host_tooling",
-      "version_observed": "1.30.4 observed",
+      "version_observed": "1.30.4 (tag v1.30.4)",
       "weights_license": null
     },
     {
-      "attribution": "Retain upstream notices for veraPDF validation profiles.",
+      "attribution": "© 2015 [veraPDF Consortium](http://www.verapdf.org); \"This work is licensed under a [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/)\"; license text: licenses/verapdf-profiles/LICENSE",
       "code_license": null,
       "conversion": "none",
       "conversion_script_commit": null,
@@ -4800,29 +4858,33 @@
       "font_license": null,
       "id": "verapdf-profiles",
       "kind": "dataset",
-      "license_text_sha256": null,
+      "license_text_sha256": "99902c7713ec72b5ad2c8c29552f938c7647b55bbfbabd37558e62a6006007d4",
       "local_private_ok": true,
       "modifications": "None planned; unmodified upstream artifact.",
       "name": "veraPDF validation profiles",
-      "notes": "Validation profiles used with the host/CI veraPDF validator, not in the default worker image. Attribution required in NOTICE when profiles are redistributed with the validator.",
+      "notes": "U2.0a PIN host/CI gate ONLY with verapdf 1.30.4: profiles commit 8be0c882c7915978482eb4beb0b49c113a30d6d6; license_text_sha256 99902c7713ec72b5ad2c8c29552f938c7647b55bbfbabd37558e62a6006007d4 is the sha256 of the upstream README.md carrying the CC BY 4.0 license statement (no standalone LICENSE file upstream). Profiles artifact veraPDF-validation-profiles-8be0c882c7915978482eb4beb0b49c113a30d6d6.tar.gz (551644 bytes) sha256 0c23422b9bbd3d0c2365521ff6a96c69bb0d5be76a0c0cf6aed55dd1b4a98802 is bound in deploy/doc-worker/models/MANIFEST.sha256 (downloaded from the pinned GitHub archive URL and hash-verified 2026-12-25); U2.0b host install must verify that hash before use and fail closed on archive-byte drift, never silently substitute the installer-bundled profiles. Attribution required when profiles are redistributed. License text vendored at deploy/doc-worker/licenses/verapdf-profiles/LICENSE, sha256-verified against license_text_sha256.",
       "phases": [
         0,
         2
       ],
-      "pinned_urls": [],
+      "pinned_urls": [
+        "https://github.com/veraPDF/veraPDF-validation-profiles/archive/8be0c882c7915978482eb4beb0b49c113a30d6d6.tar.gz",
+        "https://raw.githubusercontent.com/veraPDF/veraPDF-validation-profiles/8be0c882c7915978482eb4beb0b49c113a30d6d6/README.md"
+      ],
       "provenance_status": "verified",
       "public_image_obligations": [
         "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
       ],
-      "required_before_use": true,
+      "required_before_use": false,
       "source_refs": [
-        "deep-dive section 4.4"
+        "deep-dive section 4.4",
+        "U2.0a pin 2026-12-25"
       ],
       "tier": "green",
-      "upstream": "veraPDF validation profiles",
-      "upstream_commit": null,
+      "upstream": "veraPDF/veraPDF-validation-profiles",
+      "upstream_commit": "8be0c882c7915978482eb4beb0b49c113a30d6d6",
       "usage": "host_tooling",
-      "version_observed": null,
+      "version_observed": "1.30.4 (tag v1.30.4)",
       "weights_license": null
     },
     {
@@ -4894,6 +4956,6 @@
     }
   ],
   "generated_by": "deploy/doc-worker/gen_notice.py (U0.1, plan v2)",
-  "notes": "Initial U0.1 ledger from plan v2 plus research brief/deep dive license sections. Null upstream_commit/license_text_sha256 and empty pinned_urls are deliberate: no hashes or commits were invented. required_before_use=true gates every shipped/host/optional entry until the adopting unit pins upstream commit, license text hash, pinned URLs, observed version, and real attribution (verbatim notice plus license-text location) and flips the flag with evidence. Amber entries cannot clear in place; clearing an optional or Ghostscript entry does not enable it by default.",
+  "notes": "Initial U0.1 ledger from plan v2 plus research brief/deep dive license sections. Null upstream_commit/license_text_sha256 and empty pinned_urls are deliberate: no hashes or commits were invented. required_before_use=true gates every shipped/host/optional entry until the adopting unit pins upstream commit, license text hash, pinned URLs, observed version, and real attribution (verbatim notice plus license-text location) and flips the flag with evidence. Amber entries cannot clear in place; clearing an optional or Ghostscript entry does not enable it by default. U2.0a (2026-12-25) pinned the v1.0 models/engines (DocAligner lcnet100/fastvit_t8, RapidOCR 3.10.1 + PP-OCRv6-small + PP-OCRv4 cls, host/CI veraPDF 1.30.4 + profiles, Debian bookworm Tesseract 5.3.0-2) with artifact hashes in deploy/doc-worker/models/MANIFEST.sha256; tesseract-traineddata remains gated on the Debian source-commit mapping; DocQuadNet-256 and UVDoc are deferred v1.1/post-U2.7, GC-Net rejected, rapidocr-dicts-fonts excluded.",
   "schema_version": 1
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gate-check scorer for the U0.2 pre-registered synthetic corpus.
+"""Gate-check scorer for the U0.2 corpus and U2.0a heldout_v2 amendment.
 
 Consumes a report JSON (schema in preregistration.json), computes Wilson 95%
 confidence intervals per class and overall, validates the structured failure
@@ -17,6 +17,11 @@ Usage:
   score.py --gate-check REPORT.json [--suite scan|ocr_pdfa|forms_cjk|
              redaction|security|stitch|image|corpus]
              [--allow-extra-classes]
+  U2.0b heldout_v2 one-shot:
+  score.py --gate-check REPORT.json \
+             --preregistration benchmarks/preregistration-v2-amendment.json \
+             --manifest benchmarks/fixtures/heldout_v2-manifest.json
+  (U2.0a preregisters/generates heldout_v2 and does not score it.)
 """
 from __future__ import annotations
 
@@ -88,16 +93,60 @@ def validate_prereg(prereg) -> list[str]:
     if len(names) != len(set(names)):
         errs.append("duplicate class names in preregistration")
     splits = prereg.get("splits")
-    if not isinstance(splits, dict) or set(splits) != {"tune", "test"} \
+    # v1: tune/test, evaluation test. U2.0a amendment: heldout_v2 only,
+    # evaluation heldout_v2, thresholds still frozen on the v1 tune split.
+    v1_shape = isinstance(splits, dict) and set(splits) == {"tune", "test"} \
+        and prereg.get("evaluation_split") == "test"
+    v2_shape = isinstance(splits, dict) and set(splits) == {"heldout_v2"} \
+        and prereg.get("evaluation_split") == "heldout_v2" \
+        and _is_int(prereg.get("schema_version")) \
+        and prereg.get("schema_version") == 2
+    if not (v1_shape or v2_shape) or not isinstance(splits, dict) \
             or not all(_is_int(v) and v > 0 for v in splits.values()):
         errs.append("preregistration splits malformed")
-    if prereg.get("evaluation_split") != "test":
-        errs.append("evaluation_split must be 'test'")
+    overrides = prereg.get("class_n_overrides", {})
+    if not isinstance(overrides, dict) or any(
+            k not in names or not _is_int(v) or v <= 0
+            for k, v in overrides.items()):
+        errs.append("preregistration class_n_overrides malformed")
+    elif v2_shape:
+        # Exact U2.0a amendment shape, not a family of similar shapes:
+        # a scorer that accepts n=60, a renamed unit, shifted seeds or
+        # a trimmed zero-tolerance list would gate a corpus that was
+        # never preregistered. Hash binding alone does not help a
+        # caller who supplies a self-consistent tampered pair.
+        zero = [c["name"] for c in classes
+                if isinstance(c, dict) and c.get("min_pass_rate") == 1.0]
+        if set(overrides) != set(zero) or any(v != 100 for v in overrides.values()):
+            errs.append("heldout_v2 overrides must be exactly 100 per "
+                        "zero-tolerance (1.0-gate) class")
+        if splits != {"heldout_v2": 50}:
+            errs.append("heldout_v2 splits must be exactly "
+                        "{'heldout_v2': 50} (50/class base n)")
+        if not _is_int(prereg.get("n_per_class")) \
+                or prereg.get("n_per_class") != 50:
+            errs.append("heldout_v2 n_per_class must be exactly integer 50")
+        if prereg.get("unit") != "U2.0a":
+            errs.append("heldout_v2 amendment unit must be exactly 'U2.0a'")
+        if len(classes) != 27 or len(zero) != 9:
+            errs.append("heldout_v2 amendment must carry exactly 27 classes "
+                        "with exactly 9 zero-tolerance (1.0-gate) classes")
+        if prereg.get("zero_tolerance_classes") != zero:
+            errs.append("heldout_v2 zero_tolerance_classes must list exactly "
+                        "the 1.0-gate classes, in class order")
+        if prereg.get("seed_ranges") != {"heldout_v2": [3000000, 3999999]}:
+            errs.append("heldout_v2 seed_ranges must be exactly "
+                        "{'heldout_v2': [3000000, 3999999]}")
+        if prereg.get("synthetic_only") is not True \
+                or prereg.get("private_data_allowed") is not False:
+            errs.append("heldout_v2 amendment must be synthetic_only=true, "
+                        "private_data_allowed=false")
     if prereg.get("thresholds_frozen_on") != "tune":
         errs.append("thresholds_frozen_on must be 'tune'")
     taxonomy = prereg.get("failure_taxonomy")
     if not isinstance(taxonomy, list) or not taxonomy \
-            or not all(isinstance(t, str) for t in taxonomy):
+            or not all(isinstance(t, str) for t in taxonomy) \
+            or len(taxonomy) != len(set(taxonomy)):
         errs.append("failure_taxonomy malformed")
     suites = prereg.get("suites")
     if not isinstance(suites, dict):
@@ -105,11 +154,13 @@ def validate_prereg(prereg) -> list[str]:
     else:
         for suite, members in suites.items():
             if not isinstance(members, list) \
-                    or any(m not in names for m in members):
+                    or any(m not in names for m in members) \
+                    or len(members) != len(set(members)):
                 errs.append(f"suite {suite} references unknown class")
     channels = prereg.get("redaction_sentinel_channels")
     if not isinstance(channels, list) or len(channels) != 10 \
-            or not all(isinstance(c, str) for c in channels):
+            or not all(isinstance(c, str) for c in channels) \
+            or len(channels) != len(set(channels)):
         errs.append("redaction sentinel channels must number exactly 10")
     stats = prereg.get("statistics")
     if not isinstance(stats, dict) \
@@ -143,6 +194,58 @@ def manifest_index(manifest) -> tuple[dict, list[str]]:
             errs.append(f"manifest duplicate fixture_id {fixture_id}")
         index[fixture_id] = (parts[0], parts[1], sha)
     return index, errs
+
+
+def validate_heldout_manifest(manifest, prereg, index) -> list[str]:
+    """Exact U2.0a slim-manifest shape: header fields, per-class counts
+    and the exact fixture-id set (50/class, 100 zero-tolerance). A
+    manifest that quietly drops fixtures must fail here even if the
+    report matches the dropped set and both hashes are self-consistent."""
+    errs: list[str] = []
+    if not isinstance(manifest, dict):
+        return ["heldout_v2 manifest is not an object"]
+    if not _is_int(manifest.get("schema_version")) \
+            or manifest.get("schema_version") != 2:
+        errs.append("heldout_v2 manifest schema_version must be integer 2")
+    if manifest.get("unit") != "U2.0a":
+        errs.append("heldout_v2 manifest unit must be exactly 'U2.0a'")
+    if not _is_int(manifest.get("n_per_class")) \
+            or manifest.get("n_per_class") != 50:
+        errs.append("heldout_v2 manifest n_per_class must be exactly 50")
+    if manifest.get("splits") != {"heldout_v2": 50}:
+        errs.append("heldout_v2 manifest splits must be exactly "
+                    "{'heldout_v2': 50}")
+    if manifest.get("class_n_overrides") != prereg.get("class_n_overrides"):
+        errs.append("heldout_v2 manifest class_n_overrides must match the "
+                    "amendment exactly")
+    if not _is_int(manifest.get("class_count")) \
+            or manifest.get("class_count") != 27:
+        errs.append("heldout_v2 manifest class_count must be exactly 27")
+    if not _is_int(manifest.get("fixture_count")) \
+            or manifest.get("fixture_count") != 1800:
+        errs.append("heldout_v2 manifest fixture_count must be exactly 1800")
+    fixtures = manifest.get("fixtures")
+    if isinstance(fixtures, list) and len(fixtures) != 1800:
+        errs.append(f"heldout_v2 manifest lists {len(fixtures)} fixtures, "
+                    "exactly 1800 required")
+    overrides = prereg.get("class_n_overrides", {})
+    if not isinstance(overrides, dict):
+        overrides = {}
+    expected_ids = set()
+    for c in prereg.get("classes", []):
+        if not isinstance(c, dict) or not isinstance(c.get("name"), str):
+            continue
+        n = overrides.get(c["name"], 50)
+        if not _is_int(n) or n <= 0:
+            n = 50
+        expected_ids |= {f"{c['name']}/heldout_v2/{i:03d}"
+                         for i in range(n)}
+    if set(index) != expected_ids:
+        missing = sorted(expected_ids - set(index))[:3]
+        extra = sorted(set(index) - expected_ids)[:3]
+        errs.append("heldout_v2 manifest fixture-id set is not exact "
+                    f"(missing {missing}, extra {extra})")
+    return errs
 
 
 def _allowed_actions(expected: str) -> set[str]:
@@ -276,6 +379,9 @@ def gate_check(report, prereg, manifest, suite: str | None = None,
     errors.extend(validate_prereg(prereg))
     index, manifest_errs = manifest_index(manifest)
     errors.extend(manifest_errs)
+    if isinstance(prereg, dict) \
+            and prereg.get("evaluation_split") == "heldout_v2":
+        errors.extend(validate_heldout_manifest(manifest, prereg, index))
     if errors:
         return {"ok": False, "errors": errors, "suite": suite,
                 "classes": {}, "overall": None}
@@ -306,7 +412,7 @@ def gate_check(report, prereg, manifest, suite: str | None = None,
         errors.append("report schema_version must be integer 1")
     if report.get("split") != prereg["evaluation_split"]:
         errors.append(f"report split must be {prereg['evaluation_split']!r} "
-                      "(held-out test); tune results never gate")
+                      "(held-out evaluation split); tune results never gate")
     if report.get("thresholds_frozen_on") != prereg["thresholds_frozen_on"]:
         errors.append("thresholds_frozen_on must be 'tune' (anti-leakage protocol)")
     if prereg_sha256 and report.get("preregistration_sha256") != prereg_sha256:
@@ -345,7 +451,8 @@ def gate_check(report, prereg, manifest, suite: str | None = None,
         if split != manifest_split:
             errors.append(f"{fid}: split {split!r} != manifest {manifest_split!r}")
         if manifest_split != prereg["evaluation_split"]:
-            errors.append(f"{fid}: {manifest_split} fixture leaked into test report")
+            errors.append(f"{fid}: {manifest_split} fixture leaked into "
+                          "evaluation report")
         if r.get("fixture_sha256") != manifest_sha:
             errors.append(f"{fid}: fixture_sha256 missing or != manifest hash")
         if cls not in classes:
@@ -372,7 +479,8 @@ def gate_check(report, prereg, manifest, suite: str | None = None,
         elif category in taxonomy:
             bucket["failures"][category] = bucket["failures"].get(category, 0) + 1
 
-    expected_n = prereg["splits"][prereg["evaluation_split"]]
+    base_n = prereg["splits"][prereg["evaluation_split"]]
+    overrides = prereg.get("class_n_overrides", {})
     summary: dict[str, dict] = {}
     total_n = total_passed = 0
     for cls in required:
@@ -380,9 +488,10 @@ def gate_check(report, prereg, manifest, suite: str | None = None,
         if bucket is None:
             errors.append(f"missing class {cls} in report")
             continue
+        expected_n = overrides.get(cls, base_n)
         if bucket["n"] != expected_n:
             errors.append(f"class {cls}: n={bucket['n']} != preregistered "
-                          f"test n={expected_n}")
+                          f"evaluation n={expected_n}")
         expected_ids = {fid for fid, (c, s, _h) in index.items()
                         if c == cls and s == prereg["evaluation_split"]}
         missing = sorted(expected_ids - seen)
