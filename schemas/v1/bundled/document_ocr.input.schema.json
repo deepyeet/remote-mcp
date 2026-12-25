@@ -1,0 +1,147 @@
+{
+  "$defs": {
+    "document_ocr__OcrEngine": {
+      "enum": [
+        "auto",
+        "rapidocr_small",
+        "rapidocr_medium",
+        "tesseract"
+      ],
+      "type": "string"
+    },
+    "document_ocr__OcrSidecar": {
+      "enum": [
+        "txt",
+        "json",
+        "hocr",
+        "alto",
+        "tsv"
+      ],
+      "type": "string"
+    },
+    "envelope__AckFlag": {
+      "description": "Opt-in slim acknowledgement flag consumed by mcpserver before tool execution; returns scalar summary instead of full payload.",
+      "type": "boolean"
+    },
+    "envelope__IdempotencyKey": {
+      "description": "Caller-supplied idempotency key scoped to (principal, tool, idempotency_key) for 24h.",
+      "maxLength": 128,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "type": "string"
+    },
+    "envelope__LanguageCode": {
+      "description": "Language code (e.g. 'ja', 'en', 'zh', 'zh-Hans', 'zh-Hant', 'jpn', 'eng', or 'auto').",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^(auto|[a-z]{2,3}(-[A-Za-z0-9]{2,8})?)$",
+      "type": "string"
+    },
+    "envelope__PasswordRef": {
+      "description": "Opaque lookup key into host password_refs_file (0600). Inline passwords are strictly forbidden.",
+      "maxLength": 128,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "type": "string"
+    },
+    "envelope__SourceRef": {
+      "description": "Input document source: either an ArtifactID (sha256:<64hex>) or a server-side path confined to configured allowed_roots via Go openat2. Go normalizes all host paths to ArtifactID before worker UDS dispatch.",
+      "maxLength": 4096,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[^\\x00\\r\\n]+$",
+      "type": "string"
+    },
+    "envelope__WaitMs": {
+      "default": 0,
+      "description": "Optional milliseconds to wait for async job progress/completion before returning handle (0..20000; 0 recommended with single-flight client daemon).",
+      "maximum": 20000,
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "$id": "https://remote-mcp.local/schemas/v1/bundled/document_ocr.input.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Standalone bundled JSON Schema 2020-12 input contract for document_ocr. Generated deterministically from schemas/v1/tools/document_ocr.schema.json#/$defs/input by schemas/v1/bundle.py. Do not edit manually.",
+  "properties": {
+    "_ack": {
+      "$ref": "#/$defs/envelope__AckFlag"
+    },
+    "engine": {
+      "$ref": "#/$defs/document_ocr__OcrEngine",
+      "default": "auto"
+    },
+    "extract_kv": {
+      "default": "none",
+      "enum": [
+        "none",
+        "receipt"
+      ],
+      "type": "string"
+    },
+    "idempotency_key": {
+      "$ref": "#/$defs/envelope__IdempotencyKey"
+    },
+    "languages": {
+      "default": [
+        "auto"
+      ],
+      "items": {
+        "$ref": "#/$defs/envelope__LanguageCode"
+      },
+      "maxItems": 8,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "mode": {
+      "default": "skip_text",
+      "enum": [
+        "skip_text",
+        "redo_ocr",
+        "force_ocr"
+      ],
+      "type": "string"
+    },
+    "output_type": {
+      "default": "pdfa-2b",
+      "enum": [
+        "pdfa-2b",
+        "pdf"
+      ],
+      "type": "string"
+    },
+    "password_ref": {
+      "$ref": "#/$defs/envelope__PasswordRef"
+    },
+    "sidecars": {
+      "items": {
+        "$ref": "#/$defs/document_ocr__OcrSidecar"
+      },
+      "maxItems": 5,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "source": {
+      "$ref": "#/$defs/envelope__SourceRef"
+    },
+    "wait_ms": {
+      "$ref": "#/$defs/envelope__WaitMs"
+    }
+  },
+  "required": [
+    "source"
+  ],
+  "title": "document_ocr (input)",
+  "type": "object"
+}

@@ -1,0 +1,191 @@
+{
+  "$defs": {
+    "document_compare__CompareRelation": {
+      "enum": [
+        "exact_duplicate",
+        "near_duplicate",
+        "same_template",
+        "modified",
+        "unrelated"
+      ],
+      "type": "string"
+    },
+    "document_compare__PageDiff": {
+      "additionalProperties": false,
+      "properties": {
+        "added_lines": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "page": {
+          "$ref": "#/$defs/envelope__PageNumber"
+        },
+        "removed_lines": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "identical",
+            "text_changed",
+            "layout_changed",
+            "added",
+            "removed"
+          ],
+          "type": "string"
+        },
+        "visual_similarity": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "page",
+        "status"
+      ],
+      "type": "object"
+    },
+    "document_compare__PairComparison": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "enum": [
+            "sha256",
+            "phash",
+            "pdf_text_diff",
+            "pdf_visual_diff"
+          ],
+          "type": "string"
+        },
+        "hamming_distance": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "left_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "relation": {
+          "$ref": "#/$defs/document_compare__CompareRelation"
+        },
+        "right_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "similarity": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "left_artifact_id",
+        "right_artifact_id",
+        "relation",
+        "similarity",
+        "basis"
+      ],
+      "type": "object"
+    },
+    "envelope__Arch": {
+      "description": "Worker CPU architecture.",
+      "enum": [
+        "amd64",
+        "arm64"
+      ],
+      "type": "string"
+    },
+    "envelope__ArtifactID": {
+      "description": "Content-addressed immutable artifact identifier (SHA-256 hex digest). Never a host filesystem path.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "envelope__DeploymentProfile": {
+      "description": "Server deployment profile.",
+      "enum": [
+        "vm-doc",
+        "pi-doc",
+        "off"
+      ],
+      "type": "string"
+    },
+    "envelope__ExecutedOn": {
+      "additionalProperties": false,
+      "description": "Output envelope execution host descriptor without leaking raw hostnames or host paths.",
+      "properties": {
+        "arch": {
+          "$ref": "#/$defs/envelope__Arch"
+        },
+        "deployment_profile": {
+          "$ref": "#/$defs/envelope__DeploymentProfile"
+        }
+      },
+      "required": [
+        "deployment_profile",
+        "arch"
+      ],
+      "type": "object"
+    },
+    "envelope__PageNumber": {
+      "description": "1-indexed page number.",
+      "maximum": 1000000,
+      "minimum": 1,
+      "type": "integer"
+    }
+  },
+  "$id": "https://remote-mcp.local/schemas/v1/bundled/document_compare.output.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Standalone bundled JSON Schema 2020-12 output contract for document_compare. Generated deterministically from schemas/v1/tools/document_compare.schema.json#/$defs/output by schemas/v1/bundle.py. Do not edit manually.",
+  "properties": {
+    "basis": {
+      "enum": [
+        "sha256",
+        "phash",
+        "pdf_text_diff",
+        "pdf_visual_diff",
+        "mixed"
+      ],
+      "type": "string"
+    },
+    "diff_artifact_id": {
+      "$ref": "#/$defs/envelope__ArtifactID"
+    },
+    "executed_on": {
+      "$ref": "#/$defs/envelope__ExecutedOn"
+    },
+    "page_diffs": {
+      "items": {
+        "$ref": "#/$defs/document_compare__PageDiff"
+      },
+      "maxItems": 2000,
+      "type": "array"
+    },
+    "pairs": {
+      "items": {
+        "$ref": "#/$defs/document_compare__PairComparison"
+      },
+      "maxItems": 28,
+      "type": "array"
+    },
+    "relation": {
+      "$ref": "#/$defs/document_compare__CompareRelation"
+    },
+    "similarity": {
+      "maximum": 1,
+      "minimum": 0,
+      "type": "number"
+    }
+  },
+  "required": [
+    "relation",
+    "similarity",
+    "basis",
+    "pairs",
+    "page_diffs"
+  ],
+  "title": "document_compare (output)",
+  "type": "object"
+}

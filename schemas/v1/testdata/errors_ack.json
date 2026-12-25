@@ -1,0 +1,339 @@
+{
+  "description": "Golden positive and negative vectors for StructuredError, ConvertErrorStructured, ConvertAckPayload (incl. M3 needs_input/prompt, dotted nestedKeys, UTF-8 truncation metadata), and ConvertWireEnvelope (Plan 4.2 / B-03).",
+  "schema": "error.schema.json",
+  "vectors": [
+    {
+      "name": "structured_error_queue_full_valid",
+      "kind": "structured_error",
+      "schema": "error.schema.json#/$defs/StructuredError",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "error_code": "queue_full",
+        "error": "Heavy worker queue is at capacity",
+        "hint": "Retry after backoff or poll existing jobs",
+        "next_action": "retry_later",
+        "retry_after_ms": 5000
+      }
+    },
+    {
+      "name": "structured_error_needs_input_valid",
+      "kind": "structured_error",
+      "schema": "error.schema.json#/$defs/StructuredError",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "error_code": "needs_input",
+        "error": "Missing required input fields to proceed",
+        "next_action": "provide_required_inputs",
+        "needs_input": ["preview_artifact_id"]
+      }
+    },
+    {
+      "name": "structured_error_signed_form_valid",
+      "kind": "structured_error",
+      "schema": "error.schema.json#/$defs/StructuredError",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "error_code": "signed_form_protected",
+        "error": "PDF contains digital signatures or DocMDP restrictions",
+        "hint": "Pass allow_invalidate_signatures=true to create an unsigned derivative",
+        "next_action": "confirm_invalidate_signatures"
+      }
+    },
+    {
+      "name": "neg_structured_error_bad_code",
+      "kind": "structured_error",
+      "schema": "error.schema.json#/$defs/StructuredError",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "error_code": "not_in_29_enum",
+        "error": "Unknown error code"
+      }
+    },
+    {
+      "name": "neg_structured_error_needs_input_missing_list",
+      "kind": "structured_error",
+      "schema": "error.schema.json#/$defs/StructuredError",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "error_code": "needs_input",
+        "error": "Missing required fields"
+      }
+    },
+    {
+      "name": "neg_structured_error_needs_input_on_timeout",
+      "kind": "structured_error",
+      "schema": "error.schema.json#/$defs/StructuredError",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "error_code": "timeout",
+        "error": "Timed out",
+        "needs_input": ["password_ref"]
+      }
+    },
+    {
+      "name": "neg_structured_error_empty_message",
+      "kind": "structured_error",
+      "schema": "error.schema.json#/$defs/StructuredError",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "error_code": "validation_failed",
+        "error": ""
+      }
+    },
+    {
+      "name": "neg_structured_error_unknown_field",
+      "kind": "structured_error",
+      "schema": "error.schema.json#/$defs/StructuredError",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "error_code": "timeout",
+        "error": "Sync deadline exceeded",
+        "stack_trace": "never allowed"
+      }
+    },
+    {
+      "name": "convert_error_structured_valid",
+      "kind": "convert_error",
+      "schema": "error.schema.json#/$defs/ConvertErrorStructured",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "ok": false,
+        "error_code": "redaction_residue",
+        "error": "Post-redaction verification detected residual content; output aborted",
+        "hint": "Re-run with scope=all_pages or expanded bbox",
+        "next_action": "retry_redact_all_pages"
+      }
+    },
+    {
+      "name": "convert_ack_success_valid",
+      "kind": "convert_ack",
+      "schema": "error.schema.json#/$defs/ConvertAckPayload",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "ok": true,
+        "bytes": 412,
+        "fields": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "needs_review": false,
+          "review_count": 0
+        },
+        "nestedKeys": ["review_items", "variant_artifact_ids.archival_color"]
+      }
+    },
+    {
+      "name": "convert_ack_success_with_utf8_truncation_valid",
+      "kind": "convert_ack",
+      "schema": "error.schema.json#/$defs/ConvertAckPayload",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "ok": true,
+        "bytes": 1024,
+        "fields": {
+          "summary": "日本語テキスト…"
+        },
+        "truncation": {
+          "truncated": true,
+          "reason": "field_limit",
+          "unit": "codepoints",
+          "original_size": 310,
+          "returned_size": 200,
+          "truncated_fields": ["summary"]
+        }
+      }
+    },
+    {
+      "name": "convert_ack_multi_image_resource_links_valid",
+      "kind": "convert_ack",
+      "schema": "error.schema.json#/$defs/ConvertAckPayload",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "ok": true,
+        "bytes": 288,
+        "fields": {
+          "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "rendered_count": 3,
+          "total_image_bytes": 712400
+        },
+        "nestedKeys": ["render_artifact_ids"],
+        "image_count": 3,
+        "resource_link_count": 3
+      }
+    },
+    {
+      "name": "convert_ack_structured_error_valid",
+      "kind": "convert_ack",
+      "schema": "error.schema.json#/$defs/ConvertAckPayload",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "ok": false,
+        "bytes": 0,
+        "error_code": "queue_full",
+        "error": "Heavy worker queue is at capacity",
+        "hint": "Retry after backoff",
+        "next_action": "retry_later",
+        "retry_after_ms": 3000
+      }
+    },
+    {
+      "name": "convert_ack_needs_input_valid",
+      "kind": "convert_ack",
+      "schema": "error.schema.json#/$defs/ConvertAckPayload",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "ok": false,
+        "bytes": 0,
+        "error_code": "needs_input",
+        "error": "Preview artifact ID required before applying redaction",
+        "needs_input": ["preview_artifact_id"],
+        "prompt": "Run document_redact in preview mode first and pass preview_artifact_id"
+      }
+    },
+    {
+      "name": "convert_ack_legacy_error_valid",
+      "kind": "convert_ack",
+      "schema": "error.schema.json#/$defs/ConvertAckPayload",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "ok": false,
+        "bytes": 0,
+        "error": "command timed out"
+      }
+    },
+    {
+      "name": "neg_convert_ack_needs_input_missing_prompt",
+      "kind": "convert_ack",
+      "schema": "error.schema.json#/$defs/ConvertAckPayload",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "ok": false,
+        "bytes": 0,
+        "error_code": "needs_input",
+        "error": "Missing fields",
+        "needs_input": ["preview_artifact_id"]
+      }
+    },
+    {
+      "name": "neg_convert_ack_prompt_on_timeout_forbidden",
+      "kind": "convert_ack",
+      "schema": "error.schema.json#/$defs/ConvertAckPayload",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "ok": false,
+        "bytes": 0,
+        "error_code": "timeout",
+        "error": "Timed out",
+        "prompt": "not allowed here"
+      }
+    },
+    {
+      "name": "neg_convert_ack_bad_nested_key_path",
+      "kind": "convert_ack",
+      "schema": "error.schema.json#/$defs/ConvertAckPayload",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "ok": true,
+        "bytes": 100,
+        "nestedKeys": ["bad..path"]
+      }
+    },
+    {
+      "name": "neg_convert_ack_ok_true_with_error_code",
+      "kind": "convert_ack",
+      "schema": "error.schema.json#/$defs/ConvertAckPayload",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "ok": true,
+        "bytes": 0,
+        "error_code": "validation_failed",
+        "error": "B-03 regression: ok must never be true on error"
+      }
+    },
+    {
+      "name": "neg_convert_ack_ok_false_without_error",
+      "kind": "convert_ack",
+      "schema": "error.schema.json#/$defs/ConvertAckPayload",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "ok": false,
+        "bytes": 0
+      }
+    },
+    {
+      "name": "convert_wire_success_multi_image_valid",
+      "kind": "convert_wire",
+      "schema": "error.schema.json#/$defs/ConvertWireEnvelope",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "is_error": false,
+        "structured_content": {
+          "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "rendered_count": 2,
+          "total_image_bytes": 409600,
+          "render_artifact_ids": [
+            "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+          ]
+        },
+        "text_content": [
+          "{\"artifact_id\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\",\"rendered_count\":2,\"total_image_bytes\":409600,\"render_artifact_ids\":[\"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\"]}"
+        ],
+        "image_count": 2,
+        "resource_links": [
+          {
+            "uri": "artifact://sha256/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "name": "page-1.png",
+            "mime_type": "image/png",
+            "size_bytes": 204800
+          },
+          {
+            "uri": "artifact://sha256/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "name": "page-2.png",
+            "mime_type": "image/png",
+            "size_bytes": 204800
+          }
+        ]
+      }
+    },
+    {
+      "name": "convert_wire_structured_error_valid",
+      "kind": "convert_wire",
+      "schema": "error.schema.json#/$defs/ConvertWireEnvelope",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "is_error": true,
+        "structured_content": {
+          "ok": false,
+          "error_code": "cursor_stale",
+          "error": "Cursor expired or snapshot changed",
+          "next_action": "restart_pagination"
+        },
+        "text_content": [
+          "{\"ok\":false,\"error_code\":\"cursor_stale\",\"error\":\"Cursor expired or snapshot changed\",\"next_action\":\"restart_pagination\"}"
+        ]
+      }
+    }
+  ]
+}

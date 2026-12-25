@@ -1,0 +1,246 @@
+{
+  "$defs": {
+    "document_capabilities__Limits": {
+      "additionalProperties": false,
+      "properties": {
+        "max_docstore_bytes": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_input_bytes": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_job_output_bytes": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_principal_bytes": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_render_images": {
+          "const": 4,
+          "type": "integer"
+        },
+        "max_render_total_bytes": {
+          "maximum": 2516582,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "max_wait_ms": {
+          "maximum": 20000,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "sync_timeout_ms": {
+          "maximum": 25000,
+          "minimum": 1000,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "max_input_bytes",
+        "max_job_output_bytes",
+        "sync_timeout_ms",
+        "max_wait_ms",
+        "max_render_images",
+        "max_render_total_bytes"
+      ],
+      "type": "object"
+    },
+    "envelope__Arch": {
+      "description": "Worker CPU architecture.",
+      "enum": [
+        "amd64",
+        "arm64"
+      ],
+      "type": "string"
+    },
+    "envelope__ArtifactID": {
+      "description": "Content-addressed immutable artifact identifier (SHA-256 hex digest). Never a host filesystem path.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "envelope__DeploymentProfile": {
+      "description": "Server deployment profile.",
+      "enum": [
+        "vm-doc",
+        "pi-doc",
+        "off"
+      ],
+      "type": "string"
+    },
+    "envelope__DocumentAccess": {
+      "description": "Per-principal document pack access level.",
+      "enum": [
+        "off",
+        "read",
+        "full"
+      ],
+      "type": "string"
+    },
+    "envelope__ExecutedOn": {
+      "additionalProperties": false,
+      "description": "Output envelope execution host descriptor without leaking raw hostnames or host paths.",
+      "properties": {
+        "arch": {
+          "$ref": "#/$defs/envelope__Arch"
+        },
+        "deployment_profile": {
+          "$ref": "#/$defs/envelope__DeploymentProfile"
+        }
+      },
+      "required": [
+        "deployment_profile",
+        "arch"
+      ],
+      "type": "object"
+    },
+    "envelope__SHA256Hex": {
+      "description": "Lowercase 64-character SHA-256 hex digest.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "envelope__WarningsList": {
+      "description": "Deduplicated list of up to 64 sanitized warning strings (1..512 Unicode codepoints each).",
+      "items": {
+        "maxLength": 512,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 64,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "worker_frames__EngineCapability": {
+      "additionalProperties": false,
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "license": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "version": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "available"
+      ],
+      "type": "object"
+    },
+    "worker_frames__ModelCapability": {
+      "additionalProperties": false,
+      "properties": {
+        "license": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "name": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "sha256": {
+          "$ref": "#/$defs/envelope__SHA256Hex"
+        },
+        "verified": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "sha256",
+        "verified"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://remote-mcp.local/schemas/v1/bundled/document_capabilities.output.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Standalone bundled JSON Schema 2020-12 output contract for document_capabilities. Generated deterministically from schemas/v1/tools/document_capabilities.schema.json#/$defs/output by schemas/v1/bundle.py. Do not edit manually.",
+  "properties": {
+    "arch": {
+      "$ref": "#/$defs/envelope__Arch"
+    },
+    "deployment_profile": {
+      "$ref": "#/$defs/envelope__DeploymentProfile"
+    },
+    "document_access": {
+      "$ref": "#/$defs/envelope__DocumentAccess"
+    },
+    "engines": {
+      "items": {
+        "$ref": "#/$defs/worker_frames__EngineCapability"
+      },
+      "maxItems": 64,
+      "type": "array"
+    },
+    "executed_on": {
+      "$ref": "#/$defs/envelope__ExecutedOn"
+    },
+    "heavy_slots": {
+      "maximum": 4,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "image_digest": {
+      "$ref": "#/$defs/envelope__ArtifactID"
+    },
+    "light_slots": {
+      "maximum": 8,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "limits": {
+      "$ref": "#/$defs/document_capabilities__Limits"
+    },
+    "models": {
+      "items": {
+        "$ref": "#/$defs/worker_frames__ModelCapability"
+      },
+      "maxItems": 64,
+      "type": "array"
+    },
+    "warnings": {
+      "$ref": "#/$defs/envelope__WarningsList"
+    },
+    "worker_ok": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "worker_ok",
+    "deployment_profile",
+    "arch",
+    "document_access",
+    "heavy_slots",
+    "light_slots",
+    "engines",
+    "models",
+    "limits",
+    "warnings"
+  ],
+  "title": "document_capabilities (output)",
+  "type": "object"
+}

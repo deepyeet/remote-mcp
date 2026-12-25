@@ -1,0 +1,4101 @@
+{
+  "description": "Golden positive input+output vectors for all 21 tools plus negative vectors for B4 (publish_clean ALL-bbox gate), B5 (async state-conditional outputs + job_status typed result retrieval), M6 (exported_rel_path), M8 (safety conditionals), M9 (truncation metadata), M10 (extract include/format), and bounds/grammars.",
+  "vectors": [
+    {
+      "name": "document_capabilities_input_valid",
+      "kind": "tool",
+      "schema": "tools/document_capabilities.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": { "include_models": true, "include_licenses": false, "_ack": false }
+    },
+    {
+      "name": "document_capabilities_output_valid",
+      "kind": "tool",
+      "schema": "tools/document_capabilities.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "worker_ok": true,
+        "deployment_profile": "vm-doc",
+        "arch": "amd64",
+        "document_access": "full",
+        "image_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "heavy_slots": 1,
+        "light_slots": 2,
+        "engines": [{ "name": "pikepdf", "version": "9.5.0", "available": true }],
+        "models": [{ "name": "docaligner-lcnet100", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "verified": true }],
+        "limits": {
+          "max_input_bytes": 268435456,
+          "max_job_output_bytes": 536870912,
+          "sync_timeout_ms": 25000,
+          "max_wait_ms": 20000,
+          "max_render_images": 4,
+          "max_render_total_bytes": 2516582
+        },
+        "warnings": [],
+        "executed_on": { "deployment_profile": "vm-doc", "arch": "amd64" }
+      }
+    },
+    {
+      "name": "document_inspect_input_valid",
+      "kind": "tool",
+      "schema": "tools/document_inspect.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      }
+    },
+    {
+      "name": "document_inspect_output_valid",
+      "kind": "tool",
+      "schema": "tools/document_inspect.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "media_type": "application/pdf",
+        "bytes": 84210,
+        "page_count": 2,
+        "doc_class": "born_digital_pdf",
+        "encrypted": false,
+        "has_forms": false,
+        "has_xfa": false,
+        "has_signatures": false,
+        "has_hidden_text": false,
+        "recommended_route": "extract_native",
+        "pages_summary": [
+          { "page": 1, "width_pt": 595.28, "height_pt": 841.89, "rotation_deg": 0, "kind": "native", "char_count": 1240, "image_count": 0, "has_hidden_text": false }
+        ],
+        "metadata": { "title": "Invoice 2026-12" },
+        "content_warning": "untrusted_document_text",
+        "warnings": []
+      }
+    },
+    {
+      "name": "document_find_input_valid",
+      "kind": "tool",
+      "schema": "tools/document_find.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "query": "card_number",
+        "mode": "pii",
+        "pages": "1-3,5",
+        "max_hits": 25
+      }
+    },
+    {
+      "name": "document_find_output_valid",
+      "kind": "tool",
+      "schema": "tools/document_find.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "hit_count": 1,
+        "unusable_pages": [],
+        "hits": [
+          {
+            "page": 1,
+            "bbox": [72.0, 120.5, 220.0, 134.0],
+            "ref": "v1:eyJhcnRpZmFjdF9pZCI6InNoYTI1NjoxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwiYmJveCI6WzcyLjAsMTIwLjUsNDIwLjAsMTQ1LjI1XSwiZXhwIjoxNzk4MTc5NjAwLCJraW5kIjoiaGl0X3JlZiIsInBhZ2UiOjIsInYiOjF9",
+            "match_preview": "****-****-****-XXXX",
+            "rule_id": "pii_card_number"
+          }
+        ],
+        "content_warning": "untrusted_document_text",
+        "truncated": false
+      }
+    },
+    {
+      "name": "document_search_doc_input_valid",
+      "kind": "tool",
+      "schema": "tools/document_search.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "scope": "document",
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "query": "property tax",
+        "hidden_text_policy": "strip_and_flag",
+        "limit": 10
+      }
+    },
+    {
+      "name": "document_search_corpus_input_valid",
+      "kind": "tool",
+      "schema": "tools/document_search.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "scope": "corpus",
+        "query": "Fukuoka",
+        "limit": 20
+      }
+    },
+    {
+      "name": "document_search_output_valid",
+      "kind": "tool",
+      "schema": "tools/document_search.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "hit_count": 1,
+        "corpus_coverage_pct": 100.0,
+        "unusable_pages": [],
+        "hidden_text_findings": [],
+        "results": [
+          {
+            "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "page": 1,
+            "bbox": [40.0, 80.0, 310.0, 96.0],
+            "excerpt": "Fukuoka Tax Office receipt",
+            "basis": "ocr",
+            "confidence_summary": {
+              "stage": "search",
+              "calibration_status": "uncalibrated",
+              "score": 0.88,
+              "components": { "bm25": 4.2 }
+            },
+            "ref": "v1:eyJhcnRpZmFjdF9pZCI6InNoYTI1NjoxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwiYmJveCI6WzcyLjAsMTIwLjUsNDIwLjAsMTQ1LjI1XSwiZXhwIjoxNzk4MTc5NjAwLCJraW5kIjoiaGl0X3JlZiIsInBhZ2UiOjIsInYiOjF9"
+          }
+        ],
+        "content_warning": "untrusted_document_text",
+        "truncated": false
+      }
+    },
+    {
+      "name": "document_extract_input_valid",
+      "kind": "tool",
+      "schema": "tools/document_extract.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "pages": "1-2",
+        "include": ["text", "tables"],
+        "format": "json",
+        "hidden_text_policy": "strip_and_flag"
+      }
+    },
+    {
+      "name": "document_extract_rows_tables_valid",
+      "kind": "tool",
+      "schema": "tools/document_extract.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "include": ["tables"],
+        "format": "rows"
+      }
+    },
+    {
+      "name": "document_extract_output_valid",
+      "kind": "tool",
+      "schema": "tools/document_extract.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "extracted_pages": [1, 2],
+        "basis": "native",
+        "confidence_summary": {
+          "stage": "extract",
+          "calibration_status": "calibrated",
+          "score": 1.0,
+          "components": { "native_ratio": 1.0 }
+        },
+        "content_warning": "untrusted_document_text",
+        "hidden_text_findings": [],
+        "blocks": [
+          { "page": 1, "bbox": [72, 72, 520, 92], "kind": "heading", "text": "Summary", "basis": "native" }
+        ],
+        "tables": [],
+        "truncated": false
+      }
+    },
+    {
+      "name": "document_extract_output_truncated_with_meta_valid",
+      "kind": "tool",
+      "schema": "tools/document_extract.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "extracted_pages": [1],
+        "basis": "native",
+        "confidence_summary": {
+          "stage": "extract",
+          "calibration_status": "calibrated",
+          "score": 1.0,
+          "components": {}
+        },
+        "content_warning": "untrusted_document_text",
+        "hidden_text_findings": [],
+        "blocks": [],
+        "tables": [],
+        "truncated": true,
+        "truncation": {
+          "truncated": true,
+          "reason": "aggregate_budget",
+          "unit": "bytes",
+          "original_size": 260000,
+          "returned_size": 131072,
+          "cursor": "v1:eyJhcnRpZmFjdF9pZCI6InNoYTI1NjoxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwiZXhwIjoxNzk4MTc5NjAwLCJraW5kIjoiZXh0cmFjdCIsIm9mZnNldCI6NDA5NiwicGFyYW1zX2hhc2giOiI1MDA2NzNlYzlmZTVjODgxYTFjZTgwYjU4ZGIyOTZkMGJjMzMzZDlmN2EwY2NmMGE3MDRkNjViMDdiMzQzNjczIiwidiI6MX0"
+        },
+        "next_cursor": "v1:eyJhcnRpZmFjdF9pZCI6InNoYTI1NjoxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwiZXhwIjoxNzk4MTc5NjAwLCJraW5kIjoiZXh0cmFjdCIsIm9mZnNldCI6NDA5NiwicGFyYW1zX2hhc2giOiI1MDA2NzNlYzlmZTVjODgxYTFjZTgwYjU4ZGIyOTZkMGJjMzMzZDlmN2EwY2NmMGE3MDRkNjViMDdiMzQzNjczIiwidiI6MX0"
+      }
+    },
+    {
+      "name": "document_render_input_valid",
+      "kind": "tool",
+      "schema": "tools/document_render.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "pages": "1-2",
+        "dpi": 150,
+        "max_images": 2
+      }
+    },
+    {
+      "name": "document_render_output_valid",
+      "kind": "tool",
+      "schema": "tools/document_render.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "rendered_count": 2,
+        "total_image_bytes": 410000,
+        "render_artifact_ids": [
+          "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        ]
+      }
+    },
+    {
+      "name": "document_compare_input_valid",
+      "kind": "tool",
+      "schema": "tools/document_compare.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "sources": [
+          "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        ],
+        "mode": "both"
+      }
+    },
+    {
+      "name": "document_compare_output_valid",
+      "kind": "tool",
+      "schema": "tools/document_compare.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "relation": "near_duplicate",
+        "similarity": 0.96,
+        "basis": "phash",
+        "pairs": [
+          {
+            "left_artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "right_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "relation": "near_duplicate",
+            "similarity": 0.96,
+            "basis": "phash",
+            "hamming_distance": 2
+          }
+        ],
+        "page_diffs": []
+      }
+    },
+    {
+      "name": "form_inspect_input_valid",
+      "kind": "tool",
+      "schema": "tools/form_inspect.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "detect_flat_labels": true,
+        "verify_signatures": true
+      }
+    },
+    {
+      "name": "form_inspect_output_valid",
+      "kind": "tool",
+      "schema": "tools/form_inspect.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "form_type": "acroform",
+        "has_xfa": false,
+        "has_signatures": false,
+        "docmdp_restricted": false,
+        "has_js_calculations": false,
+        "field_count": 1,
+        "fields": [
+          {
+            "name": "applicant_name",
+            "field_type": "text",
+            "page": 1,
+            "bbox": [100, 150, 300, 170],
+            "value": null,
+            "required": true,
+            "read_only": false
+          }
+        ],
+        "signatures": [],
+        "content_warning": "untrusted_document_text"
+      }
+    },
+    {
+      "name": "scan_process_input_valid",
+      "kind": "tool",
+      "schema": "tools/scan_process.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "profile": "receipt",
+        "variants": ["archival_color", "enhanced_gray"],
+        "dewarp": "auto",
+        "assemble_pdf": true,
+        "quad_overrides": {
+          "sha256:1111111111111111111111111111111111111111111111111111111111111111": [[10, 20], [990, 22], [988, 2800], [12, 2798]]
+        },
+        "idempotency_key": "scan-001",
+        "wait_ms": 5000
+      }
+    },
+    {
+      "name": "scan_process_output_completed_valid",
+      "kind": "tool",
+      "schema": "tools/scan_process.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "completed",
+        "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "variant_artifact_ids": {
+          "archival_color": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        },
+        "review_count": 0,
+        "needs_review": false,
+        "review_items": [],
+        "confidence_summary": {
+          "stage": "corners",
+          "calibration_status": "calibrated",
+          "score": 0.98,
+          "components": { "iou_est": 0.98 }
+        }
+      }
+    },
+    {
+      "name": "scan_process_output_queued_valid",
+      "kind": "tool",
+      "schema": "tools/scan_process.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "queued",
+        "done": 0,
+        "total": 1,
+        "stage": "queued"
+      }
+    },
+    {
+      "name": "image_process_input_valid",
+      "kind": "tool",
+      "schema": "tools/image_process.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "ops": [
+          { "op": "crop", "rect": [10, 10, 800, 1200] },
+          { "op": "resize", "width": 1024, "fit": "inside" },
+          { "op": "strip_metadata", "keep_icc": true },
+          { "op": "optimize_for_llm", "max_edge": 1568, "format": "jpeg", "quality": 82 }
+        ],
+        "preserve_icc": true,
+        "wait_ms": 0
+      }
+    },
+    {
+      "name": "image_process_output_valid",
+      "kind": "tool",
+      "schema": "tools/image_process.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1235",
+        "state": "completed",
+        "processed_count": 1,
+        "failed_count": 0,
+        "outputs": [
+          {
+            "source_index": 0,
+            "source_artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "ok": true,
+            "output_artifact_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+            "media_type": "image/jpeg",
+            "width_px": 1024,
+            "height_px": 1536,
+            "bytes": 182400
+          }
+        ],
+        "manifest_artifact_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+      }
+    },
+    {
+      "name": "image_stitch_input_valid",
+      "kind": "tool",
+      "schema": "tools/image_stitch.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "sources": [
+          "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        ],
+        "mode": "long_receipt",
+        "ordered": true,
+        "engine": "constrained"
+      }
+    },
+    {
+      "name": "image_stitch_output_valid",
+      "kind": "tool",
+      "schema": "tools/image_stitch.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1236",
+        "state": "completed",
+        "output_artifact_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+        "seam_count": 1,
+        "max_seam_error_px": 1.15,
+        "needs_review": false,
+        "alignment_report": {
+          "engine_used": "constrained",
+          "output_width_px": 1200,
+          "output_height_px": 5400,
+          "pairs": [
+            { "pair_index": 0, "inlier_ratio": 0.91, "seam_error_px": 1.15, "overlap_px": 340, "accepted": true }
+          ]
+        }
+      }
+    },
+    {
+      "name": "document_ocr_input_valid",
+      "kind": "tool",
+      "schema": "tools/document_ocr.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "languages": ["ja", "en"],
+        "engine": "rapidocr_small",
+        "mode": "skip_text",
+        "output_type": "pdfa-2b",
+        "sidecars": ["txt", "json"],
+        "extract_kv": "receipt"
+      }
+    },
+    {
+      "name": "document_ocr_output_completed_valid",
+      "kind": "tool",
+      "schema": "tools/document_ocr.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "completed",
+        "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "pdfa_verdict": "pass",
+        "confidence_summary": {
+          "stage": "ocr",
+          "calibration_status": "calibrated",
+          "score": 0.95,
+          "components": { "mean_line_conf": 0.95, "arithmetic_ok": true }
+        },
+        "needs_review": false,
+        "sidecar_artifact_ids": {
+          "txt": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+        },
+        "extracted_fields": {
+          "merchant": "Sample Cafe",
+          "date": "2026-12-24",
+          "currency": "JPY",
+          "subtotal": 1000,
+          "tax_10_pct": 100,
+          "total": 1100,
+          "arithmetic_ok": true,
+          "masked_payment_hint": "card:****"
+        },
+        "content_warning": "untrusted_document_text",
+        "review_items": []
+      }
+    },
+    {
+      "name": "document_ocr_output_failed_valid",
+      "kind": "tool",
+      "schema": "tools/document_ocr.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "failed",
+        "error": {
+          "error_code": "model_missing",
+          "error": "Pinned RapidOCR model digest verification failed"
+        }
+      }
+    },
+    {
+      "name": "document_transform_input_valid",
+      "kind": "tool",
+      "schema": "tools/document_transform.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "sources": [
+          "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        ],
+        "ops": [
+          { "op": "merge", "preserve_bookmarks": true },
+          { "op": "rotate", "angle": 90, "pages": "2" },
+          { "op": "bates", "prefix": "TAX-", "start_number": 1, "digits": 4 },
+          { "op": "encrypt", "password_ref": "tax_2026_user", "algorithm": "aes256" },
+          { "op": "linearize" }
+        ],
+        "dry_run": false,
+        "export_path": "tax/pack_2026.pdf"
+      }
+    },
+    {
+      "name": "document_transform_output_valid",
+      "kind": "tool",
+      "schema": "tools/document_transform.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1238",
+        "state": "completed",
+        "dry_run": false,
+        "output_artifact_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+        "exported_rel_path": "tax/pack_2026.pdf",
+        "page_count_before": 4,
+        "page_count_after": 4,
+        "bytes_before": 200000,
+        "bytes_after": 195000,
+        "op_report": [
+          { "index": 0, "op": "merge", "status": "applied", "pages_affected": 4 },
+          { "index": 1, "op": "rotate", "status": "applied", "pages_affected": 1 }
+        ]
+      }
+    },
+    {
+      "name": "form_fill_single_input_valid",
+      "kind": "tool",
+      "schema": "tools/form_fill.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "values": { "applicant_name": "山田 太郎", "agree_terms": true },
+        "appearance_strategy": "auto_cjk",
+        "flatten": true,
+        "allow_invalidate_signatures": false,
+        "render_verify": true
+      }
+    },
+    {
+      "name": "form_fill_batch_input_valid",
+      "kind": "tool",
+      "schema": "tools/form_fill.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "template_artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "records": [
+          { "applicant_name": "山田 太郎" },
+          { "applicant_name": "佐藤 花子" }
+        ],
+        "appearance_strategy": "auto_cjk"
+      }
+    },
+    {
+      "name": "form_fill_output_valid",
+      "kind": "tool",
+      "schema": "tools/form_fill.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1239",
+        "state": "completed",
+        "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "verify_render_artifact_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+        "verify_passed": true,
+        "filled_count": 2,
+        "missing_fields": [],
+        "unmapped_glyphs": [],
+        "needs_review": false,
+        "warnings": []
+      }
+    },
+    {
+      "name": "document_redact_preview_input_valid",
+      "kind": "tool",
+      "schema": "tools/document_redact.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "mode": "preview",
+        "targets": [
+          { "kind": "text", "query": "CONFIDENTIAL", "pages": "1-2" },
+          { "kind": "pii", "categories": ["card_number", "phone"] },
+          { "kind": "bbox", "page": 1, "rect": [50, 100, 250, 120] }
+        ],
+        "scope": "affected_pages",
+        "dpi": 300
+      }
+    },
+    {
+      "name": "document_redact_apply_with_preview_input_valid",
+      "kind": "tool",
+      "schema": "tools/document_redact.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "mode": "apply",
+        "preview_artifact_id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "preview_binding_hash": "22a12f7eabb788ad240b03e6050f763e03ed5a9f0ad156bb0794e40f1d097b3b",
+        "targets": [
+          { "kind": "regex", "pattern": "[0-9]{4}-[0-9]{4}" },
+          { "kind": "field", "field_names": ["ssn_box"] }
+        ]
+      }
+    },
+    {
+      "name": "document_redact_apply_explicit_bboxes_only_valid",
+      "kind": "tool",
+      "schema": "tools/document_redact.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "mode": "apply",
+        "explicit_bboxes_only": true,
+        "targets": [
+          { "kind": "bbox", "page": 1, "rect": [50, 100, 250, 120] },
+          { "kind": "bbox", "page": 2, "rect": [10, 20, 150, 40] }
+        ]
+      }
+    },
+    {
+      "name": "document_redact_output_valid",
+      "kind": "tool",
+      "schema": "tools/document_redact.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1240",
+        "state": "completed",
+        "mode": "apply",
+        "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "preview_deleted": true,
+        "redacted_regions": 3,
+        "verification_passed": true,
+        "verification_report": {
+          "channels_checked": [
+            "body_text",
+            "split_tj",
+            "ocr_layer",
+            "info_dict",
+            "xmp_metadata",
+            "outlines",
+            "embedded_files",
+            "annotations",
+            "acroform_values",
+            "thumbnails",
+            "incremental_history"
+          ],
+          "residue_count": 0,
+          "detector_rerun_hits": 0,
+          "mask_uniform": true,
+          "outside_ssim_min": 0.999,
+          "affected_pages": [1]
+        }
+      }
+    },
+    {
+      "name": "document_sanitize_input_valid",
+      "kind": "tool",
+      "schema": "tools/document_sanitize.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "strip": ["javascript", "openaction", "metadata", "attachments"]
+      }
+    },
+    {
+      "name": "document_sanitize_output_valid",
+      "kind": "tool",
+      "schema": "tools/document_sanitize.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1241",
+        "state": "completed",
+        "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "removed_counts": { "javascript": 1, "metadata": 4 },
+        "remaining_warnings": [],
+        "sanitize_note": "sanitize_is_not_redaction"
+      }
+    },
+    {
+      "name": "document_pipeline_receipt_archive_input_valid",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "recipe": "receipt_archive",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": {
+          "languages": ["ja", "en"],
+          "output_type": "pdfa-2b",
+          "extract_kv": true,
+          "contact_sheet": true
+        },
+        "overrides": {
+          "quad_overrides": {
+            "0": [[12, 18], [980, 20], [975, 2900], [15, 2895]]
+          },
+          "field_overrides": {
+            "total": 1100
+          }
+        },
+        "idempotency_key": "pipe-001",
+        "wait_ms": 0
+      }
+    },
+    {
+      "name": "document_pipeline_publish_clean_all_bboxes_valid",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "recipe": "publish_clean",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": {
+          "strip": ["metadata", "javascript"],
+          "explicit_bboxes_only": true,
+          "redact_targets": [
+            { "kind": "bbox", "page": 1, "rect": [50, 100, 250, 120] },
+            { "kind": "bbox", "page": 2, "rect": [20, 40, 120, 80] }
+          ]
+        }
+      }
+    },
+    {
+      "name": "document_pipeline_publish_clean_sanitize_only_valid",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "recipe": "publish_clean",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": {
+          "strip": ["metadata", "javascript"],
+          "linearize": true
+        }
+      }
+    },
+    {
+      "name": "document_pipeline_publish_clean_mixed_with_preview_valid",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "recipe": "publish_clean",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": {
+          "preview_artifact_id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "preview_binding_hash": "a0abe367f48eba1c0cb91216f66479f3345df21361f7bc215c4c34eaf580ee0d",
+          "redact_targets": [
+            { "kind": "bbox", "page": 1, "rect": [50, 100, 250, 120] },
+            { "kind": "text", "query": "CONFIDENTIAL" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "document_pipeline_image_batch_input_valid",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "recipe": "image_batch",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": {
+          "ops": [{ "op": "thumbnail", "max_edge": 512 }],
+          "contact_sheet": true
+        }
+      }
+    },
+    {
+      "name": "document_pipeline_output_completed_valid",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1242",
+        "state": "completed",
+        "recipe": "receipt_archive",
+        "partial": false,
+        "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "manifest_artifact_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+        "contact_sheet_artifact_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+        "steps_done": 4,
+        "steps_total": 4,
+        "needs_review": false,
+        "review_items": [],
+        "content_warning": "untrusted_document_text"
+      }
+    },
+    {
+      "name": "document_pipeline_output_cancelled_valid",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1242",
+        "state": "cancelled",
+        "reason": "caller_cancelled"
+      }
+    },
+    {
+      "name": "corpus_ingest_input_valid",
+      "kind": "tool",
+      "schema": "tools/corpus_ingest.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "ocr_as_needed": true,
+        "time_budget_ms": 60000
+      }
+    },
+    {
+      "name": "corpus_ingest_output_valid",
+      "kind": "tool",
+      "schema": "tools/corpus_ingest.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1243",
+        "state": "completed",
+        "snapshot_id": "snap_20261225_001",
+        "indexed_count": 12,
+        "skipped_count": 1,
+        "error_count": 0,
+        "corpus_coverage_pct": 92.3,
+        "unindexed_reasons": { "encrypted": 1 }
+      }
+    },
+    {
+      "name": "artifact_manage_delete_input_valid",
+      "kind": "tool",
+      "schema": "tools/artifact_manage.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "action": "delete",
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "confirm_artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      }
+    },
+    {
+      "name": "artifact_manage_output_valid",
+      "kind": "tool",
+      "schema": "tools/artifact_manage.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "action": "delete",
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "deleted": true,
+        "blob_unlinked": true,
+        "freed_bytes": 102400,
+        "docstore_used_bytes": 5242880,
+        "docstore_quota_bytes": 16106127360
+      }
+    },
+    {
+      "name": "job_status_input_valid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "wait_ms": 5000
+      }
+    },
+    {
+      "name": "job_status_pending_output_valid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "working",
+        "version": 2,
+        "tool": "document_ocr",
+        "done": 2,
+        "total": 5,
+        "stage": "ocr_pages"
+      }
+    },
+    {
+      "name": "job_status_completed_inline_result_valid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1237",
+          "state": "completed",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "pdfa_verdict": "pass",
+          "confidence_summary": {
+            "stage": "ocr",
+            "calibration_status": "calibrated",
+            "score": 0.96,
+            "components": { "mean_line_conf": 0.96 }
+          },
+          "needs_review": false,
+          "sidecar_artifact_ids": {},
+          "content_warning": "untrusted_document_text",
+          "review_items": []
+        }
+      }
+    },
+    {
+      "name": "job_status_completed_spilled_result_valid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 50,
+        "total": 50,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result_truncated": true,
+        "result_artifact_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+        "truncation": {
+          "truncated": true,
+          "reason": "inline_result_budget",
+          "unit": "bytes",
+          "original_size": 412000,
+          "returned_size": 0,
+          "artifact_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+        }
+      }
+    },
+    {
+      "name": "job_status_failed_output_valid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "failed",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 0,
+        "total": 1,
+        "stage": "ocr",
+        "partial": false,
+        "error": {
+          "error_code": "timeout",
+          "error": "Job deadline exceeded"
+        }
+      }
+    },
+    {
+      "name": "job_status_list_output_valid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "jobs": [
+          {
+            "job_id": "job_20261225abcd1234",
+            "state": "completed",
+            "version": 3,
+            "tool": "scan_process",
+            "done": 1,
+            "total": 1,
+            "stage": "done",
+            "partial": false,
+            "needs_review": false,
+            "review_count": 0,
+            "created_at": "2026-12-25T05:00:00Z",
+            "updated_at": "2026-12-25T05:00:05Z"
+          }
+        ]
+      }
+    },
+    {
+      "name": "job_cancel_input_valid",
+      "kind": "tool",
+      "schema": "tools/job_cancel.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "reason": "superseded_by_retry"
+      }
+    },
+    {
+      "name": "job_cancel_output_valid",
+      "kind": "tool",
+      "schema": "tools/job_cancel.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "cancelled",
+        "already_terminal": false,
+        "killed_worker_pg": true
+      }
+    },
+    {
+      "name": "neg_publish_clean_mixed_targets_with_explicit_bboxes_only",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "recipe": "publish_clean",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": {
+          "explicit_bboxes_only": true,
+          "redact_targets": [
+            { "kind": "bbox", "page": 1, "rect": [50, 100, 250, 120] },
+            { "kind": "text", "query": "LEAK" }
+          ]
+        }
+      }
+    },
+    {
+      "name": "neg_publish_clean_empty_redact_targets",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "recipe": "publish_clean",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": {
+          "explicit_bboxes_only": true,
+          "redact_targets": []
+        }
+      }
+    },
+    {
+      "name": "neg_publish_clean_explicit_bboxes_only_without_targets",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "recipe": "publish_clean",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": {
+          "explicit_bboxes_only": true
+        }
+      }
+    },
+    {
+      "name": "neg_publish_clean_text_redact_missing_preview",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "recipe": "publish_clean",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": {
+          "redact_targets": [{ "kind": "text", "query": "SECRET" }]
+        }
+      }
+    },
+    {
+      "name": "neg_scan_process_queued_with_final_output_artifact",
+      "kind": "tool",
+      "schema": "tools/scan_process.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "queued",
+        "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      }
+    },
+    {
+      "name": "neg_document_ocr_failed_without_error",
+      "kind": "tool",
+      "schema": "tools/document_ocr.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "failed"
+      }
+    },
+    {
+      "name": "neg_job_status_completed_wrong_tool_result_shape",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1237",
+          "state": "completed",
+          "variant_artifact_ids": {},
+          "review_count": 0,
+          "needs_review": false,
+          "review_items": [],
+          "confidence_summary": {
+            "stage": "corners",
+            "calibration_status": "calibrated",
+            "score": 0.9,
+            "components": {}
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_completed_missing_result",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": []
+      }
+    },
+    {
+      "name": "neg_job_status_working_with_result",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "working",
+        "version": 2,
+        "tool": "document_ocr",
+        "done": 1,
+        "total": 2,
+        "stage": "ocr",
+        "result": {}
+      }
+    },
+    {
+      "name": "neg_extract_markdown_with_images_disallowed",
+      "kind": "tool",
+      "schema": "tools/document_extract.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "include": ["text", "images"],
+        "format": "markdown"
+      }
+    },
+    {
+      "name": "neg_extract_rows_with_text_disallowed",
+      "kind": "tool",
+      "schema": "tools/document_extract.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "include": ["text"],
+        "format": "rows"
+      }
+    },
+    {
+      "name": "neg_extract_truncated_true_missing_truncation_meta",
+      "kind": "tool",
+      "schema": "tools/document_extract.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "extracted_pages": [1],
+        "basis": "native",
+        "confidence_summary": { "stage": "extract", "calibration_status": "calibrated", "score": 1.0, "components": {} },
+        "content_warning": "untrusted_document_text",
+        "hidden_text_findings": [],
+        "blocks": [],
+        "tables": [],
+        "truncated": true
+      }
+    },
+    {
+      "name": "neg_transform_output_absolute_exported_rel_path",
+      "kind": "tool",
+      "schema": "tools/document_transform.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1238",
+        "state": "completed",
+        "dry_run": false,
+        "exported_rel_path": "/etc/passwd",
+        "page_count_before": 1,
+        "page_count_after": 1,
+        "bytes_before": 100,
+        "bytes_after": 100,
+        "op_report": []
+      }
+    },
+    {
+      "name": "neg_image_process_unknown_op",
+      "kind": "tool",
+      "schema": "tools/image_process.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "ops": [{ "op": "sharpen_magic", "amount": 5 }]
+      }
+    },
+    {
+      "name": "neg_image_process_resize_missing_dims",
+      "kind": "tool",
+      "schema": "tools/image_process.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "ops": [{ "op": "resize", "fit": "inside" }]
+      }
+    },
+    {
+      "name": "neg_transform_encrypt_inline_password_forbidden",
+      "kind": "tool",
+      "schema": "tools/document_transform.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "ops": [{ "op": "encrypt", "password": "TEST-INLINE-FORBIDDEN" }]
+      }
+    },
+    {
+      "name": "neg_transform_split_by_ranges_missing_ranges",
+      "kind": "tool",
+      "schema": "tools/document_transform.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "ops": [{ "op": "split", "mode": "by_ranges" }]
+      }
+    },
+    {
+      "name": "neg_redact_apply_without_preview",
+      "kind": "tool",
+      "schema": "tools/document_redact.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "mode": "apply",
+        "targets": [{ "kind": "text", "query": "SECRET" }]
+      }
+    },
+    {
+      "name": "neg_redact_explicit_bboxes_only_with_mixed_targets",
+      "kind": "tool",
+      "schema": "tools/document_redact.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "mode": "apply",
+        "explicit_bboxes_only": true,
+        "targets": [
+          { "kind": "bbox", "page": 1, "rect": [50, 100, 250, 120] },
+          { "kind": "text", "query": "SECRET" }
+        ]
+      }
+    },
+    {
+      "name": "neg_pipeline_recipe_params_mismatch",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "recipe": "receipt_archive",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": { "split_two_up": true }
+      }
+    },
+    {
+      "name": "neg_pipeline_form_fill_batch_missing_params",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "recipe": "form_fill_batch",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"]
+      }
+    },
+    {
+      "name": "neg_form_fill_both_values_and_records",
+      "kind": "tool",
+      "schema": "tools/form_fill.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "values": { "name": "Alice" },
+        "template_artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "records": [{ "name": "Bob" }]
+      }
+    },
+    {
+      "name": "neg_artifact_manage_delete_without_confirm",
+      "kind": "tool",
+      "schema": "tools/artifact_manage.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "action": "delete",
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+      }
+    },
+    {
+      "name": "neg_document_search_document_missing_source",
+      "kind": "tool",
+      "schema": "tools/document_search.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "scope": "document",
+        "query": "invoice"
+      }
+    },
+    {
+      "name": "neg_document_search_corpus_with_source",
+      "kind": "tool",
+      "schema": "tools/document_search.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "scope": "corpus",
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "query": "invoice"
+      }
+    },
+    {
+      "name": "neg_document_render_page_zero",
+      "kind": "tool",
+      "schema": "tools/document_render.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "pages": "0"
+      }
+    },
+    {
+      "name": "neg_document_render_bad_pages_grammar",
+      "kind": "tool",
+      "schema": "tools/document_render.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "pages": "1,,2"
+      }
+    },
+    {
+      "name": "neg_document_render_dpi_overflow",
+      "kind": "tool",
+      "schema": "tools/document_render.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "dpi": 600
+      }
+    },
+    {
+      "name": "neg_document_render_max_images_overflow",
+      "kind": "tool",
+      "schema": "tools/document_render.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "max_images": 5
+      }
+    },
+    {
+      "name": "neg_scan_process_wait_ms_overflow",
+      "kind": "tool",
+      "schema": "tools/scan_process.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "profile": "receipt",
+        "wait_ms": 25000
+      }
+    },
+    {
+      "name": "neg_document_ocr_rapidocr_tiny_forbidden",
+      "kind": "tool",
+      "schema": "tools/document_ocr.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "languages": ["ja"],
+        "engine": "rapidocr_tiny"
+      }
+    },
+    {
+      "name": "neg_document_compare_too_few_sources",
+      "kind": "tool",
+      "schema": "tools/document_compare.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "mode": "exact_phash"
+      }
+    },
+    {
+      "name": "neg_document_extract_missing_content_warning",
+      "kind": "tool",
+      "schema": "tools/document_extract.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "extracted_pages": [1],
+        "basis": "native",
+        "confidence_summary": {
+          "stage": "extract",
+          "calibration_status": "calibrated",
+          "score": 1.0,
+          "components": {}
+        },
+        "hidden_text_findings": [],
+        "blocks": [],
+        "tables": [],
+        "truncated": false
+      }
+    },
+    {
+      "name": "neg_document_pipeline_missing_content_warning",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1242",
+        "state": "completed",
+        "recipe": "receipt_archive",
+        "partial": false,
+        "steps_done": 4,
+        "steps_total": 4,
+        "needs_review": false,
+        "review_items": []
+      }
+    },
+    {
+      "name": "document_redact_preview_output_with_binding_valid",
+      "kind": "tool",
+      "schema": "tools/document_redact.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1249",
+        "state": "completed",
+        "mode": "preview",
+        "preview_artifact_id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "preview_binding_hash": "df213cdb3af2aecceaf6adf649c8cb3ce11bb86005f9d022c5a89f514f4a2ca3",
+        "redacted_regions": 2,
+        "verification_passed": true,
+        "verification_report": {
+          "channels_checked": ["body_text"],
+          "residue_count": 0,
+          "detector_rerun_hits": 0,
+          "mask_uniform": true,
+          "outside_ssim_min": 0.999,
+          "affected_pages": [1]
+        }
+      }
+    },
+    {
+      "name": "neg_document_redact_preview_output_missing_binding_hash",
+      "kind": "tool",
+      "schema": "tools/document_redact.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1249",
+        "state": "completed",
+        "mode": "preview",
+        "preview_artifact_id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "redacted_regions": 2,
+        "verification_passed": true,
+        "verification_report": {
+          "channels_checked": ["body_text"],
+          "residue_count": 0,
+          "detector_rerun_hits": 0,
+          "mask_uniform": true,
+          "outside_ssim_min": 0.999,
+          "affected_pages": [1]
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_spill_false_with_result_artifact_id",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result_truncated": false,
+        "result_artifact_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+      }
+    },
+    {
+      "name": "neg_job_status_spill_true_wrong_reason",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 50,
+        "total": 50,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result_truncated": true,
+        "result_artifact_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+        "truncation": {
+          "truncated": true,
+          "reason": "max_bytes",
+          "unit": "bytes",
+          "original_size": 412000,
+          "returned_size": 0,
+          "artifact_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+        }
+      }
+    },
+    {
+      "name": "neg_trailing_newline_artifact_id",
+      "kind": "tool",
+      "schema": "tools/artifact_manage.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "action": "info",
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111\n"
+      }
+    },
+    {
+      "name": "neg_trailing_newline_job_id",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1234\n"
+      }
+    },
+    {
+      "name": "neg_trailing_newline_page_range",
+      "kind": "tool",
+      "schema": "tools/document_render.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "pages": "1-3\n"
+      }
+    },
+    {
+      "name": "neg_trailing_newline_hex_color",
+      "kind": "tool",
+      "schema": "tools/image_process.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "ops": [{ "op": "pad", "top": 10, "bottom": 10, "left": 10, "right": 10, "color": "#ffffff\n" }]
+      }
+    },
+    {
+      "name": "neg_trailing_newline_exported_rel_path",
+      "kind": "tool",
+      "schema": "tools/document_transform.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1238",
+        "state": "completed",
+        "dry_run": false,
+        "exported_rel_path": "tax/pack.pdf\n",
+        "page_count_before": 1,
+        "page_count_after": 1,
+        "bytes_before": 100,
+        "bytes_after": 100,
+        "op_report": []
+      }
+    },
+    {
+      "name": "neg_trailing_newline_date_and_currency",
+      "kind": "tool",
+      "schema": "tools/document_ocr.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "completed",
+        "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+        "pdfa_verdict": "pass",
+        "confidence_summary": {
+          "stage": "ocr",
+          "calibration_status": "calibrated",
+          "score": 0.95,
+          "components": {}
+        },
+        "needs_review": false,
+        "sidecar_artifact_ids": {},
+        "extracted_fields": {
+          "date": "2026-12-24\n",
+          "currency": "JPY\n"
+        },
+        "content_warning": "untrusted_document_text",
+        "review_items": []
+      }
+    },
+    {
+      "name": "neg_job_status_incoherent_needs_review_false_with_count_1",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 1,
+        "outputs": [],
+        "review_items": [],
+        "result_truncated": true,
+        "result_artifact_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+        "truncation": {
+          "truncated": true,
+          "reason": "inline_result_budget",
+          "unit": "bytes",
+          "original_size": 412000,
+          "returned_size": 0,
+          "artifact_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_needs_review_true_empty_items",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": true,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result_truncated": true,
+        "result_artifact_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+        "truncation": {
+          "truncated": true,
+          "reason": "inline_result_budget",
+          "unit": "bytes",
+          "original_size": 412000,
+          "returned_size": 0,
+          "artifact_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+        }
+      }
+    },
+    {
+      "name": "neg_quad_overrides_leading_zero_key",
+      "kind": "tool",
+      "schema": "tools/scan_process.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "quad_overrides": {
+          "01": [[10, 20], [110, 20], [110, 220], [10, 220]]
+        }
+      }
+    },
+    {
+      "name": "neg_extract_field_limit_missing_truncated_fields",
+      "kind": "tool",
+      "schema": "tools/document_extract.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "extracted_pages": [1],
+        "basis": "native",
+        "confidence_summary": { "stage": "extract", "calibration_status": "calibrated", "score": 1.0, "components": {} },
+        "content_warning": "untrusted_document_text",
+        "hidden_text_findings": [],
+        "blocks": [],
+        "tables": [],
+        "truncated": true,
+        "truncation": {
+          "truncated": true,
+          "reason": "field_limit",
+          "unit": "codepoints",
+          "original_size": 500,
+          "returned_size": 200
+        }
+      }
+    },
+    {
+      "name": "job_status_cancelled_output_valid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "cancelled",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 0,
+        "total": 1,
+        "stage": "cancelled",
+        "reason": "caller_requested"
+      }
+    },
+    {
+      "name": "neg_job_status_cancelled_with_result",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "cancelled",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 0,
+        "total": 1,
+        "stage": "cancelled",
+        "result": {}
+      }
+    },
+    {
+      "name": "neg_job_status_failed_missing_error",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "failed",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 0,
+        "total": 1,
+        "stage": "ocr",
+        "partial": false
+      }
+    },
+    {
+      "name": "neg_job_status_list_incoherent_review",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "jobs": [
+          {
+            "job_id": "job_20261225abcd1234",
+            "state": "completed",
+            "version": 3,
+            "tool": "scan_process",
+            "done": 1,
+            "total": 1,
+            "stage": "done",
+            "partial": false,
+            "needs_review": false,
+            "review_count": 2,
+            "created_at": "2026-12-25T05:00:00Z",
+            "updated_at": "2026-12-25T05:00:05Z"
+          }
+        ]
+      }
+    },
+    {
+      "name": "document_pipeline_photo_scan_input_valid",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "recipe": "photo_scan",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": { "enhance_color": true }
+      }
+    },
+    {
+      "name": "neg_document_pipeline_photo_scan_bad_param",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "recipe": "photo_scan",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": { "enhance_color": "yes" }
+      }
+    },
+    {
+      "name": "document_pipeline_searchable_pdf_input_valid",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "recipe": "searchable_pdf",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": { "ocr_mode": "skip_text" }
+      }
+    },
+    {
+      "name": "neg_document_pipeline_searchable_pdf_bad_mode",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "recipe": "searchable_pdf",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": { "ocr_mode": "bogus_mode" }
+      }
+    },
+    {
+      "name": "document_pipeline_tax_evidence_pack_input_valid",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "recipe": "tax_evidence_pack",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": { "date_from": "2026-01-01", "date_to": "2026-12-31" }
+      }
+    },
+    {
+      "name": "neg_document_pipeline_tax_evidence_pack_bad_date",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "recipe": "tax_evidence_pack",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": { "date_from": "2025-02-29" }
+      }
+    },
+    {
+      "name": "document_pipeline_book_scan_input_valid",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "recipe": "book_scan",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": { "split_two_up": true }
+      }
+    },
+    {
+      "name": "neg_document_pipeline_book_scan_bad_flag",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "recipe": "book_scan",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": { "split_two_up": 1 }
+      }
+    },
+    {
+      "name": "document_pipeline_stitch_and_ocr_input_valid",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "recipe": "stitch_and_ocr",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": { "stitch_mode": "long_receipt" }
+      }
+    },
+    {
+      "name": "neg_document_pipeline_stitch_and_ocr_bad_mode",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "recipe": "stitch_and_ocr",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": { "stitch_mode": "invalid_stitch" }
+      }
+    },
+    {
+      "name": "document_pipeline_form_fill_batch_input_valid",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "recipe": "form_fill_batch",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": { "records": [{ "applicant_name": "Alice" }] }
+      }
+    },
+    {
+      "name": "neg_document_pipeline_image_batch_empty_ops",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "recipe": "image_batch",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": { "ops": [] }
+      }
+    },
+    {
+      "name": "document_pipeline_filing_proposal_input_valid",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "recipe": "filing_proposal",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": { "check_duplicates": true }
+      }
+    },
+    {
+      "name": "neg_document_pipeline_filing_proposal_bad_flag",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "recipe": "filing_proposal",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": { "check_duplicates": "true" }
+      }
+    },
+    {
+      "name": "neg_redact_apply_missing_preview_binding_hash",
+      "kind": "tool",
+      "schema": "tools/document_redact.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "mode": "apply",
+        "preview_artifact_id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "targets": [{ "kind": "text", "query": "CONFIDENTIAL" }]
+      }
+    },
+    {
+      "name": "neg_publish_clean_missing_preview_binding_hash",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "recipe": "publish_clean",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": {
+          "preview_artifact_id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "redact_targets": [{ "kind": "text", "query": "CONFIDENTIAL" }]
+        }
+      }
+    },
+    {
+      "name": "job_status_queued_output_valid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "queued",
+        "version": 1,
+        "tool": "document_ocr",
+        "done": 0,
+        "total": 4,
+        "stage": "queued"
+      }
+    },
+    {
+      "name": "job_status_spill_just_over_256kib_valid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 50,
+        "total": 50,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result_truncated": true,
+        "result_artifact_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+        "truncation": {
+          "truncated": true,
+          "reason": "inline_result_budget",
+          "unit": "bytes",
+          "original_size": 262145,
+          "returned_size": 0,
+          "artifact_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_spill_original_size_at_256kib_boundary",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 50,
+        "total": 50,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result_truncated": true,
+        "result_artifact_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+        "truncation": {
+          "truncated": true,
+          "reason": "inline_result_budget",
+          "unit": "bytes",
+          "original_size": 262144,
+          "returned_size": 0,
+          "artifact_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_spill_nonzero_returned_size",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 50,
+        "total": 50,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result_truncated": true,
+        "result_artifact_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+        "truncation": {
+          "truncated": true,
+          "reason": "inline_result_budget",
+          "unit": "bytes",
+          "original_size": 300000,
+          "returned_size": 10,
+          "artifact_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_spill_both_inline_and_spill",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 50,
+        "total": 50,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {},
+        "result_truncated": true,
+        "result_artifact_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555",
+        "truncation": {
+          "truncated": true,
+          "reason": "inline_result_budget",
+          "unit": "bytes",
+          "original_size": 300000,
+          "returned_size": 0,
+          "artifact_id": "sha256:5555555555555555555555555555555555555555555555555555555555555555"
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_working_with_error_cross_branch",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "working",
+        "version": 2,
+        "tool": "document_ocr",
+        "done": 1,
+        "total": 4,
+        "stage": "ocr",
+        "error": { "error_code": "timeout", "error": "cross-branch leak" }
+      }
+    },
+    {
+      "name": "job_status_completed_scan_process_result_valid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "completed",
+        "version": 3,
+        "tool": "scan_process",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "variant_artifact_ids": {
+            "archival_color": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          "review_count": 0,
+          "needs_review": false,
+          "review_items": [],
+          "confidence_summary": {
+            "stage": "corners",
+            "calibration_status": "calibrated",
+            "score": 0.98,
+            "components": {
+              "iou_est": 0.98
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "job_status_completed_image_process_result_valid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1235",
+        "state": "completed",
+        "version": 3,
+        "tool": "image_process",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1235",
+          "state": "completed",
+          "processed_count": 1,
+          "failed_count": 0,
+          "outputs": [
+            {
+              "source_index": 0,
+              "source_artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "ok": true,
+              "output_artifact_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+              "media_type": "image/jpeg",
+              "width_px": 1024,
+              "height_px": 1536,
+              "bytes": 182400
+            }
+          ],
+          "manifest_artifact_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+        }
+      }
+    },
+    {
+      "name": "job_status_completed_image_stitch_result_valid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1236",
+        "state": "completed",
+        "version": 3,
+        "tool": "image_stitch",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1236",
+          "state": "completed",
+          "output_artifact_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "seam_count": 1,
+          "max_seam_error_px": 1.15,
+          "needs_review": false,
+          "alignment_report": {
+            "engine_used": "constrained",
+            "output_width_px": 1200,
+            "output_height_px": 5400,
+            "pairs": [
+              {
+                "pair_index": 0,
+                "inlier_ratio": 0.91,
+                "seam_error_px": 1.15,
+                "overlap_px": 340,
+                "accepted": true
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "job_status_completed_document_ocr_result_valid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1237",
+          "state": "completed",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "pdfa_verdict": "pass",
+          "confidence_summary": {
+            "stage": "ocr",
+            "calibration_status": "calibrated",
+            "score": 0.95,
+            "components": {
+              "mean_line_conf": 0.95,
+              "arithmetic_ok": true
+            }
+          },
+          "needs_review": false,
+          "sidecar_artifact_ids": {
+            "txt": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+          },
+          "extracted_fields": {
+            "merchant": "Sample Cafe",
+            "date": "2026-12-24",
+            "currency": "JPY",
+            "subtotal": 1000,
+            "tax_10_pct": 100,
+            "total": 1100,
+            "arithmetic_ok": true,
+            "masked_payment_hint": "card:****"
+          },
+          "content_warning": "untrusted_document_text",
+          "review_items": []
+        }
+      }
+    },
+    {
+      "name": "job_status_completed_document_transform_result_valid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1238",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_transform",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1238",
+          "state": "completed",
+          "dry_run": false,
+          "output_artifact_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "exported_rel_path": "tax/pack_2026.pdf",
+          "page_count_before": 4,
+          "page_count_after": 4,
+          "bytes_before": 200000,
+          "bytes_after": 195000,
+          "op_report": [
+            {
+              "index": 0,
+              "op": "merge",
+              "status": "applied",
+              "pages_affected": 4
+            },
+            {
+              "index": 1,
+              "op": "rotate",
+              "status": "applied",
+              "pages_affected": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "job_status_completed_form_fill_result_valid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1239",
+        "state": "completed",
+        "version": 3,
+        "tool": "form_fill",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1239",
+          "state": "completed",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "verify_render_artifact_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "verify_passed": true,
+          "filled_count": 2,
+          "missing_fields": [],
+          "unmapped_glyphs": [],
+          "needs_review": false,
+          "warnings": []
+        }
+      }
+    },
+    {
+      "name": "job_status_completed_document_redact_result_valid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1240",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_redact",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1240",
+          "state": "completed",
+          "mode": "apply",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "preview_deleted": true,
+          "redacted_regions": 3,
+          "verification_passed": true,
+          "verification_report": {
+            "channels_checked": [
+              "body_text",
+              "split_tj",
+              "ocr_layer",
+              "info_dict",
+              "xmp_metadata",
+              "outlines",
+              "embedded_files",
+              "annotations",
+              "acroform_values",
+              "thumbnails",
+              "incremental_history"
+            ],
+            "residue_count": 0,
+            "detector_rerun_hits": 0,
+            "mask_uniform": true,
+            "outside_ssim_min": 0.999,
+            "affected_pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "job_status_completed_document_sanitize_result_valid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1241",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_sanitize",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1241",
+          "state": "completed",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "removed_counts": {
+            "javascript": 1,
+            "metadata": 4
+          },
+          "remaining_warnings": [],
+          "sanitize_note": "sanitize_is_not_redaction"
+        }
+      }
+    },
+    {
+      "name": "job_status_completed_document_pipeline_result_valid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1242",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_pipeline",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1242",
+          "state": "completed",
+          "recipe": "receipt_archive",
+          "partial": false,
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "manifest_artifact_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "contact_sheet_artifact_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+          "steps_done": 4,
+          "steps_total": 4,
+          "needs_review": false,
+          "review_items": [],
+          "content_warning": "untrusted_document_text"
+        },
+        "recipe": "receipt_archive"
+      }
+    },
+    {
+      "name": "job_status_completed_corpus_ingest_result_valid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1243",
+        "state": "completed",
+        "version": 3,
+        "tool": "corpus_ingest",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1243",
+          "state": "completed",
+          "snapshot_id": "snap_20261225_001",
+          "indexed_count": 12,
+          "skipped_count": 1,
+          "error_count": 0,
+          "corpus_coverage_pct": 92.3,
+          "unindexed_reasons": {
+            "encrypted": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_scan_variant_artifact_ids_garbage",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "completed",
+        "version": 3,
+        "tool": "scan_process",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "variant_artifact_ids": {
+            "archival_color": "garbage"
+          },
+          "review_count": 0,
+          "needs_review": false,
+          "review_items": [],
+          "confidence_summary": {
+            "stage": "corners",
+            "calibration_status": "calibrated",
+            "score": 0.98,
+            "components": {
+              "iou_est": 0.98
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_scan_variant_key_garbage",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "completed",
+        "version": 3,
+        "tool": "scan_process",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "variant_artifact_ids": {
+            "bogus_variant": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          "review_count": 0,
+          "needs_review": false,
+          "review_items": [],
+          "confidence_summary": {
+            "stage": "corners",
+            "calibration_status": "calibrated",
+            "score": 0.98,
+            "components": {
+              "iou_est": 0.98
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_scan_needs_review_non_bool",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "completed",
+        "version": 3,
+        "tool": "scan_process",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "variant_artifact_ids": {
+            "archival_color": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          "review_count": 0,
+          "needs_review": "yes",
+          "review_items": [],
+          "confidence_summary": {
+            "stage": "corners",
+            "calibration_status": "calibrated",
+            "score": 0.98,
+            "components": {
+              "iou_est": 0.98
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_scan_review_count_negative",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "completed",
+        "version": 3,
+        "tool": "scan_process",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "variant_artifact_ids": {
+            "archival_color": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          "review_count": -1,
+          "needs_review": false,
+          "review_items": [],
+          "confidence_summary": {
+            "stage": "corners",
+            "calibration_status": "calibrated",
+            "score": 0.98,
+            "components": {
+              "iou_est": 0.98
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_scan_review_count_string",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "completed",
+        "version": 3,
+        "tool": "scan_process",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "variant_artifact_ids": {
+            "archival_color": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          "review_count": "0",
+          "needs_review": false,
+          "review_items": [],
+          "confidence_summary": {
+            "stage": "corners",
+            "calibration_status": "calibrated",
+            "score": 0.98,
+            "components": {
+              "iou_est": 0.98
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_scan_review_items_garbage",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "completed",
+        "version": 3,
+        "tool": "scan_process",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "variant_artifact_ids": {
+            "archival_color": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          "review_count": 0,
+          "needs_review": false,
+          "review_items": [
+            {
+              "bogus": 1
+            }
+          ],
+          "confidence_summary": {
+            "stage": "corners",
+            "calibration_status": "calibrated",
+            "score": 0.98,
+            "components": {
+              "iou_est": 0.98
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_image_process_outputs_garbage",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1235",
+        "state": "completed",
+        "version": 3,
+        "tool": "image_process",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1235",
+          "state": "completed",
+          "processed_count": 1,
+          "failed_count": 0,
+          "outputs": [
+            {
+              "source_index": "x",
+              "ok": true
+            }
+          ],
+          "manifest_artifact_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_image_process_counts_incoherent",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1235",
+        "state": "completed",
+        "version": 3,
+        "tool": "image_process",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1235",
+          "state": "completed",
+          "processed_count": 99,
+          "failed_count": 0,
+          "outputs": [
+            {
+              "source_index": 0,
+              "source_artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+              "ok": true,
+              "output_artifact_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+              "media_type": "image/jpeg",
+              "width_px": 1024,
+              "height_px": 1536,
+              "bytes": 182400
+            }
+          ],
+          "manifest_artifact_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444"
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_image_stitch_alignment_garbage",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1236",
+        "state": "completed",
+        "version": 3,
+        "tool": "image_stitch",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1236",
+          "state": "completed",
+          "output_artifact_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "seam_count": 1,
+          "max_seam_error_px": 1.15,
+          "needs_review": false,
+          "alignment_report": {
+            "engine_used": "constrained",
+            "output_width_px": 1200,
+            "output_height_px": 5400,
+            "pairs": [
+              {
+                "pair_index": 0,
+                "inlier_ratio": 0.91,
+                "seam_error_px": 1.15,
+                "overlap_px": 340,
+                "accepted": true
+              }
+            ],
+            "engine": "bogus_engine"
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_image_stitch_seam_error_string",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1236",
+        "state": "completed",
+        "version": 3,
+        "tool": "image_stitch",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1236",
+          "state": "completed",
+          "output_artifact_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "seam_count": 1,
+          "max_seam_error_px": "big",
+          "needs_review": false,
+          "alignment_report": {
+            "engine_used": "constrained",
+            "output_width_px": 1200,
+            "output_height_px": 5400,
+            "pairs": [
+              {
+                "pair_index": 0,
+                "inlier_ratio": 0.91,
+                "seam_error_px": 1.15,
+                "overlap_px": 340,
+                "accepted": true
+              }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_ocr_pdfa_verdict_garbage",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1237",
+          "state": "completed",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "pdfa_verdict": "bogus",
+          "confidence_summary": {
+            "stage": "ocr",
+            "calibration_status": "calibrated",
+            "score": 0.95,
+            "components": {
+              "mean_line_conf": 0.95,
+              "arithmetic_ok": true
+            }
+          },
+          "needs_review": false,
+          "sidecar_artifact_ids": {
+            "txt": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+          },
+          "extracted_fields": {
+            "merchant": "Sample Cafe",
+            "date": "2026-12-24",
+            "currency": "JPY",
+            "subtotal": 1000,
+            "tax_10_pct": 100,
+            "total": 1100,
+            "arithmetic_ok": true,
+            "masked_payment_hint": "card:****"
+          },
+          "content_warning": "untrusted_document_text",
+          "review_items": []
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_ocr_extracted_date_invalid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1237",
+          "state": "completed",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "pdfa_verdict": "pass",
+          "confidence_summary": {
+            "stage": "ocr",
+            "calibration_status": "calibrated",
+            "score": 0.95,
+            "components": {
+              "mean_line_conf": 0.95,
+              "arithmetic_ok": true
+            }
+          },
+          "needs_review": false,
+          "sidecar_artifact_ids": {
+            "txt": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+          },
+          "extracted_fields": {
+            "date": "2026-02-30"
+          },
+          "content_warning": "untrusted_document_text",
+          "review_items": []
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_transform_op_report_garbage",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1238",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_transform",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1238",
+          "state": "completed",
+          "dry_run": false,
+          "output_artifact_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "exported_rel_path": "tax/pack_2026.pdf",
+          "page_count_before": 4,
+          "page_count_after": 4,
+          "bytes_before": 200000,
+          "bytes_after": 195000,
+          "op_report": [
+            {
+              "index": 0,
+              "op": "rotate",
+              "status": "bogus"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_form_fill_missing_fields_garbage",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1239",
+        "state": "completed",
+        "version": 3,
+        "tool": "form_fill",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1239",
+          "state": "completed",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "verify_render_artifact_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "verify_passed": true,
+          "filled_count": 2,
+          "missing_fields": [
+            123
+          ],
+          "unmapped_glyphs": [],
+          "needs_review": false,
+          "warnings": []
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_redact_verification_report_garbage",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1240",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_redact",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1240",
+          "state": "completed",
+          "mode": "apply",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "preview_deleted": true,
+          "redacted_regions": 3,
+          "verification_passed": true,
+          "verification_report": {
+            "channels_checked": [
+              "bogus_channel"
+            ],
+            "residue_count": 0,
+            "detector_rerun_hits": 0,
+            "mask_uniform": true,
+            "outside_ssim_min": 0.999,
+            "affected_pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_redact_regions_string",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1240",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_redact",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1240",
+          "state": "completed",
+          "mode": "apply",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "preview_deleted": true,
+          "redacted_regions": "many",
+          "verification_passed": true,
+          "verification_report": {
+            "channels_checked": [
+              "body_text",
+              "split_tj",
+              "ocr_layer",
+              "info_dict",
+              "xmp_metadata",
+              "outlines",
+              "embedded_files",
+              "annotations",
+              "acroform_values",
+              "thumbnails",
+              "incremental_history"
+            ],
+            "residue_count": 0,
+            "detector_rerun_hits": 0,
+            "mask_uniform": true,
+            "outside_ssim_min": 0.999,
+            "affected_pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_redact_verification_incoherent_residue",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1240",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_redact",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1240",
+          "state": "completed",
+          "mode": "apply",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "preview_deleted": true,
+          "redacted_regions": 3,
+          "verification_passed": true,
+          "verification_report": {
+            "channels_checked": [
+              "body_text",
+              "split_tj",
+              "ocr_layer",
+              "info_dict",
+              "xmp_metadata",
+              "outlines",
+              "embedded_files",
+              "annotations",
+              "acroform_values",
+              "thumbnails",
+              "incremental_history"
+            ],
+            "residue_count": 3,
+            "detector_rerun_hits": 0,
+            "mask_uniform": true,
+            "outside_ssim_min": 0.999,
+            "affected_pages": [
+              1
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_sanitize_removed_counts_garbage",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1241",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_sanitize",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1241",
+          "state": "completed",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "removed_counts": {
+            "bogus_category": 1
+          },
+          "remaining_warnings": [],
+          "sanitize_note": "sanitize_is_not_redaction"
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_pipeline_steps_incoherent",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1242",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_pipeline",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1242",
+          "state": "completed",
+          "recipe": "receipt_archive",
+          "partial": false,
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "manifest_artifact_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "contact_sheet_artifact_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+          "steps_done": 5,
+          "steps_total": 4,
+          "needs_review": false,
+          "review_items": [],
+          "content_warning": "untrusted_document_text"
+        },
+        "recipe": "receipt_archive"
+      }
+    },
+    {
+      "name": "neg_job_status_corpus_coverage_over_100",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1243",
+        "state": "completed",
+        "version": 3,
+        "tool": "corpus_ingest",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1243",
+          "state": "completed",
+          "snapshot_id": "snap_20261225_001",
+          "indexed_count": 12,
+          "skipped_count": 1,
+          "error_count": 0,
+          "corpus_coverage_pct": 101,
+          "unindexed_reasons": {
+            "encrypted": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_corpus_skipped_incoherent",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1243",
+        "state": "completed",
+        "version": 3,
+        "tool": "corpus_ingest",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1243",
+          "state": "completed",
+          "snapshot_id": "snap_20261225_001",
+          "indexed_count": 12,
+          "skipped_count": 2,
+          "error_count": 0,
+          "corpus_coverage_pct": 92.3,
+          "unindexed_reasons": {
+            "encrypted": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_recipe_on_non_pipeline",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "completed",
+        "version": 3,
+        "tool": "scan_process",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "variant_artifact_ids": {
+            "archival_color": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+          },
+          "review_count": 0,
+          "needs_review": false,
+          "review_items": [],
+          "confidence_summary": {
+            "stage": "corners",
+            "calibration_status": "calibrated",
+            "score": 0.98,
+            "components": {
+              "iou_est": 0.98
+            }
+          }
+        },
+        "recipe": "receipt_archive"
+      }
+    },
+    {
+      "name": "neg_job_status_pipeline_missing_recipe",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1242",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_pipeline",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1242",
+          "state": "completed",
+          "recipe": "receipt_archive",
+          "partial": false,
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "manifest_artifact_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "contact_sheet_artifact_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+          "steps_done": 4,
+          "steps_total": 4,
+          "needs_review": false,
+          "review_items": [],
+          "content_warning": "untrusted_document_text"
+        }
+      }
+    },
+    {
+      "name": "neg_job_status_pipeline_recipe_not_enum",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1242",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_pipeline",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1242",
+          "state": "completed",
+          "recipe": "receipt_archive",
+          "partial": false,
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "manifest_artifact_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "contact_sheet_artifact_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+          "steps_done": 4,
+          "steps_total": 4,
+          "needs_review": false,
+          "review_items": [],
+          "content_warning": "untrusted_document_text"
+        },
+        "recipe": "bogus_recipe"
+      }
+    },
+    {
+      "name": "neg_job_status_pipeline_result_recipe_mismatch",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1242",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_pipeline",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1242",
+          "state": "completed",
+          "recipe": "receipt_archive",
+          "partial": false,
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "manifest_artifact_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "contact_sheet_artifact_id": "sha256:4444444444444444444444444444444444444444444444444444444444444444",
+          "steps_done": 4,
+          "steps_total": 4,
+          "needs_review": false,
+          "review_items": [],
+          "content_warning": "untrusted_document_text"
+        },
+        "recipe": "publish_clean"
+      }
+    },
+    {
+      "name": "neg_job_status_parent_output_not_in_outputs",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [
+          {
+            "artifact_id": "sha256:8888888888888888888888888888888888888888888888888888888888888888",
+            "role": "output",
+            "media_type": "application/pdf",
+            "bytes": 10
+          }
+        ],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1237",
+          "state": "completed",
+          "output_artifact_id": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+          "pdfa_verdict": "pass",
+          "confidence_summary": {
+            "stage": "ocr",
+            "calibration_status": "calibrated",
+            "score": 0.95,
+            "components": {
+              "mean_line_conf": 0.95,
+              "arithmetic_ok": true
+            }
+          },
+          "needs_review": false,
+          "sidecar_artifact_ids": {
+            "txt": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+          },
+          "extracted_fields": {
+            "merchant": "Sample Cafe",
+            "date": "2026-12-24",
+            "currency": "JPY",
+            "subtotal": 1000,
+            "tax_10_pct": 100,
+            "total": 1100,
+            "arithmetic_ok": true,
+            "masked_payment_hint": "card:****"
+          },
+          "content_warning": "untrusted_document_text",
+          "review_items": []
+        },
+        "output_artifact_id": "sha256:9999999999999999999999999999999999999999999999999999999999999999"
+      }
+    },
+    {
+      "name": "neg_job_status_parent_result_output_mismatch",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [
+          {
+            "artifact_id": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+            "role": "output",
+            "media_type": "application/pdf",
+            "bytes": 10
+          }
+        ],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1237",
+          "state": "completed",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "pdfa_verdict": "pass",
+          "confidence_summary": {
+            "stage": "ocr",
+            "calibration_status": "calibrated",
+            "score": 0.95,
+            "components": {
+              "mean_line_conf": 0.95,
+              "arithmetic_ok": true
+            }
+          },
+          "needs_review": false,
+          "sidecar_artifact_ids": {
+            "txt": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+          },
+          "extracted_fields": {
+            "merchant": "Sample Cafe",
+            "date": "2026-12-24",
+            "currency": "JPY",
+            "subtotal": 1000,
+            "tax_10_pct": 100,
+            "total": 1100,
+            "arithmetic_ok": true,
+            "masked_payment_hint": "card:****"
+          },
+          "content_warning": "untrusted_document_text",
+          "review_items": []
+        },
+        "output_artifact_id": "sha256:9999999999999999999999999999999999999999999999999999999999999999"
+      }
+    },
+    {
+      "name": "neg_job_status_duplicate_outputs_entry",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [
+          {
+            "artifact_id": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+            "role": "output",
+            "media_type": "application/pdf",
+            "bytes": 10
+          },
+          {
+            "artifact_id": "sha256:9999999999999999999999999999999999999999999999999999999999999999",
+            "role": "output",
+            "media_type": "application/pdf",
+            "bytes": 10
+          }
+        ],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1237",
+          "state": "completed",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "pdfa_verdict": "pass",
+          "confidence_summary": {
+            "stage": "ocr",
+            "calibration_status": "calibrated",
+            "score": 0.95,
+            "components": {
+              "mean_line_conf": 0.95,
+              "arithmetic_ok": true
+            }
+          },
+          "needs_review": false,
+          "sidecar_artifact_ids": {
+            "txt": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+          },
+          "extracted_fields": {
+            "merchant": "Sample Cafe",
+            "date": "2026-12-24",
+            "currency": "JPY",
+            "subtotal": 1000,
+            "tax_10_pct": 100,
+            "total": 1100,
+            "arithmetic_ok": true,
+            "masked_payment_hint": "card:****"
+          },
+          "content_warning": "untrusted_document_text",
+          "review_items": []
+        }
+      }
+    },
+    {
+      "name": "job_status_completed_parent_output_coherent_valid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1237",
+        "state": "completed",
+        "version": 3,
+        "tool": "document_ocr",
+        "done": 1,
+        "total": 1,
+        "stage": "done",
+        "partial": false,
+        "needs_review": false,
+        "review_count": 0,
+        "outputs": [
+          {
+            "artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "role": "output",
+            "media_type": "application/pdf",
+            "bytes": 10
+          }
+        ],
+        "review_items": [],
+        "result": {
+          "job_id": "job_20261225abcd1237",
+          "state": "completed",
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "pdfa_verdict": "pass",
+          "confidence_summary": {
+            "stage": "ocr",
+            "calibration_status": "calibrated",
+            "score": 0.95,
+            "components": {
+              "mean_line_conf": 0.95,
+              "arithmetic_ok": true
+            }
+          },
+          "needs_review": false,
+          "sidecar_artifact_ids": {
+            "txt": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+          },
+          "extracted_fields": {
+            "merchant": "Sample Cafe",
+            "date": "2026-12-24",
+            "currency": "JPY",
+            "subtotal": 1000,
+            "tax_10_pct": 100,
+            "total": 1100,
+            "arithmetic_ok": true,
+            "masked_payment_hint": "card:****"
+          },
+          "content_warning": "untrusted_document_text",
+          "review_items": []
+        },
+        "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      }
+    },
+    {
+      "name": "neg_job_status_pending_pipeline_missing_recipe",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "working",
+        "version": 2,
+        "tool": "document_pipeline",
+        "done": 2,
+        "total": 5,
+        "stage": "ocr_pages"
+      }
+    },
+    {
+      "name": "neg_job_status_pending_recipe_on_non_pipeline",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "working",
+        "version": 2,
+        "tool": "document_ocr",
+        "done": 2,
+        "total": 5,
+        "stage": "ocr_pages",
+        "recipe": "receipt_archive"
+      }
+    },
+    {
+      "name": "job_status_pending_pipeline_recipe_valid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "working",
+        "version": 2,
+        "tool": "document_pipeline",
+        "done": 2,
+        "total": 5,
+        "stage": "ocr_pages",
+        "recipe": "receipt_archive"
+      }
+    },
+    {
+      "name": "neg_job_status_list_recipe_on_non_pipeline",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "jobs": [
+          {
+            "job_id": "job_20261225abcd1234",
+            "state": "completed",
+            "version": 3,
+            "tool": "scan_process",
+            "done": 1,
+            "total": 1,
+            "stage": "done",
+            "partial": false,
+            "needs_review": false,
+            "review_count": 0,
+            "created_at": "2026-12-25T05:00:00Z",
+            "updated_at": "2026-12-25T05:00:05Z",
+            "recipe": "receipt_archive"
+          }
+        ]
+      }
+    },
+    {
+      "name": "neg_job_status_list_pipeline_missing_recipe",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "jobs": [
+          {
+            "job_id": "job_20261225abcd1234",
+            "state": "completed",
+            "version": 3,
+            "tool": "document_pipeline",
+            "done": 1,
+            "total": 1,
+            "stage": "done",
+            "partial": false,
+            "needs_review": false,
+            "review_count": 0,
+            "created_at": "2026-12-25T05:00:00Z",
+            "updated_at": "2026-12-25T05:00:05Z"
+          }
+        ]
+      }
+    },
+    {
+      "name": "job_status_list_pipeline_recipe_valid",
+      "kind": "tool",
+      "schema": "tools/job_status.schema.json#/$defs/output",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "jobs": [
+          {
+            "job_id": "job_20261225abcd1234",
+            "state": "completed",
+            "version": 3,
+            "tool": "document_pipeline",
+            "done": 1,
+            "total": 1,
+            "stage": "done",
+            "partial": false,
+            "needs_review": false,
+            "review_count": 0,
+            "created_at": "2026-12-25T05:00:00Z",
+            "updated_at": "2026-12-25T05:00:05Z",
+            "recipe": "receipt_archive"
+          }
+        ]
+      }
+    }
+  ]
+}

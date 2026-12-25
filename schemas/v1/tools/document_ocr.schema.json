@@ -1,0 +1,145 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/tools/document_ocr.schema.json",
+  "title": "document_ocr Tool Schema",
+  "description": "Tool contract for document_ocr (async, v1.0, full, R=F D=F I=F O=F). Retry-safe ONLY when idempotency_key is supplied. RapidOCR tiny is hard-forbidden for ja/zh/auto (not in engine enum). pikepdf.pdfa not_checked is never reported as pass. Card digits in extracted_fields MUST be masked. Consumers MUST extract InputSchema from #/$defs/input and OutputSchema from #/$defs/output.",
+  "$defs": {
+    "OcrEngine": {
+      "type": "string",
+      "enum": ["auto", "rapidocr_small", "rapidocr_medium", "tesseract"]
+    },
+    "OcrSidecar": {
+      "type": "string",
+      "enum": ["txt", "json", "hocr", "alto", "tsv"]
+    },
+    "PdfaVerdict": {
+      "type": "string",
+      "enum": ["pass", "fail", "not_checked", "not_requested"]
+    },
+    "ReceiptLineItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["description"],
+      "properties": {
+        "description": { "type": "string", "maxLength": 256 },
+        "quantity": { "type": "number" },
+        "unit_price": { "type": "number" },
+        "amount": { "type": "number" },
+        "tax_rate_pct": { "type": "number", "minimum": 0, "maximum": 100 }
+      }
+    },
+    "ExtractedReceiptFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "merchant": { "type": "string", "maxLength": 256 },
+        "date": { "$ref": "../envelope.schema.json#/$defs/DateYMD" },
+        "currency": { "$ref": "../envelope.schema.json#/$defs/CurrencyISO4217" },
+        "subtotal": { "type": "number" },
+        "tax_total": { "type": "number" },
+        "tax_8_pct": { "type": "number" },
+        "tax_10_pct": { "type": "number" },
+        "total": { "type": "number" },
+        "arithmetic_ok": { "type": "boolean" },
+        "masked_payment_hint": {
+          "type": "string",
+          "maxLength": 64,
+          "description": "Masked payment method hint only (e.g. 'card:****', 'cash'); raw card digits are strictly forbidden."
+        },
+        "line_items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ReceiptLineItem" },
+          "maxItems": 200
+        }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source"],
+      "properties": {
+        "source": { "$ref": "../envelope.schema.json#/$defs/SourceRef" },
+        "languages": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/LanguageCode" },
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "default": ["auto"]
+        },
+        "engine": {
+          "$ref": "#/$defs/OcrEngine",
+          "default": "auto"
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["skip_text", "redo_ocr", "force_ocr"],
+          "default": "skip_text"
+        },
+        "output_type": {
+          "type": "string",
+          "enum": ["pdfa-2b", "pdf"],
+          "default": "pdfa-2b"
+        },
+        "sidecars": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/OcrSidecar" },
+          "maxItems": 5,
+          "uniqueItems": true
+        },
+        "extract_kv": {
+          "type": "string",
+          "enum": ["none", "receipt"],
+          "default": "none"
+        },
+        "password_ref": { "$ref": "../envelope.schema.json#/$defs/PasswordRef" },
+        "idempotency_key": { "$ref": "../envelope.schema.json#/$defs/IdempotencyKey" },
+        "wait_ms": { "$ref": "../envelope.schema.json#/$defs/WaitMs" },
+        "_ack": { "$ref": "../envelope.schema.json#/$defs/AckFlag" }
+      }
+    },
+    "CompletedOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job_id",
+        "state",
+        "pdfa_verdict",
+        "confidence_summary",
+        "needs_review",
+        "sidecar_artifact_ids",
+        "content_warning",
+        "review_items"
+      ],
+      "properties": {
+        "job_id": { "$ref": "../envelope.schema.json#/$defs/JobID" },
+        "state": { "type": "string", "const": "completed" },
+        "output_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "pdfa_verdict": { "$ref": "#/$defs/PdfaVerdict" },
+        "confidence_summary": { "$ref": "../envelope.schema.json#/$defs/ConfidenceSummary" },
+        "needs_review": { "type": "boolean" },
+        "sidecar_artifact_ids": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/OcrSidecar" },
+          "additionalProperties": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" }
+        },
+        "extracted_fields": { "$ref": "#/$defs/ExtractedReceiptFields" },
+        "content_warning": { "$ref": "../envelope.schema.json#/$defs/ContentWarning" },
+        "review_items": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/ReviewItem" },
+          "maxItems": 256
+        },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      }
+    },
+    "output": {
+      "oneOf": [
+        { "$ref": "../envelope.schema.json#/$defs/AsyncPendingOutput" },
+        { "$ref": "#/$defs/CompletedOutput" },
+        { "$ref": "../envelope.schema.json#/$defs/AsyncFailedOutput" },
+        { "$ref": "../envelope.schema.json#/$defs/AsyncCancelledOutput" }
+      ]
+    }
+  }
+}
