@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/deepyeet/remote-mcp/internal/protocol"
+	"github.com/deepyeet/remote-mcp/internal/repofiles"
 )
 
 // --- edit_block ---
@@ -382,45 +383,13 @@ func (r *Runtime) repoDir(path, cwd string) (string, error) {
 	return dir, nil
 }
 
-// Git hardening (S0): the git tools are read-only observation, so a
-// repo must not be able to turn them into command execution through
-// its own .git/config. gitBase overrides the repo-configured pager,
-// fsmonitor hook and signature-verification program (log.showSignature
-// makes both git log and git show run gpg.program); diff/show callers
-// additionally pass --no-ext-diff --no-textconv, and blame passes
-// --no-textconv, so diff.external, diff.<driver>.command and
-// diff.<driver>.textconv never run either. gitEnv sets
-// GIT_OPTIONAL_LOCKS=0 so status/diff never take the index lock or
-// rewrite the index, and GIT_TERMINAL_PROMPT=0 so nothing can block on
-// a credential prompt.
-//
-// KNOWN RESIDUAL: clean/smudge/process filter drivers
-// (filter.<driver>.clean/smudge/process, selected by .gitattributes)
-// are deliberately NOT closed. Worktree hashing in status/diff/blame
-// runs the clean filter, so a hostile repo can still execute its
-// configured filter command through these tools. Closing filters
-// would break Git LFS repos, whose pointer files only become content
-// through the smudge filter, so the vector stays open by decision
-// until a filter policy that preserves LFS exists. Do not claim the
-// git tools are fully repo-command-proof.
-func gitEnv() []string {
-	env := os.Environ()
-	out := make([]string, 0, len(env)+2)
-	for _, kv := range env {
-		if strings.HasPrefix(kv, "GIT_OPTIONAL_LOCKS=") ||
-			strings.HasPrefix(kv, "GIT_TERMINAL_PROMPT=") {
-			continue
-		}
-		out = append(out, kv)
-	}
-	return append(out, "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
-}
+// Git hardening (S0) lives in internal/repofiles, shared with the
+// code index snapshot: see repofiles.GitEnv/GitBase for the full
+// rationale and the known clean/smudge filter residual. These aliases
+// keep the git tools below unchanged.
+func gitEnv() []string { return repofiles.GitEnv() }
 
-var gitBase = []string{
-	"-c", "core.pager=cat",
-	"-c", "core.fsmonitor=false",
-	"-c", "log.showSignature=false",
-}
+var gitBase = repofiles.GitBase
 
 func runGit(ctx context.Context, dir string, args ...string) (string, string, error) {
 	full := append([]string{"-C", dir}, gitBase...)
