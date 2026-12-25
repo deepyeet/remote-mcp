@@ -20,6 +20,8 @@
          [-- FILE]|show <ref> [--stat]|blame <file[:a-b]>]
                           structured git (aliases: g s|l|d).
   vm batch [--json] [--fail-fast]   via client.py (stdin DSL/JSON).
+  Concurrent vm commands may overlap (daemon lanes); their order is
+  not guaranteed. Use one batch when order matters.
   vm edit path 'old' 'new' [n] | edit path [n] with OLD/NEW stdin markers
   vm write|overwrite path [mode] <<'MCP_EOF'   write create-only / overwrite
   vm append path <<'MCP_EOF'            append (blind retry duplicates)

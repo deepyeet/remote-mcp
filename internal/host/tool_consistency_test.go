@@ -135,3 +135,32 @@ func TestToolAllowlistConsistency(t *testing.T) {
 		t.Error("CLI full-word atomic-edit subcommand not wired")
 	}
 }
+
+// TestToolAllowlistParallelSafeReadOnly: every PARALLEL_SAFE_TOOLS
+// entry in client.py (parallel batching + lost-reply retry) must
+// exist in Tools() and be ReadOnly there. A mutating or unknown
+// tool in that set would be retried after a lost reply.
+func TestToolAllowlistParallelSafeReadOnly(t *testing.T) {
+	readOnly := map[string]bool{}
+	for _, tool := range Tools() {
+		readOnly[tool.Name] = tool.ReadOnly
+	}
+	parallel := quotedBlock(t, readRepoFile(t, "deploy/client.py"),
+		"PARALLEL_SAFE_TOOLS = frozenset({")
+	if len(parallel) == 0 {
+		t.Fatal("PARALLEL_SAFE_TOOLS parsed empty")
+	}
+	for name := range parallel {
+		ro, ok := readOnly[name]
+		if !ok {
+			t.Errorf("PARALLEL_SAFE_TOOLS %q not in runtime Tools()", name)
+		} else if !ro {
+			t.Errorf("PARALLEL_SAFE_TOOLS %q is not ReadOnly in Tools()", name)
+		}
+	}
+	for _, excluded := range []string{"http_probe", "view_image", "wait_for"} {
+		if parallel[excluded] {
+			t.Errorf("%q must not be parallel-safe (read-only but not side-effect-free)", excluded)
+		}
+	}
+}
