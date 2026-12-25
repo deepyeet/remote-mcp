@@ -149,7 +149,7 @@
       "local_private_ok": true,
       "modifications": "None planned; unmodified upstream artifact.",
       "name": "CPython",
-      "notes": "Worker interpreter via pinned python:3.12-slim-bookworm base digest in U2.1; digest and license text hash required before use.",
+      "notes": "Worker interpreter via pinned python:3.12-slim-bookworm base digest in U2.1a Dockerfile; PYTHON_SHA256 in base image config b5796915dc45ff745cfb4e990a7e7c93d6f546328a102ce31448d69ebc37575c. License text hash still required before clearing.",
       "phases": [
         0,
         2,
@@ -169,7 +169,7 @@
       "upstream": "CPython",
       "upstream_commit": null,
       "usage": "container_layer",
-      "version_observed": "3.12 (plan base image)",
+      "version_observed": "3.12.16 (python:3.12-slim-bookworm@sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2)",
       "weights_license": null
     },
     {
@@ -218,7 +218,7 @@
       "local_private_ok": true,
       "modifications": "None planned; unmodified upstream artifact.",
       "name": "Debian bookworm slim base image layers",
-      "notes": "Container layers are ledger entries: every Debian package in the pinned base (libvips42, libheif1, libde265-0, tesseract, poppler-utils, exiftool) needs SBOM/license audit in U2.1; no libx265, no ImageMagick loader.",
+      "notes": "Container layers are ledger entries: every Debian package in the pinned base (libvips42, libheif1, libde265-0, tesseract, poppler-utils, exiftool) needs SBOM/license audit in U2.1; no libx265, no ImageMagick loader. U2.1a: base pinned by index digest in deploy/doc-worker/Dockerfile (amd64 manifest sha256:139b4d7d7a59d354cc889099e972f4b3e1652b71ee03209024e74c76660d8ac7, arm64 sha256:413bab3bc2e1bc14f71d29c71d145ea22d68feec25963f766508908417faec71); image writes dpkg inventory to /usr/share/doc/remote-mcp-doc-worker/packages.txt for SBOM audit. required_before_use stays true until a built image passes verify_image_contents.py and the package inventory is audited (U2.1b).",
       "phases": [
         2,
         3,
@@ -238,7 +238,7 @@
       "upstream": "Debian bookworm slim base image layers",
       "upstream_commit": null,
       "usage": "container_layer",
-      "version_observed": null,
+      "version_observed": "python:3.12-slim-bookworm index sha256:632b142d1919e68b62ff253ce73cec78dc0ea7ae7809f096f50e36311ac3d0b2 (resolved 2026-12-25)",
       "weights_license": null
     },
     {
@@ -4850,7 +4850,7 @@
       "weights_license": null
     },
     {
-      "attribution": "© 2015 [veraPDF Consortium](http://www.verapdf.org); \"This work is licensed under a [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/)\"; license text: licenses/verapdf-profiles/LICENSE",
+      "attribution": "\u00a9 2015 [veraPDF Consortium](http://www.verapdf.org); \"This work is licensed under a [Creative Commons Attribution 4.0 International (CC BY 4.0)](https://creativecommons.org/licenses/by/4.0/)\"; license text: licenses/verapdf-profiles/LICENSE",
       "code_license": null,
       "conversion": "none",
       "conversion_script_commit": null,
