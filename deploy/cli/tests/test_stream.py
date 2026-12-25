@@ -4,6 +4,7 @@ import io
 import json
 import os
 import random
+import signal
 import socket
 import subprocess
 import sys
@@ -168,13 +169,13 @@ class TestExecStream(StreamBase):
         self.assertEqual((code, out), (3, "one\ntwo\nthree\n"))
         first = server.of("exec_command")[0]
         self.assertRegex(first["request_id"], r"^[0-9a-f]{32}$")
-        self.assertEqual(first["yield_time_ms"], 10000)
+        self.assertEqual(first["yield_time_ms"], 700)
         self.assertEqual(
             [(p["since_offset"], p["yield_time_ms"], p["coalesce_ms"])
              for p in server.of("write_stdin")],
-            [(4, 30000, 2000), (8, 30000, 2000)])
+            [(4, 15000, 250), (8, 15000, 250)])
         self.assertNotIn("wait_for_exit", server.of("write_stdin")[0])
-        self.assertIn("[session sid running; resume: vm attach sid]\n", err)
+        self.assertIn("[running; resume: vm attach sid]\n", err)
         self.assertIn("[exit 3]", err)
 
     def test_short_command_is_one_call(self):
@@ -307,7 +308,7 @@ class TestExecStream(StreamBase):
         code, _, err, _ = self.run_cli(
             ["vm", "x", "make"], script(KeyboardInterrupt()))
         self.assertEqual(code, 130)
-        self.assertRegex(err, r"list_processes \(request_id [0-9a-f]{32}\)")
+        self.assertRegex(err, r"check vm attach --request [0-9a-f]{32}\]")
 
     def test_dropped_bytes_reported(self):
         _, _, err, _ = self.run_cli(
@@ -328,7 +329,9 @@ class TestExecStream(StreamBase):
         self.assertEqual(code, 0)
         self.assertLess(len(out), 1000)
         self.assertIn("END", out)
-        self.assertEqual(server.of("exec_command")[0]["yield_time_ms"], 30000)
+        # The output waits for the end, the handle does not.
+        self.assertEqual(server.of("exec_command")[0]["yield_time_ms"], 700)
+        self.assertIn("[running; resume: vm attach sid]\n", err)
         polls = server.of("write_stdin")
         for args in polls:
             self.assertTrue(args["wait_for_exit"])
@@ -341,15 +344,110 @@ class TestExecStream(StreamBase):
         for argv, env in ((["vm", "--no-stream", "x", "make"], {}),
                           (["vm", "x", "make"], {"MCP_STREAM": "0"})):
             with mock.patch.dict(os.environ, env):
-                _, out, _, server = self.run_cli(argv, script(
+                _, out, err, server = self.run_cli(argv, script(
                     result("a", running=True), result("b", 1)))
             self.assertEqual(out, "ab")
+            self.assertIn("[running; resume: vm attach sid]\n", err)
             self.assertEqual(
-                server.of("exec_command")[0]["yield_time_ms"], 30000)
+                server.of("exec_command")[0]["yield_time_ms"], 700)
             args = server.of("write_stdin")[0]
             self.assertEqual((args["since_offset"], args["wait_for_exit"]),
                              (1, True))
             self.assertNotIn("coalesce_ms", args)
+
+    def test_raw_is_one_plain_call(self):
+        _, _, err, server = self.run_cli(
+            ["vm", "--raw", "x", "make"], script(result("a", running=True)))
+        args, = server.of("exec_command")
+        self.assertEqual(args["yield_time_ms"], 30000)
+        self.assertNotIn("request_id", args)
+        self.assertEqual((len(server.calls), err), (1, ""))
+
+    def test_waits_fit_the_daemon_lanes(self):
+        """The first wait may use the lane kept for short calls; a poll,
+        which can sit through a silent command, may not."""
+        def is_long(tool, wait):
+            return client.is_long(
+                {"name": tool, "arguments": {"yield_time_ms": wait}})
+        self.assertFalse(is_long("exec_command", mcp.FIRST_WAIT_MS))
+        self.assertTrue(is_long("write_stdin", mcp.POLL_WAIT_MS))
+
+    def test_coalesce_grows_with_age(self):
+        self.assertEqual(
+            [mcp.coalesce_ms(t) for t in (0, 9.9, 10, 59, 60, 4000)],
+            [250, 250, 1000, 1000, 2000, 2000])
+        clock = [0.0]
+
+        def later(args):
+            clock[0] += 12
+            return result("b", 1, running=True)
+
+        with mock.patch.object(mcp.time, "monotonic", lambda: clock[0]):
+            _, _, _, server = self.run_cli(["vm", "x", "make"], script(
+                result("a", running=True), later, result("c", 2)))
+        self.assertEqual([p["coalesce_ms"] for p in server.of("write_stdin")],
+                         [250, 1000])
+
+    def test_slow_first_answer_prints_request_id(self):
+        def slow(args):
+            threading.Event().wait(0.3)
+            return result("ok\n")
+
+        with mock.patch.object(mcp, "SLOW_ANSWER_SECONDS", 0.02):
+            code, out, err, server = self.run_cli(
+                ["vm", "x", "true"], script(slow))
+        request_id = server.of("exec_command")[0]["request_id"]
+        self.assertEqual((code, out), (0, "ok\n"))
+        self.assertEqual(err, "[no answer yet; if this gets cut off: vm "
+                              f"attach --request {request_id}]\n")
+
+    def test_quiet_command_is_reported(self):
+        def run(argv, output, polls=40):
+            clock = [0.0]
+
+            def silent(args):
+                clock[0] += 15
+                return result(output, running=True)
+
+            with mock.patch.object(mcp.time, "monotonic", lambda: clock[0]):
+                return self.run_cli(argv, script(
+                    result("", running=True), *[silent] * polls,
+                    result("")))[2]
+
+        notes = [f"[still running; nothing printed for {t}s]"
+                 for t in (30, 60, 120, 240, 480)]
+        err = run(["vm", "x", "make"], "")
+        self.assertEqual(err.splitlines()[1:], notes)
+        # --cap holds the output back, so there is nothing to see either.
+        err = run(["vm", "--cap", "9999", "x", "make"], "tick\n")
+        self.assertEqual(err.splitlines()[1:], notes)
+        for argv, output in ((["vm", "x", "make"], "tick\n"),
+                             (["vm", "-q", "x", "make"], "")):
+            self.assertEqual(run(argv, output).splitlines(),
+                             ["[running; resume: vm attach sid]"])
+
+    def test_sigterm_prints_resume_offset(self):
+        """Like Ctrl-C: say where to resume and leave the command alone."""
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "client.py"
+            stub.write_text(
+                "import json, sys, time\n"
+                "args = json.load(sys.stdin)\n"
+                "if 'since_offset' in args:\n"
+                "    time.sleep(60)\n"
+                "print(json.dumps(" + repr(result("abc", running=True))
+                + "))\n")
+            proc = subprocess.Popen(
+                [sys.executable, mcp.__file__, "vm", "x", "make"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                env={**os.environ, "MCP_CLI_CLIENT_PY": str(stub)})
+            self.addCleanup(proc.kill)
+            self.assertEqual(proc.stdout.read(3), "abc")
+            proc.send_signal(signal.SIGTERM)
+            _, err = proc.communicate(timeout=20)
+        self.assertEqual(proc.returncode, 143)
+        self.assertEqual(err, "[running; resume: vm attach sid]\n"
+                              "[running; resume: vm attach sid --from 3]\n")
 
     def test_no_duplicate_or_missing_output(self):
         for seed in range(200):
@@ -402,7 +500,7 @@ class TestAttach(StreamBase):
         self.assertIn("[exit 7]", err)
         self.assertEqual(
             [p["since_offset"] for p in server.of("write_stdin")], [0, 1])
-        self.assertEqual(server.of("write_stdin")[0]["coalesce_ms"], 2000)
+        self.assertEqual(server.of("write_stdin")[0]["coalesce_ms"], 250)
 
         for argv in (["vm", "attach", "0123456789abcdef0123456789abcdef", "--from", "5"],
                      ["vm", "attach", "--from=5", "0123456789abcdef0123456789abcdef"]):
@@ -414,6 +512,39 @@ class TestAttach(StreamBase):
         code, _, _, _ = self.run_cli(
             ["vm", "attach", "0123456789abcdef0123456789abcdef"], script(result("", exit_code=-1)))
         self.assertEqual(code, 1)
+
+    def test_attach_by_request_id(self):
+        request_id = "0123456789abcdef0123456789abcdef"
+        entry = {"session_id": "sid", "request_id": request_id,
+                 "running": True}
+        listing = fake_result({"server_started_at": "T", "sessions": [
+            {"session_id": "other", "request_id": "x"}, entry]})
+        code, out, err, server = self.run_cli(
+            ["vm", "attach", "--request", request_id.upper(), "--from=2"],
+            script(listing, result("c\n", 2, exit_code=5)))
+        self.assertEqual((code, out), (5, "c\n"))
+        self.assertIn("[running; resume: vm attach sid]\n", err)
+        self.assertEqual(server.of("write_stdin")[0]["since_offset"], 2)
+        self.assertEqual(self.sleeps, [])
+
+        empty = fake_result({"server_started_at": "T", "sessions": []})
+        for answers, reason in (([empty] * 3, "has no session"),
+                                ([DEAD] * 3, "could not reach juju-vm"),
+                                ([fake_result({"sessions": []})] * 3,
+                                 "older server")):
+            code, out, err, server = self.run_cli(
+                ["vm", "attach", f"--request={request_id}"],
+                script(*answers))
+            self.assertEqual((code, out), (1, ""))
+            self.assertIn("outcome unknown: ", err)
+            self.assertIn(reason, err)
+            self.assertEqual({name for name, _ in server.calls},
+                             {"list_processes"})
+        for argv in (["--request"], ["--request", "abc"],
+                     ["--request="], [request_id, "--request", request_id],
+                     [""]):
+            with self.assertRaises(mcp.CliError):
+                self.run_cli(["vm", "attach", *argv], script())
 
     def test_attach_unknown_session(self):
         unknown = fake_result(content=[{
