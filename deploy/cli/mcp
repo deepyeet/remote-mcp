@@ -1,32 +1,32 @@
 #!/usr/bin/env python3
-"""Low-token remote-mcp CLI. `vm` is `mcp vm`; hosts: vm=juju-vm, pi=Pi.
+"""Low-token remote-mcp CLI. `vm2` is `mcp2 vm`; hosts: vm=juju-vm, pi=Pi.
 
-  vm x cmd...                 exec, argv-safe (shlex-joined); prints output
-                              only, polls until done, exit code passthrough.
-                              One quoted arg = shell string: vm x 'a | b'
-                              No args: shell script from stdin heredoc.
-  vm r path... [a-b]          read (range only with one path); content only.
-                              Exit 1 on any error entry, 3 if truncated.
-  vm s pattern [path]         RE2 regex search; path:line:text per match.
-                              Exit 1 no matches, 3 truncated. Server skips
-                              hidden/dependency/binary/>16MiB/symlink entries.
-  vm e path 'old' 'new' [n]   edit_block one-liner, n=expected count (1)
-  vm e path [n] <<'MCP_EOF'   edit_block heredoc (shell cannot expand it):
-  @@@OLD@@@
-  old lines
-  @@@NEW@@@
-  new lines
-  MCP_EOF
-  vm w path [mode] <<'MCP_EOF'   write_file create-only (fails if exists)
-  vm wf path [mode] <<'MCP_EOF'  write_file overwrite/create
-  vm wa path <<'MCP_EOF'         write_file append (existing file only;
-                                 a blind retry after a lost reply duplicates)
-  vm p [cwd] <<'MCP_EOF'         apply_patch (*** Begin Patch ...)
-  vm tools                    list tool names
-  vm <tool> [json|-]          any other remote-mcp tool; - reads JSON stdin
+  vm2 [@repo[/sub]] [--cwd DIR|@repo] [global flags] <subcmd> ...
+  Global flags: --cap N (opt-in output cap+spill for x/g d/b), --raw,
+    --raw-ansi, -q, --timeout SEC, --allow-sleep, --probe-other, -h/--help.
+    -C N is context lines for s/r only. Cwd precedence: @repo/--cwd >
+    VM_CWD/PI_CWD > MCP_CWD > host default. No sticky cwd.
+  vm2 x cmd...            exec, argv-safe; one quoted arg = shell string;
+                          no args = stdin script. Exit code passthrough.
+  vm2 r [-t N] [-n] [-C N] <path[:a-b|a-|-b|line]...>  read, content only.
+                          Exit 1 any error, 3 truncated.
+  vm2 s [-C N] [-i] [-F] [-g GLOB] [-x GLOB] [-H] [--deps] [-d N]
+        [-n N] [-l] [-c] [--files] <pattern> [path]
+                          RE2 search; exit 1 no matches, 3 truncated.
+  vm2 g [s|l [N] [ref] [-f FILE]|d [-S] [--stat] [ref] [-- FILE]|
+         show <ref> [--stat]|blame <file[:a-b]>]   structured git.
+  vm2 b [--json] [--fail-fast]   batch via client.py (stdin DSL/JSON).
+  vm2 e path 'old' 'new' [n] | e path [n] <<'MCP_EOF' @@@OLD@@@/@@@NEW@@@
+  vm2 w|wf path [mode] <<'MCP_EOF'   write create-only / overwrite
+  vm2 wa path <<'MCP_EOF'            append (blind retry duplicates)
+  vm2 p [cwd] <<'MCP_EOF'            apply_patch
+  vm2 img <remote-path>   view_image; prints local /tmp path, never base64.
+  vm2 repos [list|sync [path...]|add <name> <path> [--env K=V]...
+             [--env-script PATH]]
+  vm2 tools               list tool names
+  vm2 <tool> [json|-]     any other remote-mcp tool; - reads JSON stdin
 Relative paths resolve on the remote host (default cwd /home/muse).
-Empty stdin for w/wf/wa is refused (no accidental truncation).
-MCP_RAW=1 prints the client's full JSON instead of the slimmed output.
+Empty stdin for w/wf/wa is refused. MCP_RAW=1 = --raw.
 """
 import json
 import os
@@ -34,55 +34,144 @@ import re
 import shlex
 import subprocess
 import sys
+from dataclasses import dataclass
 
-HOSTS = {"vm": "custom.juju_vm_mcp", "pi": "custom.pi_muse"}
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mcp_lib
+from mcp_lib import CliError, CWD_TOOLS, HOSTS, HOST_LABEL
+
+try:
+    import mcp_shortcuts
+except ImportError:  # T0a seed without T0b module installed beside it
+    mcp_shortcuts = None
+
 OLD_MARKS = ("@@@OLD@@@", "<<<OLD")
 NEW_MARKS = ("@@@NEW@@@", ">>>NEW")
+KNOWN = {"x", "r", "s", "e", "w", "wf", "w!", "wa", "w+", "p", "tools",
+         "img", "repos", "g", "b"}
+SUBHELP = {
+    "x": "x cmd... | x 'shell string' | x <<'EOF' script EOF\n"
+         "  --cap N caps displayed output (spill file keeps the rest);\n"
+         "  sleep >60s / sleep-poll loops warn on stderr, never refuse.",
+    "r": "r [-t N|--tail N] [-n|--line-numbers] [-C N] <spec...>\n"
+         "  spec: path, path:a-b, path:a-, path:-b, path:line (-C expands);\n"
+         "  back-compat: r path a-b. Multiple ranged specs use one batch.",
+    "s": "s [-C N] [-i] [-F] [-g GLOB] [-x GLOB]... [-H] [--deps] "
+         "[-d N] [-n N] [-l] [-c] [--files] <pattern> [path]",
+    "g": "g [s] | g l [N] [ref] [-f FILE] | g d [-S|--staged] [--stat] "
+         "[ref] [-- FILE] | g show <ref> [--stat] | g blame <file[:a-b]>",
+    "b": "b [--json] [--fail-fast] < stdin\n"
+         "  DSL: one `tool {json}` per line (# comments), or a JSON array\n"
+         "  of {\"name\":...,\"arguments\":{...}}. Runs via client.py batch.",
+    "e": "e path 'old' 'new' [n] | e path [n] with @@@OLD@@@/@@@NEW@@@ stdin",
+    "w": "w path [mode] < stdin (create-only); wf overwrites; wa appends",
+    "p": "p [cwd] < patch (*** Begin Patch ...)",
+    "img": "img <remote-path>  prints [host] /tmp/remote-mcp-*.ext "
+           "(WxH, N bytes); -q prints path only",
+    "repos": "repos list | repos sync [path...] | repos add <name> <path> "
+             "[--env K=V]... [--env-script PATH]",
+    "tools": "tools  list remote tool names",
+}
+
+
+class ToolError(Exception):
+    def __init__(self, text, sc=None):
+        super().__init__(text)
+        self.text = text
+        self.sc = sc or {}
+
+
+@dataclass
+class Ctx:
+    target: object
+    data: dict
+    raw: bool = False
+    raw_ansi: bool = False
+    quiet: bool = False
+    timeout: int = None
+    cap: int = None
+    allow_sleep: bool = False
+    probe_other: bool = False
+
+    @property
+    def host(self):
+        return self.target.host
+
+    @property
+    def label(self):
+        return self.target.label
 
 
 def die(msg):
-    print(f"mcp: {msg}", file=sys.stderr)
-    raise SystemExit(2)
+    raise CliError(msg)
 
 
 def client_path(host):
+    override = os.environ.get("MCP_CLI_CLIENT_PY")
+    if override:
+        return override
     return os.path.expanduser(
         f"~/workspace/custom-connectors/{HOSTS[host]}/bin/client.py")
 
 
-def call(host, tool, args):
-    """Return (structuredContent, content list); exit on error."""
+def _run_client(ctx, argv, payload, timeout=None):
     proc = subprocess.run(
-        [sys.executable, client_path(host), "call-tool", "--name", tool,
-         "--arguments-stdin"],
-        input=json.dumps(args), capture_output=True, text=True)
-    if os.environ.get("MCP_RAW") == "1":
+        [sys.executable, client_path(ctx.host), *argv],
+        input=payload, capture_output=True, text=True, timeout=timeout)
+    if ctx.raw or os.environ.get("MCP_RAW") == "1":
         sys.stdout.write(proc.stdout)
         sys.stderr.write(proc.stderr)
         raise SystemExit(proc.returncode)
+    return proc
+
+
+def call(ctx, tool, args, timeout=None):
+    """Return (structuredContent, content); ToolError on isError."""
+    args = dict(args)
+    if tool in CWD_TOOLS and ctx.target.cwd and "cwd" not in args:
+        args["cwd"] = ctx.target.cwd
+    proc = _run_client(ctx, ["call-tool", "--name", tool,
+                             "--arguments-stdin"], json.dumps(args),
+                       timeout=timeout)
     if proc.returncode and not proc.stdout.strip():
-        sys.stderr.write(proc.stderr or f"mcp: {tool} failed\n")
-        raise SystemExit(proc.returncode)
+        raise ToolError(proc.stderr.strip()
+                        or f"{tool} failed (exit {proc.returncode})")
     try:
         result = json.loads(proc.stdout)
     except ValueError:
-        sys.stdout.write(proc.stdout)
-        sys.stderr.write(proc.stderr)
-        raise SystemExit(proc.returncode)
+        raise ToolError(proc.stdout.strip() or proc.stderr.strip()
+                        or f"{tool}: unparseable client output")
     if not isinstance(result, dict):
-        print(proc.stdout, file=sys.stderr)
-        raise SystemExit(1)
+        raise ToolError(f"{tool}: unexpected client output")
     if result.get("isError"):
         texts = [c.get("text", "") for c in result.get("content", [])
                  if isinstance(c, dict) and c.get("type") == "text"]
-        sc = result.get("structuredContent")
-        if texts:
-            print("\n".join(texts), file=sys.stderr)
-        if sc:
-            print(json.dumps(sc, ensure_ascii=False), file=sys.stderr)
-        raise SystemExit(1)
+        raise ToolError("\n".join(t for t in texts if t)
+                        or f"{tool} error",
+                        result.get("structuredContent"))
     sc = result.get("structuredContent")
     return (sc if isinstance(sc, dict) else {}), result.get("content") or []
+
+
+def batch_call(ctx, calls):
+    """One client.py batch (allowlist + schema validation preserved)."""
+    prepared = []
+    for item in calls:
+        args = dict(item.get("arguments") or {})
+        if (item["name"] in CWD_TOOLS and ctx.target.cwd
+                and "cwd" not in args):
+            args["cwd"] = ctx.target.cwd
+        prepared.append({"name": item["name"], "arguments": args})
+    proc = _run_client(ctx, ["batch", "--calls-stdin"],
+                       json.dumps(prepared))
+    try:
+        results = json.loads(proc.stdout)
+    except ValueError:
+        raise ToolError(proc.stderr.strip() or proc.stdout.strip()
+                        or "batch: unparseable client output")
+    if not isinstance(results, list):
+        raise ToolError("batch: unexpected client output")
+    return results
 
 
 def slim_scalars(sc):
@@ -96,35 +185,68 @@ def slim_scalars(sc):
             print()
 
 
-def do_exec(host, rest):
+def maybe_hint(ctx, path, err_text=""):
+    if mcp_shortcuts is not None:
+        hint = mcp_shortcuts.enoent_hint(ctx, path, err_text, call)
+        if hint:
+            print(hint, file=sys.stderr)
+
+
+def do_exec(ctx, rest):
     if len(rest) == 1:
-        cmd = rest[0]
+        argv, cmd = ["bash", "-c", rest[0]], rest[0]
     elif rest:
-        cmd = shlex.join(rest)
+        argv, cmd = rest, shlex.join(rest)
     else:
-        cmd = sys.stdin.read()
+        script = sys.stdin.read()
+        argv, cmd = ["bash", "-c", script], script
     if not cmd.strip():
         die("x: no command (args or stdin)")
-    sc, _ = call(host, "exec_command", {
-        "cmd": cmd, "yield_time_ms": 30000, "max_output_bytes": 262144})
+    if mcp_shortcuts is not None:
+        mcp_shortcuts.sleep_warn(ctx, cmd)
+    if ctx.target.env_script:
+        cmd = mcp_lib.wrap_env_script(ctx.target.env_script, argv)
+    args = {"cmd": cmd, "yield_time_ms": 30000,
+            "max_output_bytes": 262144}
+    if not ctx.raw_ansi:
+        args["clean_ansi"] = True
+    if ctx.target.env:
+        args["env"] = ctx.target.env
+    if ctx.timeout:
+        args["timeout_seconds"] = ctx.timeout
+    sc, _ = call(ctx, "exec_command", args)
+    capper = (mcp_shortcuts.Capper(ctx) if ctx.cap and mcp_shortcuts
+              else None)
+    wire_cap = mcp_shortcuts.WIRE_CAP if mcp_shortcuts else 0
     while True:
-        sys.stdout.write(sc.get("output", ""))
-        sys.stdout.flush()
+        out = sc.get("output", "")
+        if capper is not None:
+            capper.feed(out)
+        else:
+            sys.stdout.write(out)
+            sys.stdout.flush()
         if sc.get("dropped_bytes") or sc.get("dropped_bytes_total"):
             print(f"[dropped_bytes={sc.get('dropped_bytes_total')}]",
                   file=sys.stderr)
         if not sc.get("running") and not sc.get("has_more_output"):
             break
-        sc, _ = call(host, "write_stdin", {
-            "session_id": sc["session_id"], "yield_time_ms": 30000,
-            "wait_for_exit": True, "max_output_bytes": 262144})
+        poll = {"session_id": sc["session_id"], "yield_time_ms": 30000,
+                "wait_for_exit": True, "max_output_bytes": 262144}
+        if not ctx.raw_ansi:
+            poll["clean_ansi"] = True
+        if capper is not None and capper.total > wire_cap:
+            poll["output_mode"] = "tail"
+            capper.note_tail_switch()
+        sc, _ = call(ctx, "write_stdin", poll)
+    if capper is not None:
+        capper.finish()
     code = sc.get("exit_code") or 0
     if code:
         print(f"[exit {code}]", file=sys.stderr)
     return code if 0 < code < 256 else (1 if code else 0)
 
 
-def do_read(host, rest):
+def do_read_baseline(ctx, rest):
     if not rest:
         die("r: path required")
     args = {"paths": rest}
@@ -135,24 +257,41 @@ def do_read(host, rest):
             args["start_line"] = int(a)
         if b:
             args["end_line"] = int(b)
-    sc, _ = call(host, "read", args)
-    entries = sc.get("entries", [])
+    sc, _ = call(ctx, "read", args)
+    return render_read_entries(ctx, sc.get("entries", []),
+                               start=args.get("start_line", 1))
+
+
+def render_read_entries(ctx, entries, start=1, line_numbers=False,
+                        headers=None):
     status = 0
-    for e in entries:
-        if len(entries) > 1:
+    for idx, e in enumerate(entries):
+        if headers is not None:
+            print(f"== {headers[idx]}")
+        elif len(entries) > 1:
             print(f"== {e.get('path')}")
         if e.get("error"):
             print(f"{e.get('path')}: {e['error']}", file=sys.stderr)
+            maybe_hint(ctx, e.get("path") or "", e["error"])
             status = 1
             continue
         if "content" in e:
-            sys.stdout.write(e["content"])
-            if e["content"] and not e["content"].endswith("\n"):
-                print()
+            content = e["content"]
+            if line_numbers:
+                first = e.get("start_line") or start
+                lines = content.split("\n")
+                if lines and lines[-1] == "":
+                    lines.pop()
+                for off, line in enumerate(lines):
+                    print(f"{first + off}\t{line}")
+            else:
+                sys.stdout.write(content)
+                if content and not content.endswith("\n"):
+                    print()
         elif isinstance(e.get("entries"), list):
             for sub in e["entries"]:
-                print(sub.get("path") or sub.get("name") or
-                      json.dumps(sub, ensure_ascii=False))
+                print(sub.get("path") or sub.get("name")
+                      or json.dumps(sub, ensure_ascii=False))
         else:
             slim_scalars(e)
         if e.get("truncated"):
@@ -161,34 +300,16 @@ def do_read(host, rest):
     return status
 
 
-def do_search(host, rest):
+def do_search_baseline(ctx, rest):
     if not rest or len(rest) > 2:
         die("s: pattern [path]")
     args = {"pattern": rest[0]}
-    root = rest[1] if len(rest) > 1 else None
-    if root:
-        args["path"] = root
-    sc, _ = call(host, "search", args)
+    if len(rest) > 1:
+        args["path"] = rest[1]
+    sc, _ = call(ctx, "search", args)
     matches = sc.get("matches", [])
-    root_is_file = False
-    if root and matches:
-        # server returns basename for a file root, root-relative for a dir
-        info, _ = call(host, "file_info", {"paths": [root]})
-        entries = info.get("entries") or [{}]
-        root_is_file = bool(entries[0].get("exists")
-                            and not entries[0].get("is_dir"))
     for m in matches:
-        if isinstance(m, dict):
-            path = m.get("path") or m.get("file") or "?"
-            if root_is_file:
-                path = root
-            elif root and not os.path.isabs(path):
-                path = os.path.join(root, path)
-            line = m.get("line", m.get("line_number", m.get("lineno", "?")))
-            text = m.get("text", m.get("content", m.get("line_text", "")))
-            print(f"{path}:{line}:{text}")
-        else:
-            print(m)
+        print(f"{m.get('path')}:{m.get('line')}:{m.get('text', '')}")
     if sc.get("truncated"):
         print("[truncated]", file=sys.stderr)
         return 3
@@ -226,7 +347,7 @@ def parse_edit_stdin(text):
     return old, new
 
 
-def do_edit(host, rest):
+def do_edit(ctx, rest):
     if not rest:
         die("e: path required")
     path, rest = rest[0], rest[1:]
@@ -241,14 +362,18 @@ def do_edit(host, rest):
         if rest:
             count = parse_count(rest[0])
         old, new = parse_edit_stdin(sys.stdin.read())
-    sc, _ = call(host, "edit_block", {
-        "path": path, "old_string": old, "new_string": new,
-        "expected_replacements": count})
+    try:
+        sc, _ = call(ctx, "edit_block", {
+            "path": path, "old_string": old, "new_string": new,
+            "expected_replacements": count})
+    except ToolError as err:
+        maybe_hint(ctx, path, err.text)
+        raise
     slim_scalars(sc)
     return 0
 
 
-def do_write(host, mode, rest):
+def do_write(ctx, mode, rest):
     if not rest or len(rest) > (1 if mode == "wa" else 2):
         die("w: path [mode]" if mode != "wa" else "wa: path")
     content = sys.stdin.read()
@@ -258,27 +383,31 @@ def do_write(host, mode, rest):
     if mode == "wa":
         args = {"path": rest[0], "content": content, "append": True}
     else:
-        args = {"path": rest[0], "content": content, "create_parents": True}
+        args = {"path": rest[0], "content": content,
+                "create_parents": True}
         if mode == "wf":
             args["overwrite"] = True
         if len(rest) > 1:
             if not re.fullmatch(r"0?[0-7]{3}", rest[1]):
                 die("w: mode must be octal like 755")
             args["mode"] = rest[1]
-    sc, _ = call(host, "write_file", args)
+    sc, _ = call(ctx, "write_file", args)
     slim_scalars(sc)
     return 0
 
 
-def do_patch(host, rest):
+def do_patch(ctx, rest):
     if len(rest) > 1:
         die("p: [cwd]")
     args = {"patch": sys.stdin.read()}
     if rest:
-        args["cwd"] = rest[0]
+        args["cwd"] = (mcp_lib.resolve_target(
+            ctx.host, rest[0][1:], None, ctx.data).cwd
+            if rest[0].startswith("@")
+            else mcp_lib.expand_remote(rest[0]))
     if not args["patch"].strip():
         die("p: empty patch on stdin")
-    sc, _ = call(host, "apply_patch", args)
+    sc, _ = call(ctx, "apply_patch", args)
     for a in sc.get("applied", []):
         print(f"{a.get('action')} {a.get('path')} "
               f"+{a.get('lines_added', 0)}/-{a.get('lines_removed', 0)}")
@@ -287,9 +416,9 @@ def do_patch(host, rest):
     return 0
 
 
-def do_tools(host):
-    proc = subprocess.run([sys.executable, client_path(host), "list-tools"],
-                          capture_output=True, text=True)
+def do_tools(ctx):
+    proc = subprocess.run([sys.executable, client_path(ctx.host),
+                           "list-tools"], capture_output=True, text=True)
     if proc.returncode:
         sys.stderr.write(proc.stderr)
         return proc.returncode
@@ -298,37 +427,235 @@ def do_tools(host):
     return 0
 
 
-def main(argv):
-    if argv and argv[0] in ("-h", "help"):
-        print(__doc__)
+def do_img(ctx, rest):
+    if len(rest) != 1:
+        die("img: <remote-path>")
+    try:
+        sc, content = call(ctx, "view_image", {"path": rest[0]})
+    except ToolError as err:
+        maybe_hint(ctx, rest[0], err.text)
+        raise
+    for item in content:
+        if not isinstance(item, dict) or item.get("type") != "image":
+            continue
+        path = item.get("path")
+        if not path:
+            # client.py present_result normally saves base64 to /tmp;
+            # never print the data itself.
+            die("img: client returned image without a local path; "
+                "refusing to print base64")
+        if ctx.quiet:
+            print(path)
+            return 0
+        size = item.get("bytes")
+        if size is None and os.path.exists(path):
+            size = os.path.getsize(path)
+        dims = mcp_lib.image_size(path)
+        detail = []
+        if dims:
+            detail.append(f"{dims[0]}x{dims[1]}")
+        if size is not None:
+            detail.append(f"{size} bytes")
+        suffix = f" ({', '.join(detail)})" if detail else ""
+        print(f"[{ctx.label}] {path}{suffix}")
         return 0
-    if len(argv) < 2 or argv[0] not in HOSTS:
+    die("img: no image in result")
+
+
+def do_repos(ctx, rest):
+    action = rest[0] if rest else "list"
+    args = rest[1:]
+    hentry = mcp_lib.host_entry(ctx.data, ctx.host)
+    repos = hentry.setdefault("repos", {})
+    if action == "list":
+        if args:
+            die("repos list: no args")
+        for name in sorted(repos):
+            entry = repos[name]
+            extra = ""
+            if entry.get("env_script"):
+                extra = f" env_script={entry['env_script']}"
+            print(f"@{name}\t{entry['path']}{extra}")
+        return 0
+    if action == "add":
+        if len(args) < 2:
+            die("repos add <name> <path> [--env K=V]... "
+                "[--env-script PATH]")
+        name, path, tail = args[0], args[1], args[2:]
+        env, script = {}, None
+        i = 0
+        while i < len(tail):
+            if tail[i] == "--env" and i + 1 < len(tail):
+                key, eq, val = tail[i + 1].partition("=")
+                if not eq:
+                    die("repos add: --env needs K=V")
+                env[key] = val
+                i += 2
+            elif tail[i] == "--env-script" and i + 1 < len(tail):
+                script = mcp_lib.validate_env_script(tail[i + 1])
+                i += 2
+            else:
+                die(f"repos add: unknown arg {tail[i]!r}")
+        mcp_lib.validate_env(env, "repos add --env")
+        entry = {"path": path, "env": env, "pinned": True}
+        if script:
+            entry["env_script"] = script
+        repos[name] = entry
+        mcp_lib.save_repos(ctx.data)
+        print(f"[{ctx.label}] @{name} -> {path}")
+        return 0
+    if action == "sync":
+        paths = args
+        if not paths:
+            roots = [f"{mcp_lib.HOST_HOME}/workspace/dev/repos",
+                     f"{mcp_lib.HOST_HOME}/workspace/dev/worktrees"]
+            sc, _ = call(ctx, "read", {"paths": roots,
+                                       "cwd": mcp_lib.HOST_HOME})
+            paths = []
+            for entry in sc.get("entries", []):
+                if entry.get("error"):
+                    print(f"sync: {entry.get('path')}: {entry['error']}",
+                          file=sys.stderr)
+                    continue
+                for sub in entry.get("entries", []):
+                    name = sub.get("name") or os.path.basename(
+                        sub.get("path", ""))
+                    if name:
+                        paths.append(f"{entry['path']}/{name}")
+        merged, added, skipped = mcp_lib.sync_entries(repos, paths)
+        hentry["repos"] = merged
+        mcp_lib.save_repos(ctx.data)
+        print(f"[{ctx.label}] sync: added {len(added)} "
+              f"({', '.join('@' + a for a in added) or 'none'}), "
+              f"skipped {len(skipped)}")
+        return 0
+    die(f"repos: unknown action {action!r} (list|sync|add)")
+
+
+def _int_flag(name, val, minimum=1):
+    try:
+        n = int(val)
+    except (TypeError, ValueError):
+        die(f"{name}: needs an integer, got {val!r}")
+    if n < minimum:
+        die(f"{name}: must be >= {minimum}")
+    return n
+
+
+def parse_global(argv):
+    """Returns (host, at_repo, cwd_arg, opts, cmd, rest)."""
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__)
+        raise SystemExit(0)
+    host = argv[0]
+    if host not in HOSTS:
         print(__doc__, file=sys.stderr)
-        return 2
-    host, cmd, rest = argv[0], argv[1], argv[2:]
-    if cmd in ("-h", "help"):
-        if rest:
-            die("help: no args")
-        print(__doc__)
+        die(f"host must be vm or pi, got {host!r}")
+    opts = {"raw": False, "raw_ansi": False, "quiet": False,
+            "timeout": None, "cap": None, "allow_sleep": False,
+            "probe_other": False}
+    at_repo = cwd_arg = None
+    i = 1
+    while i < len(argv):
+        tok = argv[i]
+        if tok in ("-h", "--help", "help"):
+            print(__doc__)
+            raise SystemExit(0)
+        if tok.startswith("@") and len(tok) > 1:
+            if at_repo:
+                die("only one @repo allowed")
+            at_repo = tok[1:]
+            i += 1
+            continue
+        if tok in ("--cwd", "--cap", "--timeout"):
+            if i + 1 >= len(argv):
+                die(f"{tok}: needs a value")
+            val = argv[i + 1]
+            if tok == "--cwd":
+                cwd_arg = val
+            elif tok == "--cap":
+                opts["cap"] = _int_flag("--cap", val)
+            else:
+                opts["timeout"] = _int_flag("--timeout", val)
+            i += 2
+            continue
+        if tok.startswith("--cwd="):
+            cwd_arg = tok[6:]
+            i += 1
+            continue
+        if tok.startswith("--cap="):
+            opts["cap"] = _int_flag("--cap", tok[6:])
+            i += 1
+            continue
+        if tok in ("--raw", "--raw-ansi", "-q", "--quiet",
+                   "--allow-sleep", "--probe-other"):
+            key = {"--raw": "raw", "--raw-ansi": "raw_ansi",
+                   "-q": "quiet", "--quiet": "quiet",
+                   "--allow-sleep": "allow_sleep",
+                   "--probe-other": "probe_other"}[tok]
+            opts[key] = True
+            i += 1
+            continue
+        if tok.startswith("-"):
+            die(f"unknown global flag {tok!r} (see --help); "
+                "not calling client.py")
+        break
+    if i >= len(argv):
+        print(__doc__, file=sys.stderr)
+        die("subcommand required")
+    cmd, rest = argv[i], argv[i + 1:]
+    if opts["cap"] is None and os.environ.get("MCP_MAX_CHARS"):
+        opts["cap"] = _int_flag("MCP_MAX_CHARS",
+                                os.environ["MCP_MAX_CHARS"])
+    if os.environ.get("MCP_ALLOW_SLEEP") == "1":
+        opts["allow_sleep"] = True
+    return host, at_repo, cwd_arg, opts, cmd, rest
+
+
+def main(argv):
+    host, at_repo, cwd_arg, opts, cmd, rest = parse_global(argv)
+    if cmd in KNOWN and len(rest) == 1 and rest[0] in (
+            "-h", "--help", "help"):
+        print(SUBHELP.get(cmd) or __doc__)
         return 0
+    data = mcp_lib.load_repos()
+    target = mcp_lib.resolve_target(host, at_repo, cwd_arg, data)
+    ctx = Ctx(target=target, data=data, **opts)
     if cmd == "x":
-        return do_exec(host, rest)
+        return do_exec(ctx, rest)
     if cmd == "r":
-        return do_read(host, rest)
+        if mcp_shortcuts is not None:
+            return mcp_shortcuts.do_read(ctx, rest, call, batch_call,
+                                         render_read_entries)
+        return do_read_baseline(ctx, rest)
     if cmd == "s":
-        return do_search(host, rest)
+        if mcp_shortcuts is not None:
+            return mcp_shortcuts.do_search(ctx, rest, call)
+        return do_search_baseline(ctx, rest)
+    if cmd == "g":
+        if mcp_shortcuts is None:
+            die("g: mcp_shortcuts.py not installed beside mcp")
+        return mcp_shortcuts.do_git(ctx, rest, call)
+    if cmd == "b":
+        if mcp_shortcuts is None:
+            die("b: mcp_shortcuts.py not installed beside mcp")
+        return mcp_shortcuts.do_batch(ctx, rest, batch_call)
     if cmd == "e":
-        return do_edit(host, rest)
+        return do_edit(ctx, rest)
     if cmd in ("w", "wf", "w!"):
-        return do_write(host, "wf" if cmd != "w" else "w", rest)
+        return do_write(ctx, "wf" if cmd != "w" else "w", rest)
     if cmd in ("wa", "w+"):
-        return do_write(host, "wa", rest)
+        return do_write(ctx, "wa", rest)
     if cmd == "p":
-        return do_patch(host, rest)
+        return do_patch(ctx, rest)
+    if cmd == "img":
+        return do_img(ctx, rest)
+    if cmd == "repos":
+        return do_repos(ctx, rest)
     if cmd == "tools":
         if rest:
             die("tools: no args")
-        return do_tools(host)
+        return do_tools(ctx)
     if len(rest) > 1:
         die(f"{cmd}: one JSON argument (or - for stdin)")
     raw = sys.stdin.read() if rest == ["-"] else (rest[0] if rest else "{}")
@@ -338,7 +665,7 @@ def main(argv):
         die(f"{cmd}: argument is not JSON")
     if not isinstance(args, dict):
         die(f"{cmd}: JSON argument must be an object")
-    sc, content = call(host, cmd, args)
+    sc, content = call(ctx, cmd, args)
     if sc:
         print(json.dumps(sc, ensure_ascii=False))
     for item in content:
@@ -353,5 +680,13 @@ def main(argv):
 if __name__ == "__main__":
     try:
         raise SystemExit(main(sys.argv[1:]))
+    except CliError as err:
+        print(f"mcp: {err}", file=sys.stderr)
+        raise SystemExit(2)
+    except ToolError as err:
+        print(err.text, file=sys.stderr)
+        if err.sc:
+            print(json.dumps(err.sc, ensure_ascii=False), file=sys.stderr)
+        raise SystemExit(1)
     except BrokenPipeError:
         raise SystemExit(0)
