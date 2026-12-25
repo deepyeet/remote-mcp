@@ -1,6 +1,6 @@
 # Spawn brief header (paste at top of every subagent brief)
-- Hosts: dev/build/test on juju-vm via `vm @repo x ...`. Pi =
-  long-running services only. Never edit Muse VM mirrors; they are
+- Hosts: dev/build/test on juju-vm via `vm @repo exec ...` (full words
+  lead: read/search/git/edit; x/r/s/g/e aliases). Pi = services only. Never edit Muse VM mirrors; they are
   read-only inventory targets.
 - Cwd is stateless: `@repo[/sub]`, `--cwd`, or `VM_CWD`; no cd-boilerplate,
   no sticky cwd. Quota first: `vm bridge usage` before bridge rounds.

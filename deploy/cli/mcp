@@ -2,25 +2,29 @@
 """Low-token remote-mcp CLI. `vm` is `mcp vm`; hosts: vm=juju-vm, pi=Pi.
 
   vm [@repo[/sub]] [--cwd DIR|@repo] [global flags] <subcmd> ...
-  Global flags: --cap N (opt-in output cap+spill for x/g d/b), --raw,
+  Global flags: --cap N (opt-in output cap+spill for exec/git diff/batch), --raw,
     --raw-ansi, -q, --timeout SEC, --allow-sleep, --probe-other, -h/--help.
-    -C N is context lines for s/r only. Cwd precedence: @repo/--cwd >
+    -C N is context lines for search/read only. Cwd precedence: @repo/--cwd >
     VM_CWD/PI_CWD > MCP_CWD > host default. No sticky cwd.
-  vm x cmd...            exec, argv-safe; one quoted arg = shell string;
+  Full words lead; single letters are aliases (same token count for an
+  AI, less overloaded): exec=x read=r search=s git=g batch=b edit=e
+  write=w overwrite=wf append=wa patch=p image=img.
+  vm exec cmd...         argv-safe; one quoted arg = shell string;
                           no args = stdin script. Exit code passthrough.
-  vm r [-t N] [-n] [-C N] <path[:a-b|a-|-b|line]...>  read, content only.
+  vm read [-t N] [-n] [-C N] <path[:a-b|a-|-b|line]...>  content only.
                           Exit 1 any error, 3 truncated.
-  vm s [-C N] [-i] [-F] [-g GLOB] [-x GLOB] [-H] [--deps] [-d N]
+  vm search [-C N] [-i] [-F] [-g GLOB] [-x GLOB] [-H] [--deps] [-d N]
         [-n N] [-l] [-c] [--files] <pattern> [path]
                           RE2 search; exit 1 no matches, 3 truncated.
-  vm g [s|l [N] [ref] [-f FILE]|d [-S] [--stat] [ref] [-- FILE]|
-         show <ref> [--stat]|blame <file[:a-b]>]   structured git.
-  vm b [--json] [--fail-fast]   batch via client.py (stdin DSL/JSON).
-  vm e path 'old' 'new' [n] | e path [n] <<'MCP_EOF' @@@OLD@@@/@@@NEW@@@
-  vm w|wf path [mode] <<'MCP_EOF'   write create-only / overwrite
-  vm wa path <<'MCP_EOF'            append (blind retry duplicates)
-  vm p [cwd] <<'MCP_EOF'            apply_patch
-  vm img <remote-path>   view_image; prints local /tmp path, never base64.
+  vm git [status|log [N] [ref] [-f FILE]|diff [-S] [--stat] [ref]
+         [-- FILE]|show <ref> [--stat]|blame <file[:a-b]>]
+                          structured git (aliases: g s|l|d).
+  vm batch [--json] [--fail-fast]   via client.py (stdin DSL/JSON).
+  vm edit path 'old' 'new' [n] | edit path [n] with OLD/NEW stdin markers
+  vm write|overwrite path [mode] <<'MCP_EOF'   write create-only / overwrite
+  vm append path <<'MCP_EOF'            append (blind retry duplicates)
+  vm patch [cwd] <<'MCP_EOF'            apply_patch
+  vm image <remote-path> view_image; prints local /tmp path, never base64.
   vm wait unit|port|file|bridge ... [-t SEC] [-q]
                           wait_for in <=30s slices; exit 0 matched,
                           124 timeout, 1 error/worker-died, 2 usage.
@@ -34,7 +38,8 @@
   vm tools               list tool names
   vm <tool> [json|-]     any other remote-mcp tool; - reads JSON stdin
 Relative paths resolve on the remote host (default cwd /home/muse).
-Empty stdin for w/wf/wa is refused. MCP_RAW=1 = --raw.
+Empty stdin for write/overwrite/append is refused.
+  vm read|search '{json}' still calls the remote read/search tool. MCP_RAW=1 = --raw.
 """
 import json
 import os
@@ -62,24 +67,39 @@ OLD_MARKS = ("@@@OLD@@@", "<<<OLD")
 NEW_MARKS = ("@@@NEW@@@", ">>>NEW")
 KNOWN = {"x", "r", "s", "e", "w", "wf", "w!", "wa", "w+", "p", "tools",
          "img", "repos", "g", "b", "wait", "bridge"}
+# Full-word forms lead in docs; single letters stay as aliases. For an
+# AI caller they cost the same tokens and are far less overloaded.
+ALIASES = {"exec": "x", "read": "r", "search": "s", "git": "g",
+           "batch": "b", "edit": "e", "write": "w", "overwrite": "wf",
+           "append": "wa", "patch": "p", "image": "img"}
+
+
+def normalize_cmd(cmd, rest):
+    # read/search are also remote tool names: a lone JSON object (or -)
+    # keeps the generic tool call; anything else is the shortcut.
+    if cmd in ("read", "search") and (
+            rest == ["-"] or (len(rest) == 1
+                              and rest[0].lstrip().startswith("{"))):
+        return cmd
+    return ALIASES.get(cmd, cmd)
 SUBHELP = {
-    "x": "x cmd... | x 'shell string' | x <<'EOF' script EOF\n"
+    "x": "exec cmd... (alias x) | x 'shell string' | x <<'EOF' script EOF\n"
          "  --cap N caps displayed output (spill file keeps the rest);\n"
          "  sleep >60s / sleep-poll loops warn on stderr, never refuse.",
-    "r": "r [-t N|--tail N] [-n|--line-numbers] [-C N] <spec...>\n"
+    "r": "read [-t N|--tail N] [-n|--line-numbers] [-C N] <spec...>\n"
          "  spec: path, path:a-b, path:a-, path:-b, path:line (-C expands);\n"
          "  back-compat: r path a-b. Multiple ranged specs use one batch.",
-    "s": "s [-C N] [-i] [-F] [-g GLOB] [-x GLOB]... [-H] [--deps] "
+    "s": "search [-C N] [-i] [-F] [-g GLOB] [-x GLOB]... [-H] [--deps] "
          "[-d N] [-n N] [-l] [-c] [--files] <pattern> [path]",
-    "g": "g [s] | g l [N] [ref] [-f FILE] | g d [-S|--staged] [--stat] "
-         "[ref] [-- FILE] | g show <ref> [--stat] | g blame <file[:a-b]>",
-    "b": "b [--json] [--fail-fast] < stdin\n"
+    "g": "git [status] | git log [N] [ref] [-f FILE] | git diff [-S|--staged] [--stat] "
+         "[ref] [-- FILE] | git show <ref> [--stat] | git blame <file[:a-b]>",
+    "b": "batch [--json] [--fail-fast] < stdin\n"
          "  DSL: one `tool {json}` per line (# comments), or a JSON array\n"
          "  of {\"name\":...,\"arguments\":{...}}. Runs via client.py batch.",
-    "e": "e path 'old' 'new' [n] | e path [n] with @@@OLD@@@/@@@NEW@@@ stdin",
-    "w": "w path [mode] < stdin (create-only); wf overwrites; wa appends",
-    "p": "p [cwd] < patch (*** Begin Patch ...)",
-    "img": "img <remote-path>  prints [host] /tmp/remote-mcp-*.ext "
+    "e": "edit path 'old' 'new' [n] | e path [n] with @@@OLD@@@/@@@NEW@@@ stdin",
+    "w": "write path [mode] < stdin (create-only); overwrite/append likewise",
+    "p": "patch [cwd] < patch (*** Begin Patch ...)",
+    "img": "image <remote-path> (alias img)  prints [host] /tmp/remote-mcp-*.ext "
            "(WxH, N bytes); -q prints path only",
     "repos": "repos list | repos sync [path...] | repos add <name> <path> "
              "[--env K=V]... [--env-script PATH]",
@@ -610,6 +630,7 @@ def parse_global(argv):
 
 def main(argv):
     host, at_repo, cwd_arg, opts, cmd, rest = parse_global(argv)
+    cmd = normalize_cmd(cmd, rest)
     if cmd in KNOWN and (
             (len(rest) == 1 and rest[0] in ("-h", "--help", "help"))
             or (cmd != "x" and rest and "--" not in rest

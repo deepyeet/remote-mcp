@@ -389,5 +389,25 @@ class TestInstaller(T0aBase):
         self.assertEqual(os.listdir(dest), [])
 
 
+class TestFullWordAliases(unittest.TestCase):
+    def test_aliases_normalize(self):
+        for full, short in mcp.ALIASES.items():
+            self.assertEqual(mcp.normalize_cmd(full, ["arg"]), short)
+            self.assertEqual(mcp.normalize_cmd(short, ["arg"]), short)
+
+    def test_read_search_json_stays_generic_tool(self):
+        for cmd in ("read", "search"):
+            self.assertEqual(
+                mcp.normalize_cmd(cmd, ['{"path": "x"}']), cmd)
+            self.assertEqual(mcp.normalize_cmd(cmd, ["-"]), cmd)
+            self.assertEqual(mcp.normalize_cmd(cmd, ["path:1-2"]),
+                             mcp.ALIASES[cmd])
+
+    def test_help_leads_with_full_words(self):
+        for word in ("vm exec", "vm read", "vm search", "vm git",
+                     "git [status|log", "vm edit", "vm write"):
+            self.assertIn(word, mcp.__doc__)
+
+
 if __name__ == "__main__":
     unittest.main()
