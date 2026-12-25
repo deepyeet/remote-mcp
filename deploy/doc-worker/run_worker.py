@@ -89,6 +89,10 @@ def build_argv(args: argparse.Namespace, *, rootless: bool) -> list[str]:
         f"--user={user}",
         f"--pids-limit={args.pids_limit}",
         f"--memory={args.memory}",
+        # Swap disabled: memory-swap == memory (U2.1b observed the
+        # rootless default MemorySwap=2*Memory on the built
+        # container; the host has no swap, so pin it off).
+        f"--memory-swap={args.memory}",
         f"--cpus={args.cpus}",
         "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=128m",
         "--mount",
@@ -190,10 +194,10 @@ def check_inspect(
     entrypoint is exactly the supervisor with no cmd override,
     GroupAdd and Sysctls are empty, and MaskedPaths is non-empty
     (an empty list means the default /proc masking was stripped).
-    MemorySwap is deliberately not pinned here: the rootless
-    default must be observed on the built container first, so
-    pinning it is U2.1b work. When args is None the launcher
-    defaults are assumed.
+    MemorySwap is pinned to Memory (swap disabled; U2.1b
+    observed the rootless default of 2*Memory on the built
+    container). When args is None the launcher defaults are
+    assumed.
     """
     if args is None:
         args = _default_args()
@@ -237,6 +241,10 @@ def check_inspect(
         expected_memory = None
     if host.get("Memory") != expected_memory:
         problems.append(f"Memory {host.get('Memory')!r} != {expected_memory}")
+    if host.get("MemorySwap") != expected_memory:
+        problems.append(
+            f"MemorySwap {host.get('MemorySwap')!r} != {expected_memory} (swap must be disabled)"
+        )
     try:
         expected_nano = _parse_cpus(args.cpus)
     except LaunchError:

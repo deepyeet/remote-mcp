@@ -181,6 +181,7 @@ def _good_inspect(args):
             "SecurityOpt": ["no-new-privileges:true"],
             "PidsLimit": 256,
             "Memory": 3584 * 1024 * 1024,
+            "MemorySwap": 3584 * 1024 * 1024,
             "NanoCpus": 4_000_000_000,
             "Tmpfs": {"/tmp": "rw,noexec,nosuid,nodev,size=128m"},
             "Devices": [],
@@ -265,6 +266,7 @@ def test_check_inspect_exact_and_negatives():
         lambda d: d["Config"].update(User="1000:1000"),
         lambda d: d["HostConfig"].update(PidsLimit=0),
         lambda d: d["HostConfig"].update(Memory=0),
+        lambda d: d["HostConfig"].update(MemorySwap=2 * 3584 * 1024 * 1024),
         lambda d: d["HostConfig"].update(NanoCpus=0),
         lambda d: d["HostConfig"].update(
             Tmpfs={"/tmp": "rw,exec,size=128m"}),
