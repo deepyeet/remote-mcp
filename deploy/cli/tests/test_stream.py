@@ -297,6 +297,17 @@ class TestExecStream(StreamBase):
         del first["request_id"]
         self.assertEqual(first, second)
 
+    def test_server_error_texts_match(self):
+        """The CLI recognizes these server errors by their text. For a full
+        request table it sends the command again, which is only safe because
+        the server refuses before it starts anything."""
+        path = Path(CLIENT_PY).parent.parent / "internal/host/process.go"
+        source = path.read_text(encoding="utf-8")
+        self.assertIn(f'errors.New("{mcp.UNKNOWN_SESSION}")', source)
+        refusal = source.index(f'errors.New("{mcp.REQUEST_TABLE_FULL}')
+        self.assertLess(refusal, source.index("startPTY(cmd)"))
+        self.assertLess(refusal, source.index("cmd.Start()"))
+
     def test_interrupt_leaves_command_running(self):
         code, out, err, server = self.run_cli(
             ["vm", "x", "make"], script(

@@ -112,8 +112,8 @@ POLL_WAIT_MS = 15000
 LONGEST_WAIT_MS = 30000
 # With no answer to exec_command after this long, print its request_id.
 SLOW_ANSWER_SECONDS = 2
-# A command that prints nothing is reported after 30s, 60s, 120s, 240s, then
-# every 300s.
+# A command that prints nothing is reported after about 30s, 60s, 120s, 240s,
+# then every 300s: when the first poll past that time returns.
 FIRST_QUIET_NOTE_SECONDS = 30
 MAX_QUIET_NOTE_SECONDS = 300
 OUTPUT_BUDGET = 262144

@@ -153,7 +153,13 @@ SAFE_RETRY_METHODS = frozenset({"ping", "initialize", "tools/list"})
 # server allows 32 concurrent calls in total); MCP_LANES=1
 # reproduces the serialized U1A behaviour. At most LANES-1 lanes
 # may run long work, so a short call always has somewhere to go.
-LANES = 4
+# Every running `vm exec` holds a lane while it polls for output, and
+# the server runs at most 8 commands per principal, so with fewer
+# lanes silent commands delay the output of the others.
+LANES = 8
+# Lanes one parallel read batch may use, so that a wide batch leaves
+# lanes for those polls.
+BATCH_LANES = 3
 LONG_CALL_SECONDS = 10
 # Tools safe to run in parallel in one batch and to retry after a
 # lost reply: read-only with no side effects. Deliberately absent
@@ -1576,7 +1582,7 @@ def run_parallel_reads(pool, lane, calls, should_continue=None):
     # work), do not widen: run in order on the leased lane rather
     # than taking lanes the reserve rule promised to short calls.
     if pool.try_mark_long(lane):
-        while len(workers) < min(len(calls), pool.size):
+        while len(workers) < min(len(calls), pool.size, BATCH_LANES):
             extra = pool.try_lease_extra(long=True)
             if extra is None:
                 break
@@ -2433,7 +2439,7 @@ def probe_latency(config, calls=10, client_factory=None, lanes=None):
             # Warm extra lanes before timing so the parallel leg
             # measures steady-state lanes, not initialize.
             warmed = []
-            while len(warmed) < min(8, pool.size):
+            while len(warmed) + 1 < min(8, pool.size, BATCH_LANES):
                 extra = pool.try_lease_extra()
                 if extra is None:
                     break

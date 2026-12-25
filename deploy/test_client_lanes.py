@@ -251,6 +251,31 @@ class TestLanes(DaemonBase):
             self.assertIn("result", box["reply"])
         self.assertEqual(shared.call_names().count("wait_for"), 4)
 
+    def test_wide_batch_leaves_lanes_for_polls(self):
+        """With the default lanes, a batch and four commands polling for
+        output all run at once, and a short call still gets in."""
+        shared = Shared(handler=blocking_handler({"read", "write_stdin"}))
+        shared, stubs, thread = self.start_daemon(
+            shared, lanes=client.lane_count_from_env({}))
+        boxes = [self.call_async({"command": "batch", "calls": [
+            {"name": "read", "arguments": {"paths": ["."]}}] * 20})]
+        self.assertTrue(shared.wait_calls(client.BATCH_LANES))
+        boxes += [self.call_async({"name": "write_stdin", "arguments": {
+            "session_id": "s", "since_offset": 0, "yield_time_ms": 15000}})
+            for _ in range(4)]
+        self.assertTrue(shared.wait_calls(client.BATCH_LANES + 4))
+        time.sleep(0.3)
+        names = shared.call_names()
+        self.assertEqual((names.count("read"), names.count("write_stdin")),
+                         (client.BATCH_LANES, 4))
+        reply = client.daemon_request(
+            {"name": "device_info", "arguments": {}}, timeout=5)
+        self.assertIn("result", reply)
+        shared.release_all()
+        for box, caller in boxes:
+            caller.join(10)
+            self.assertNotIn("error", box["reply"])
+
     def test_parallel_reads_keep_order(self):
         def handler(shared, lane, name, arguments):
             marker = arguments["marker"]
@@ -506,7 +531,7 @@ class TestIsLongAndEnv(unittest.TestCase):
                                              "yield_time_ms": True}}))
 
     def test_lane_count_from_env(self):
-        self.assertEqual(client.lane_count_from_env({}), 4)
+        self.assertEqual(client.lane_count_from_env({}), 8)
         self.assertEqual(
             client.lane_count_from_env({"MCP_LANES": "1"}), 1)
         self.assertEqual(
@@ -516,7 +541,7 @@ class TestIsLongAndEnv(unittest.TestCase):
         self.assertEqual(
             client.lane_count_from_env({"MCP_LANES": "0"}), 1)
         self.assertEqual(
-            client.lane_count_from_env({"MCP_LANES": "x"}), 4)
+            client.lane_count_from_env({"MCP_LANES": "x"}), 8)
         self.assertEqual(client.DAEMON_PROTOCOL_VERSION, 3)
         for excluded in ("http_probe", "view_image", "wait_for",
                          "lsp_diagnostics", "lsp_rename"):
