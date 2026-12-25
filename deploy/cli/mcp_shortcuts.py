@@ -786,21 +786,21 @@ def do_batch(ctx, rest, batch_fn):
         else:
             die(f"b: unknown flag {tok!r}")
     calls = parse_batch_input(sys.stdin.read())
-    results = []
+    # One sequential client.py batch either way; fail-fast is
+    # enforced inside the daemon/client run, not by looping one
+    # subprocess (and N+3 handshakes) per call here.
+    results = batch_fn(ctx, calls, fail_fast=fail_fast)
     if fail_fast:
-        for item in calls:
-            got = batch_fn(ctx, [item])
-            if not got:
-                raise ToolError("batch: empty response from client")
-            entry = got[0]
-            results.append(entry)
-            if _batch_body(entry)[1]:
-                break
-    else:
-        results = batch_fn(ctx, calls)
-        if len(results) != len(calls):
-            raise ToolError(f"batch: expected {len(calls)} results, "
-                            f"got {len(results)}")
+        if not results or len(results) > len(calls):
+            raise ToolError("batch: empty or oversized response "
+                            "from client")
+        if len(results) < len(calls) and not _batch_body(
+                results[-1])[1]:
+            raise ToolError("batch: fail-fast stopped without an "
+                            "error entry")
+    elif len(results) != len(calls):
+        raise ToolError(f"batch: expected {len(calls)} results, "
+                        f"got {len(results)}")
     any_error = any(_batch_body(e)[1] for e in results)
     if as_json:
         cap_text(ctx, json.dumps(results, ensure_ascii=False) + "\n")

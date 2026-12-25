@@ -1,9 +1,9 @@
 """T1: vm2 wait (unit|port|file|bridge) + vm2 bridge (usage|status|run).
 
 All remote work goes through client.py call (allowlist + schema
-validation preserved). wait_for is called in <=30s slices so a long
-wait stays under the legacy client.py 45s timeout; --slice-ms /
-MCP_WAIT_SLICE_MS may raise a slice to at most 60s (post-T3 only).
+validation preserved). wait_for is called in <=60s slices (U1A
+dynamic per-tool timeouts cover the full 120s server cap);
+--slice-ms / MCP_WAIT_SLICE_MS may set a slice up to 120s.
 Bridge turns are watched via their exact per-turn ledger file; the
 worker liveness check (agy_bridge.py status, pinned to pid +
 proc_starttime) runs before the first slice and between slices, so a
@@ -30,8 +30,8 @@ TERMINAL_PATTERN = r'"event":"(done|error|timeout)"'
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 TURN_RE = re.compile(r"^[0-9a-f]{8}$")
 DEFAULT_TIMEOUT = 300
-DEFAULT_SLICE_MS = 30000
-MAX_SLICE_MS = 60000
+DEFAULT_SLICE_MS = 60000
+MAX_SLICE_MS = 120000
 
 
 def die(msg):

@@ -10,8 +10,18 @@ Writes DIR/bin/client.py (0755) and DIR/connector.json (0644),
 atomically, showing a diff first. Symlinked destinations refused.
 The same client serves every instance; connector.json carries the
 per-instance provider, endpoint and tool allowlist (R2).
+
+Upgrade/rollback: a running daemon holds the old client code,
+allowlist and MCP_KEEPALIVE setting in memory, so install stops it
+(best effort) before writing; the next call spawns a fresh daemon
+from the new client. ensure_daemon also version-checks status and
+replaces a mismatched daemon, but stopping here avoids a window
+where new-client calls queue behind old-daemon work. To enable
+keep-alive after install: probe-keepalive first, then make the
+next call with MCP_KEEPALIVE=1 so the fresh daemon inherits it;
+to disable: daemon-stop, then call without it.
 """
-import argparse, difflib, json, os, stat, sys, tempfile
+import argparse, difflib, json, os, socket, stat, sys, tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -43,6 +53,38 @@ def _atomic_write(dest, data, mode):
         except OSError:
             pass
         raise
+
+
+def _stop_daemon(provider, dry_run=False, out=sys.stdout):
+    """Best-effort daemon-stop before install/rollback (M3).
+
+    In-flight work finishes gracefully daemon-side; queued work is
+    dropped unexecuted. Failure is a warning, not an install abort:
+    ensure_daemon's version handshake replaces a stale daemon on
+    the next call, but the operator should know to daemon-stop.
+    """
+    sock_path = _client.daemon_sock_path({"provider": provider})
+    if not sock_path.exists():
+        return
+    if dry_run:
+        print(f"would stop daemon at {sock_path} before install",
+              file=out)
+        return
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(3)
+            sock.connect(str(sock_path))
+            sock.sendall(b'{"command": "stop"}\n')
+            reply = sock.recv(65536)
+        if b'"stopping"' in reply:
+            print(f"stopped daemon at {sock_path} "
+                  "(next call spawns the new client)", file=out)
+            return
+        raise OSError(f"unexpected stop reply: {reply[:80]!r}")
+    except OSError as error:
+        print(f"warning: could not stop daemon at {sock_path} "
+              f"({error}); run daemon-stop manually before the "
+              "next call", file=out)
 
 
 def install(dest, provider, endpoint, tools=None, dry_run=False,
@@ -82,6 +124,8 @@ def install(dest, provider, endpoint, tools=None, dry_run=False,
             (old or b"").decode(errors="replace").splitlines(keepends=True),
             data.decode(errors="replace").splitlines(keepends=True),
             fromfile=str(path), tofile=f"{path} (new)"))
+    if changed:
+        _stop_daemon(provider, dry_run=dry_run, out=out)
     if not dry_run:
         for path, data, mode in plan:
             if path in changed:

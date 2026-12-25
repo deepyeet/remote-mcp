@@ -294,3 +294,69 @@ def image_size(path):
             length = struct.unpack(">H", head[i + 2:i + 4])[0]
             i += 2 + length
     return None
+
+
+# Per-tool timeouts (seconds), mirrored from deploy/client.py
+# (installed separately, so the table is duplicated; a cross-file
+# test keeps them identical). Derived from server bounds plus
+# margin: wait_for 120s cap, docker_control timeout+30 (max 150s),
+# unit_control 60s, exec/write_stdin 30s yield (+5s stdin wait).
+DEFAULT_TOOL_TIMEOUT = 45
+TOOL_TIMEOUTS = {
+    "wait_for": 135,
+    "docker_control": 165,
+    "unit_control": 75,
+    "exec_command": 50,
+    "write_stdin": 55,
+    "search": 45,
+    "http_probe": 45,
+}
+DAEMON_QUEUE_ALLOWANCE = 180
+DAEMON_MARGIN = 10
+# CLI subprocess layer sits above the daemon layer: it also covers
+# ensure_daemon cold start (up to 45s) inside client.py.
+CLI_MARGIN = 60
+
+
+def _bounded_number(value, default, lo, hi):
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return default
+    return min(hi, max(lo, value))
+
+
+def tool_timeout(name, arguments=None):
+    args = arguments if isinstance(arguments, dict) else {}
+    if name == "wait_for":
+        ms = _bounded_number(args.get("timeout_ms"), 30000, 100, 120000)
+        return ms / 1000 + 15
+    if name == "docker_control":
+        secs = _bounded_number(args.get("timeout_seconds"), 10, 0, 120)
+        return secs + 45
+    if name == "exec_command":
+        ms = _bounded_number(args.get("yield_time_ms"), 1000, 0, 30000)
+        return max(DEFAULT_TOOL_TIMEOUT, ms / 1000 + 20)
+    if name == "write_stdin":
+        ms = _bounded_number(args.get("yield_time_ms"), 1000, 0, 30000)
+        return max(DEFAULT_TOOL_TIMEOUT, ms / 1000 + 25)
+    if name == "http_probe":
+        ms = _bounded_number(args.get("timeout_ms"), 5000, 100, 30000)
+        return max(DEFAULT_TOOL_TIMEOUT, ms / 1000 + 15)
+    return TOOL_TIMEOUTS.get(name, DEFAULT_TOOL_TIMEOUT)
+
+
+def cli_call_timeout(name, arguments=None):
+    """Subprocess budget for one client.py call-tool invocation."""
+    return (tool_timeout(name, arguments) + DAEMON_QUEUE_ALLOWANCE
+            + DAEMON_MARGIN + CLI_MARGIN)
+
+
+def cli_batch_timeout(calls):
+    """Subprocess budget for one client.py batch invocation."""
+    total = sum(tool_timeout(c.get("name"), c.get("arguments"))
+                for c in calls if isinstance(c, dict))
+    return total + DAEMON_QUEUE_ALLOWANCE + DAEMON_MARGIN + CLI_MARGIN
+
+
+def cli_list_timeout():
+    return (DEFAULT_TOOL_TIMEOUT + DAEMON_QUEUE_ALLOWANCE
+            + DAEMON_MARGIN + CLI_MARGIN)
