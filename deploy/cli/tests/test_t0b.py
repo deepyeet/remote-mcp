@@ -161,13 +161,17 @@ class TestGitBatch(T0aBase):
                                 "end_line": 9})
 
     def test_git_diff_ref_teaching_message_pre_t4(self):
+        # The real old-server wording (decodeArgs layer); the SDK
+        # additional-properties wording is covered in test_f4.
         err_result = fake_result(
             {}, [{"type": "text",
-                  "text": "unknown field ref"}], is_error=True)
+                  "text": "invalid arguments: json: unknown "
+                          "field \"ref\""}], is_error=True)
         code, out, err, fake = self.run_main(
             ["vm", "g", "d", "HEAD~1"], [err_result])
         self.assertEqual(code, 1)
         self.assertIn("no ref field yet (pre-T4)", err)
+        self.assertEqual(len(fake.calls), 1)
 
     def test_batch_dsl_and_json_and_fail_fast(self):
         batch = [

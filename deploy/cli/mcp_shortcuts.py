@@ -440,22 +440,56 @@ def dir_listing_text(entry, show_all=False, batch=False):
     return text, cut or server_truncated
 
 
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+# read hashes regular files up to this size (internal/host/files.go
+# hashLimit); above it the entry carries no sha256 at all.
+SHA256_LIMIT = 16 << 20
+
+
+def _sha_line(entry):
+    """(line, ok) for `read --sha`: the whole-file hash the server
+    computed from the same descriptor as the content, or why there
+    is none. A directory, special file, error entry, budget-exhausted
+    entry or a file over 16 MiB has no hash; that is reported, never
+    silently dropped (F4c/M6)."""
+    path = entry.get("path") or "?"
+    sha = entry.get("sha256")
+    if isinstance(sha, str) and SHA256_RE.match(sha):
+        return f"[sha256 {sha} {path}]\n", True
+    if entry.get("error"):
+        reason = str(entry["error"])
+    elif entry.get("type") in ("directory", "special"):
+        reason = f"{entry['type']} has no sha256"
+    elif isinstance(entry.get("size"), int) \
+            and entry["size"] > SHA256_LIMIT:
+        reason = "over 16 MiB, server returns no sha256"
+    elif entry.get("note"):
+        reason = str(entry["note"])
+    else:
+        reason = "server returned no sha256"
+    return f"[sha256 unavailable {path}: {reason}]\n", False
+
+
 def read_entries_text(entries, start=1, line_numbers=False,
-                      headers=None, show_all=False, batch=False):
+                      headers=None, show_all=False, batch=False,
+                      show_sha=False):
     """Shared vm-read / batch-read rendering. Returns (text, status,
     stderr_text, errors) where errors is [(path, error)] for hints.
     Status: 1 if any entry errored, else 3 if any entry was
     truncated or a directory listing was cut, else 0. In batch mode
     error/truncated/note lines are inline in text; in the shortcut
     they go to stderr_text, as before. Raises ValueError on an
-    unexpected shape (batch falls back to JSON)."""
+    unexpected shape (batch falls back to JSON). With show_sha
+    (vm read --sha, never batch) one [sha256 ...] line per entry is
+    appended to stderr_text after all content, and a missing hash
+    makes the status 1 without hiding the other entries (M6)."""
     if not isinstance(entries, list) or not all(
             isinstance(e, dict) for e in entries):
         raise ValueError("read: entries is not a list of objects")
     if batch and any(set(e) - _READ_ENTRY_KEYS for e in entries):
         raise ValueError("read: unknown entry keys")
     text_parts, stderr_parts, errors = [], [], []
-    saw_error = saw_truncated = False
+    saw_error = saw_truncated = saw_sha_missing = False
 
     def note(line):
         (text_parts if batch else stderr_parts).append(line)
@@ -523,7 +557,14 @@ def read_entries_text(entries, start=1, line_numbers=False,
         if entry.get("truncated"):
             note(f"[truncated size={entry.get('size')}]\n")
             saw_truncated = True
-    status = 1 if saw_error else (3 if saw_truncated else 0)
+    if show_sha:
+        for entry in entries:
+            line, ok = _sha_line(entry)
+            stderr_parts.append(line)
+            if not ok:
+                saw_sha_missing = True
+    status = 1 if (saw_error or saw_sha_missing) else (
+        3 if saw_truncated else 0)
     return ("".join(text_parts), status, "".join(stderr_parts),
             errors)
 
@@ -532,6 +573,7 @@ def do_read(ctx, rest, call_fn, batch_fn, render):
     tail = None
     line_numbers = False
     show_all = False
+    show_sha = False
     context = 0
     specs = []
     i = 0
@@ -557,6 +599,14 @@ def do_read(ctx, rest, call_fn, batch_fn, render):
             # multiple specs, ranges and --tail (server ignores
             # those for a directory). After -- it is a path.
             show_all = True
+            i += 1
+        elif tok == "--sha":
+            # Whole-file sha256 per file on stderr after the
+            # content (F4c). The hash covers the whole file, so it
+            # combines with ranges and --tail; a file with no hash
+            # (over 16 MiB, directory, error) exits 1. After -- it
+            # is a path.
+            show_sha = True
             i += 1
         elif tok == "--":
             specs.extend(rest[i + 1:])
@@ -615,7 +665,7 @@ def do_read(ctx, rest, call_fn, batch_fn, render):
                 headers.append(spec)
         return render(ctx, entries, start=None,
                       line_numbers=line_numbers, headers=headers,
-                      show_all=show_all)
+                      show_all=show_all, show_sha=show_sha)
     if len(parsed) > 1:
         args = {"paths": [p for p, _, _ in parsed]}
         if tail is not None:
@@ -627,7 +677,8 @@ def do_read(ctx, rest, call_fn, batch_fn, render):
             raise
         return render(ctx, sc.get("entries", []),
                       start=None if tail else 1,
-                      line_numbers=line_numbers, show_all=show_all)
+                      line_numbers=line_numbers, show_all=show_all,
+                      show_sha=show_sha)
     path, start, end = parsed[0]
     try:
         sc, _ = call_fn(ctx, "read", read_args(path, start, end))
@@ -637,7 +688,8 @@ def do_read(ctx, rest, call_fn, batch_fn, render):
     return render(ctx, sc.get("entries", []),
                   start=start if start is not None
                   else (None if tail else 1),
-                  line_numbers=line_numbers, show_all=show_all)
+                  line_numbers=line_numbers, show_all=show_all,
+                  show_sha=show_sha)
 
 
 # --- s ---------------------------------------------------------------------
@@ -1146,10 +1198,22 @@ def do_git(ctx, rest, call_fn):
         if ref:
             call_args["ref"] = ref
         try:
-            sc, _ = call_fn(ctx, "git_diff", call_args)
+            # teach=False with a ref: the pre-T4 message below owns
+            # the old-server rejection, with no tools/list lookup
+            # and no double annotation (M3).
+            sc, _ = call_fn(ctx, "git_diff", call_args,
+                            teach=not ref)
         except ToolError as err:
-            if ref and re.search(r"unknown|ref|additional|invalid",
-                                 err.text, re.I):
+            # Only the old-server schema rejection of the ref field
+            # itself gets the pre-T4 message, in either wording the
+            # server layers produce (SDK additional-properties, or
+            # decodeArgs unknown-field). A new server's
+            # "invalid git ref ..." (F2) and every other validation
+            # error must surface as themselves, not be mislabelled
+            # pre-T4 (REVIEW-PLAN M3).
+            if ref and re.search(
+                    r"additional properties \[\"ref\"\]"
+                    r"|unknown field \"ref\"", err.text):
                 print(f"[{ctx.label}] g d {ref}: server git_diff has "
                       "no ref field yet (pre-T4); use g show <ref> or "
                       "x 'git diff <ref>'", file=sys.stderr)
@@ -1315,7 +1379,32 @@ def _batch_body(entry, name=None, arguments=None, ctx=None):
     return "\n".join(texts), False
 
 
-def do_batch(ctx, rest, batch_fn):
+# Server argument-validation failures (the MCP SDK rejects before
+# the handler runs, PLAN section 1 #5). Teaching errors append the
+# expected fields from tools/list; see mcp.teach_lines.
+VALIDATION_PREFIXES = ('validating "arguments":',
+                       "invalid arguments:")
+
+
+def is_validation_error(text):
+    return isinstance(text, str) and text.lstrip().startswith(
+        VALIDATION_PREFIXES)
+
+
+def _entry_error_text(entry):
+    if not isinstance(entry, dict):
+        return ""
+    if isinstance(entry.get("error"), str):
+        return entry["error"]
+    result = entry.get("result") or {}
+    if not isinstance(result, dict) or not result.get("isError"):
+        return ""
+    return "\n".join(
+        c.get("text", "") for c in result.get("content", [])
+        if isinstance(c, dict) and c.get("type") == "text")
+
+
+def do_batch(ctx, rest, batch_fn, teach_fn=None):
     as_json = fail_fast = False
     for tok in rest:
         if tok == "--json":
@@ -1346,9 +1435,31 @@ def do_batch(ctx, rest, batch_fn):
     any_error = any(is_err for _body, is_err in bodies)
     if as_json:
         # --json never gets the default cap (F3c); an explicit
-        # --cap/MCP_MAX_CHARS still applies.
+        # --cap/MCP_MAX_CHARS still applies. Teaching lines are a
+        # text-mode aid only; --json stays the raw results.
         cap_text(ctx, json.dumps(results, ensure_ascii=False) + "\n")
         return 1 if any_error else 0
+    if teach_fn is not None and any_error:
+        # One tools/list lookup in total for the whole batch, and
+        # each failing tool is taught once, on its first failing
+        # entry (F4b). A failed lookup teaches nothing.
+        failing = []
+        for item, entry in zip(calls, results):
+            if is_validation_error(_entry_error_text(entry)) \
+                    and item["name"] not in failing:
+                failing.append(item["name"])
+        if failing:
+            taught = teach_fn(ctx, failing) or {}
+            seen = set()
+            bodies = list(bodies)
+            for idx, (item, entry) in enumerate(zip(calls, results)):
+                name = item["name"]
+                if name in taught and name not in seen and \
+                        is_validation_error(_entry_error_text(entry)):
+                    body, is_err = bodies[idx]
+                    bodies[idx] = (body.rstrip("\n") + "\n"
+                                   + taught[name], is_err)
+                    seen.add(name)
     lines = []
     for idx, (item, (body, is_err)) in enumerate(zip(calls, bodies)):
         lines.append(f"=== [{ctx.label}] #{idx}: {item['name']} "
