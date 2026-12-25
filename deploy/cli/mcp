@@ -28,8 +28,14 @@
                           dirs, first 200 entries (--all for the
                           rest). --sha prints one [sha256 HEX PATH]
                           line per file on stderr after the content
-                          (whole-file hash, ranges included; no hash
-                          for >16 MiB/directory/error exits 1).
+                          in argument order (whole-file hash, ranges
+                          ok, --tail refused; no hash for
+                          >16 MiB/directory/error exits 1, as
+                          [no sha256 PATH: reason]). Content and
+                          hash are two passes over one open file:
+                          if it is rewritten in between they can
+                          disagree (atomic_edit still needs
+                          old_string to match).
                           Exit 1 any error, 3 truncated/cut.
   vm search [-C N] [-i] [-F] [-g GLOB] [-x GLOB] [-H] [--deps] [-d N]
         [-n N] [-l] [-c] [--files] <pattern> [path]
@@ -70,14 +76,15 @@
   vm write|overwrite path [mode] <<'MCP_EOF'   write create-only / overwrite
   vm append path <<'MCP_EOF'            append (blind retry duplicates)
   vm patch [cwd] <<'MCP_EOF'            apply_patch
-  vm atomic-edit [--dry-run] [--fill-sha] <<'MCP_EOF'
+  vm atomic-edit [--dry-run] <<'MCP_EOF'
                           atomic_edit; stdin JSON
       {"files":[{path,expected_sha256,edits:[{old_string,new_string}]}]}
       or a bare files array. Hash-guarded, existing text files only.
-      --fill-sha fills a missing expected_sha256 from the file's
-      current disk content (each filled hash prints on stderr
-      before sending); it guards only from that moment on, not
-      from when you read the file.
+      Every file needs its expected_sha256 from when you read it
+      (vm read --sha PATH); a missing or malformed hash is
+      refused locally, exit 2, nothing sent. There is no flag
+      to fill it from current disk content: that would guard
+      only from send time, not from when you read the file.
   vm image <remote-path> view_image; prints local /tmp path, never base64.
   vm wait unit <name> [-t SEC] [-q]
   vm wait port <int> [-t SEC] [-q]     (bare port number, no host:)
@@ -107,6 +114,7 @@ Empty stdin for write/overwrite/append is refused.
 """
 import difflib
 import json
+import math
 import os
 import re
 import secrets
@@ -191,8 +199,13 @@ SUBHELP = {
          "  A directory lists name/ for dirs, first 200 entries, exit 3\n"
          "  when cut; --all shows the rest (no effect on files).\n"
          "  --sha: one [sha256 HEX PATH] stderr line per file after the\n"
-         "  content; the hash covers the whole file (ranges/--tail ok);\n"
-         "  no hash (>16 MiB, directory, error) exits 1.",
+         "  content, in argument order; the hash covers the whole file\n"
+         "  (ranges ok; --sha with --tail is refused, the server never\n"
+         "  hashes tail reads); no hash (>16 MiB, directory, error)\n"
+         "  prints [no sha256 PATH: reason] and exits 1. Content and\n"
+         "  hash are two passes over one open file: if it is rewritten\n"
+         "  in between they can disagree (atomic_edit still needs\n"
+         "  old_string to match).",
     "s": "search [-C N] [-i] [-F] [-g GLOB] [-x GLOB]... [-H] [--deps] "
          "[-d N] [-n N] [-l] [-c] [--files] <pattern> [path]",
     "attach": "attach <32-hex session> [--from N]  print a session's\n"
@@ -226,17 +239,18 @@ SUBHELP = {
     "e": "edit path 'old' 'new' [n] | e path [n] with @@@OLD@@@/@@@NEW@@@ stdin",
     "w": "write path [mode] < stdin (create-only); overwrite/append likewise",
     "p": "patch [cwd] < patch (*** Begin Patch ...)",
-    "atomic-edit": "atomic-edit [--dry-run] [--fill-sha] < JSON "
+    "atomic-edit": "atomic-edit [--dry-run] < JSON "
                    "{files:[{path,expected_sha256,edits:[{old_string,"
                    "new_string,expected_replacements?}]}]} or bare "
                    "files array; hash-guarded multi-file edit, "
                    "existing text files only.\n"
-                   "  A missing expected_sha256 is refused; get it with\n"
-                   "  vm read --sha, or pass --fill-sha to fill it from\n"
-                   "  the file's current disk content (filled hashes\n"
-                   "  print on stderr before sending). --fill-sha\n"
-                   "  guards only from that moment on, not from when\n"
-                   "  you read the file; it never replaces a given hash.",
+                   "  Every file needs expected_sha256 from when you\n"
+                   "  read it: get it with vm read --sha PATH. A missing\n"
+                   "  or malformed hash (or malformed entry) is refused\n"
+                   "  locally, exit 2, naming each files[i] PATH;\n"
+                   "  nothing is sent. No flag fills the hash from\n"
+                   "  current disk content: that would guard only from\n"
+                   "  send time, not from when you read the file.",
     "code-search": "code-search <words...> [-g GLOB] [-n N] [--lines N]  ranked "
                    "multi-word lookup (code_search) in the git "
                    "repository at the cwd/@repo; words are ranked, "
@@ -381,12 +395,29 @@ def _unknown_tool_msg(host, cmd, tools=None):
 # The MCP SDK validates arguments before our handler runs, so a
 # schema hint has to come from the CLI: tools/list is fetched on
 # demand (vm tools NAME, or once after a validation failure) and
-# never on a successful call. The teaching lookup is time-bounded
-# (REVIEW-PLAN M3): if it fails or takes too long, the original
-# error prints alone.
-TEACH_TIMEOUT_SECONDS = 10
+# never on a successful call. The teaching lookup gets one 5s
+# deadline in total, across every nextCursor page (PLAN F4b/M3):
+# if it fails or is late, the original error prints alone.
+# Placement: call() only raises ArgumentError; the field list is
+# added in exactly two places -- the top-level handler in main()
+# and do_batch. A shortcut that catches ToolError and prints its
+# own message (git diff pre-T4) or an internal probe that swallows
+# it (list_processes polling, sibling-host enoent) is therefore
+# never annotated and never pays for a lookup.
+TEACH_TIMEOUT_SECONDS = 5
 _VALIDATION_PREFIXES = ('validating "arguments":',
                         "invalid arguments:")
+
+
+class ArgumentError(ToolError):
+    """A server argument-validation failure, with the tool name
+    and ctx the top-level handler needs to teach from. A ToolError
+    subclass, so shortcuts catching ToolError keep working."""
+
+    def __init__(self, ctx, tool, text, sc=None):
+        super().__init__(text, sc)
+        self.ctx = ctx
+        self.tool = tool
 
 
 def _is_validation_error(text):
@@ -397,19 +428,32 @@ def _is_validation_error(text):
 
 
 def _list_tools(ctx, timeout=None):
-    """All tools from tools/list, following nextCursor."""
+    """All tools from tools/list, following nextCursor. With a
+    timeout it is ONE deadline for the whole listing: each page
+    gets only the remaining budget, so N pages cannot multiply
+    the bound. Without one (vm tools), each page gets the usual
+    list timeout."""
     tools = []
     cursor = None
     seen_cursors = set()
+    deadline = (time.monotonic() + timeout
+                if timeout is not None else None)
     for _page in range(100):
         argv = [sys.executable, client_path(ctx.host), "list-tools"]
         if cursor:
             argv += ["--cursor", cursor]
+        if deadline is not None:
+            page_timeout = deadline - time.monotonic()
+            if page_timeout <= 0:
+                raise ToolError(
+                    "client timed out listing tools; outcome "
+                    "unknown, not replayed")
+        else:
+            page_timeout = mcp_lib.cli_list_timeout()
         try:
             proc = subprocess.run(
                 argv, capture_output=True, text=True,
-                timeout=timeout if timeout is not None
-                else mcp_lib.cli_list_timeout())
+                timeout=page_timeout)
         except subprocess.TimeoutExpired:
             raise ToolError(
                 "client timed out listing tools; outcome unknown, "
@@ -442,39 +486,70 @@ def _list_tools(ctx, timeout=None):
     raise ToolError("list-tools: too many pages")
 
 
+_SCHEMA_DEPTH_LIMIT = 24
+
+
+def _is_number(value):
+    return (isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value))
+
+
+def _is_count(value):
+    return (isinstance(value, int)
+            and not isinstance(value, bool) and value >= 0)
+
+
 def _schema_fields(schema):
     """[(name, subschema, required)] for an object schema, required
     fields first (in required order), then the rest alphabetically.
-    _ack is a server-internal field and is never shown."""
+    _ack is a server-internal field and is never shown. Malformed
+    pieces (required not a list, non-dict subschemas) are ignored,
+    never a crash: schemas come from the server, and rendering
+    one must not replace the error the user needed (F4/M3)."""
     if not isinstance(schema, dict):
         return []
     props = schema.get("properties")
     if not isinstance(props, dict):
         return []
-    required = [r for r in schema.get("required") or []
-                if isinstance(r, str) and r in props]
+    raw_required = schema.get("required")
+    required = []
+    if isinstance(raw_required, list):
+        for name in raw_required:
+            if (isinstance(name, str) and name in props
+                    and name not in required):
+                required.append(name)
     ordered = required + sorted(set(props) - set(required))
     return [(name, props[name] if isinstance(props[name], dict)
              else {}, name in required)
             for name in ordered if name != "_ack"]
 
 
-def _type_label(schema, summary=False):
+def _type_label(schema, summary=False, depth=0):
     """Compact type for one field: string, integer 0..30000,
-    string (one of: a|b), string[1..32], object<string>, ..."""
-    if not isinstance(schema, dict) or not schema:
+    string (one of: a|b), string[1..32], map string->string, ...
+    Guarded: malformed bounds (minimum: "x") and deep nesting
+    degrade to a plainer label, never raise."""
+    if not isinstance(schema, dict) or not schema \
+            or depth > _SCHEMA_DEPTH_LIMIT:
         return "any"
     for key in ("anyOf", "oneOf"):
         subs = schema.get(key)
         if isinstance(subs, list) and subs:
-            return " | ".join(_type_label(s, summary) for s in subs
+            return " | ".join(_type_label(s, summary, depth + 1)
+                              for s in subs
                               if isinstance(s, dict)) or "any"
     if isinstance(schema.get("allOf"), list) and schema["allOf"]:
-        return _type_label(schema["allOf"][0], summary)
+        first = schema["allOf"][0]
+        return _type_label(first, summary, depth + 1) \
+            if isinstance(first, dict) else "any"
     enum = schema.get("enum")
+    if not isinstance(enum, list) or not enum:
+        enum = None
     typ = schema.get("type")
     if isinstance(typ, list):
-        label = "|".join(str(t) for t in typ)
+        label = "|".join(t for t in typ if isinstance(t, str)) \
+            or "any"
     elif isinstance(typ, str):
         label = typ
     elif "properties" in schema:
@@ -487,33 +562,46 @@ def _type_label(schema, summary=False):
         label = "any"
     if label == "array":
         items = schema.get("items")
-        inner = _type_label(items, summary) \
+        inner = _type_label(items, summary, depth + 1) \
             if isinstance(items, dict) else "any"
         if summary:
             return f"{inner}[]"
         lo, hi = schema.get("minItems"), schema.get("maxItems")
+        lo = lo if _is_count(lo) else None
+        hi = hi if _is_count(hi) else None
         if lo is None and hi is None:
             return f"{inner}[]"
         return (f"{inner}[{'' if lo is None else lo}.."
                 f"{'' if hi is None else hi}]")
     if label == "object":
+        props = schema.get("properties")
         addl = schema.get("additionalProperties")
-        if isinstance(addl, dict) and addl:
-            return f"object<{_type_label(addl, summary)}>"
+        if not (isinstance(props, dict) and props):
+            # A typed map (exec env): PLAN F4a spelling.
+            if isinstance(addl, dict) and addl:
+                return ("map string->"
+                        + _type_label(addl, summary, depth + 1))
+            if addl is True:
+                return "map string->any"
         return "object"
     notes = []
     if enum:
-        notes.append("one of: " + "|".join(
-            v if isinstance(v, str) else json.dumps(v)
-            for v in enum))
+        try:
+            notes.append("one of: " + "|".join(
+                v if isinstance(v, str) else json.dumps(v)
+                for v in enum))
+        except (TypeError, ValueError):
+            pass
     if label in ("integer", "number"):
         lo = schema.get("minimum")
         hi = schema.get("maximum")
         excl_lo = schema.get("exclusiveMinimum")
         excl_hi = schema.get("exclusiveMaximum")
-        if isinstance(excl_lo, (int, float)):
+        lo = lo if _is_number(lo) else None
+        hi = hi if _is_number(hi) else None
+        if _is_number(excl_lo):
             notes.append(f">{excl_lo:g}")
-        if isinstance(excl_hi, (int, float)):
+        if _is_number(excl_hi):
             notes.append(f"<{excl_hi:g}")
         if lo is not None and hi is not None:
             return f"{label} {lo:g}..{hi:g}" + (
@@ -523,36 +611,45 @@ def _type_label(schema, summary=False):
         if hi is not None:
             notes.append(f"<={hi:g}")
     if label == "string":
-        if schema.get("minLength") is not None:
+        if _is_count(schema.get("minLength")):
             notes.append(f"min {schema['minLength']} chars")
-        if schema.get("maxLength") is not None:
+        if _is_count(schema.get("maxLength")):
             notes.append(f"max {schema['maxLength']} chars")
-        if schema.get("pattern"):
+        if isinstance(schema.get("pattern"), str) \
+                and schema["pattern"]:
             notes.append(f"pattern {schema['pattern']}")
-        if schema.get("format"):
+        if isinstance(schema.get("format"), str) \
+                and schema["format"]:
             notes.append(f"format {schema['format']}")
     if notes:
         label += f" ({'; '.join(notes)})"
     return label
 
 
-def _child_fields(schema):
+def _child_fields(schema, depth=0):
     """Nested fields to render under a field: object properties, or
-    the properties of array items / the first anyOf branch that has
-    them (atomic_edit files[].edits[] is the shape agents get
-    wrong, REVIEW-PLAN M3)."""
-    if not isinstance(schema, dict):
+    the properties of array items, map values, or the first anyOf
+    branch that has them (atomic_edit files[].edits[] is the shape
+    agents get wrong, REVIEW-PLAN M3). Depth-capped."""
+    if not isinstance(schema, dict) \
+            or depth > _SCHEMA_DEPTH_LIMIT:
         return []
     fields = _schema_fields(schema)
     if fields:
         return fields
     items = schema.get("items")
     if isinstance(items, dict):
-        return _child_fields(items)
+        return _child_fields(items, depth + 1)
+    addl = schema.get("additionalProperties")
+    if isinstance(addl, dict) and addl:
+        return _child_fields(addl, depth + 1)
     for key in ("anyOf", "oneOf", "allOf"):
-        for sub in schema.get(key) or []:
+        subs = schema.get(key)
+        if not isinstance(subs, list):
+            continue
+        for sub in subs:
             if isinstance(sub, dict):
-                fields = _child_fields(sub)
+                fields = _child_fields(sub, depth + 1)
                 if fields:
                     return fields
     return []
@@ -567,59 +664,472 @@ def _field_lines(name, schema, required, depth=0):
     if isinstance(desc, str) and desc.strip():
         line += " — " + " ".join(desc.split())
     lines = [line]
-    for child_name, child_schema, child_required in \
-            _child_fields(schema):
+    children = _child_fields(schema, depth)
+    if depth >= _SCHEMA_DEPTH_LIMIT:
+        if children:
+            lines.append(indent + "  ... (nested schema truncated)")
+        return lines
+    for child_name, child_schema, child_required in children:
         lines.extend(_field_lines(child_name, child_schema,
                                   child_required, depth + 1))
     return lines
 
 
-def _example_value(schema):
-    """A correctly-typed placeholder for one schema, built from
-    required fields only, so the example is never invalid for a
-    missing field and never invents optional ones (M3)."""
-    if not isinstance(schema, dict) or not schema:
-        return "..."
+_FORMAT_EXAMPLES = {
+    "date-time": "2026-01-01T00:00:00Z",
+    "date": "2026-01-01",
+    "time": "00:00:00Z",
+    "email": "user@example.com",
+    "uri": "https://example.com/",
+    "url": "https://example.com/",
+    "uuid": "00000000-0000-4000-8000-000000000000",
+    "ipv4": "127.0.0.1",
+    "ipv6": "::1",
+    "hostname": "example.com",
+}
+_FORMAT_RES = {
+    "date-time": r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}",
+    "date": r"^\d{4}-\d{2}-\d{2}$",
+    "time": r"^\d{2}:\d{2}:\d{2}",
+    "email": r"^[^@\s]+@[^@\s]+\.[^@\s]+$",
+    "uri": r"^[a-zA-Z][a-zA-Z0-9+.-]*://\S+$",
+    "url": r"^[a-zA-Z][a-zA-Z0-9+.-]*://\S+$",
+    "uuid": (r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+             r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"),
+    "ipv4": r"^\d{1,3}(\.\d{1,3}){3}$",
+    "ipv6": r"^[0-9a-fA-F:]+$",
+    "hostname": r"^[a-zA-Z0-9.-]+$",
+}
+
+
+def _valid_against(value, schema, depth=0):
+    """Small JSON-Schema check used only to pick an example that
+    actually satisfies its own schema (required fields, types,
+    bounds, lengths, pattern, items, enum/const, combinators).
+    Unknown keywords are ignored; malformed schema pieces never
+    raise. This is not a general validator."""
+    if not isinstance(schema, dict) or not schema \
+            or depth > _SCHEMA_DEPTH_LIMIT:
+        return True
+    if "const" in schema and value != schema["const"]:
+        return False
     enum = schema.get("enum")
-    if isinstance(enum, list) and enum:
-        return enum[0]
+    if isinstance(enum, list) and enum and value not in enum:
+        return False
     for key in ("anyOf", "oneOf", "allOf"):
         subs = schema.get(key)
+        if not isinstance(subs, list) or not subs:
+            continue
+        hits = [_valid_against(value, sub, depth + 1)
+                for sub in subs if isinstance(sub, dict)]
+        if key == "anyOf" and hits and not any(hits):
+            return False
+        if key == "oneOf" and hits and sum(hits) != 1:
+            return False
+        if key == "allOf" and hits and not all(hits):
+            return False
+    if isinstance(schema.get("not"), dict) and _valid_against(
+            value, schema["not"], depth + 1):
+        return False
+    typ = schema.get("type")
+    types = typ if isinstance(typ, list) else [typ]
+    types = [t for t in types if isinstance(t, str)]
+
+    def type_ok(name):
+        if name == "string":
+            return isinstance(value, str)
+        if name == "integer":
+            return ((isinstance(value, int)
+                     and not isinstance(value, bool))
+                    or (isinstance(value, float)
+                        and value.is_integer()))
+        if name == "number":
+            return _is_number(value)
+        if name == "boolean":
+            return isinstance(value, bool)
+        if name == "object":
+            return isinstance(value, dict)
+        if name == "array":
+            return isinstance(value, list)
+        if name == "null":
+            return value is None
+        return True
+
+    if types and not any(type_ok(t) for t in types):
+        return False
+    if _is_number(value):
+        lo, hi = schema.get("minimum"), schema.get("maximum")
+        excl_lo = schema.get("exclusiveMinimum")
+        excl_hi = schema.get("exclusiveMaximum")
+        if _is_number(lo) and value < lo:
+            return False
+        if _is_number(hi) and value > hi:
+            return False
+        if _is_number(excl_lo) and value <= excl_lo:
+            return False
+        if _is_number(excl_hi) and value >= excl_hi:
+            return False
+        multiple = schema.get("multipleOf")
+        if _is_number(multiple) and multiple:
+            quotient = value / multiple
+            if abs(quotient - round(quotient)) > 1e-9:
+                return False
+    if isinstance(value, str):
+        if _is_count(schema.get("minLength")) \
+                and len(value) < schema["minLength"]:
+            return False
+        if _is_count(schema.get("maxLength")) \
+                and len(value) > schema["maxLength"]:
+            return False
+        pattern = schema.get("pattern")
+        if isinstance(pattern, str) and pattern:
+            try:
+                if not re.search(pattern, value):
+                    return False
+            except re.error:
+                pass
+        fmt = schema.get("format")
+        if isinstance(fmt, str) and fmt in _FORMAT_RES \
+                and not re.search(_FORMAT_RES[fmt], value):
+            return False
+    if isinstance(value, list):
+        if _is_count(schema.get("minItems")) \
+                and len(value) < schema["minItems"]:
+            return False
+        if _is_count(schema.get("maxItems")) \
+                and len(value) > schema["maxItems"]:
+            return False
+        if schema.get("uniqueItems") is True:
+            seen = [json.dumps(v, sort_keys=True, default=str)
+                    for v in value]
+            if len(set(seen)) != len(seen):
+                return False
+        items = schema.get("items")
+        if isinstance(items, dict):
+            if not all(_valid_against(v, items, depth + 1)
+                       for v in value):
+                return False
+        prefix = schema.get("prefixItems")
+        if isinstance(prefix, list):
+            for item_value, item_schema in zip(value, prefix):
+                if isinstance(item_schema, dict) and not \
+                        _valid_against(item_value, item_schema,
+                                       depth + 1):
+                    return False
+    if isinstance(value, dict):
+        if _is_count(schema.get("minProperties")) \
+                and len(value) < schema["minProperties"]:
+            return False
+        if _is_count(schema.get("maxProperties")) \
+                and len(value) > schema["maxProperties"]:
+            return False
+        props = schema.get("properties")
+        props = props if isinstance(props, dict) else {}
+        required = schema.get("required")
+        if isinstance(required, list):
+            for name in required:
+                if isinstance(name, str) and name != "_ack" \
+                        and name not in value:
+                    return False
+        addl = schema.get("additionalProperties")
+        names_schema = schema.get("propertyNames")
+        for name, item_value in value.items():
+            if isinstance(names_schema, dict) and not \
+                    _valid_against(name, names_schema, depth + 1):
+                return False
+            if name in props:
+                if isinstance(props[name], dict) and not \
+                        _valid_against(item_value, props[name],
+                                       depth + 1):
+                    return False
+            elif addl is False:
+                return False
+            elif isinstance(addl, dict) and not _valid_against(
+                    item_value, addl, depth + 1):
+                return False
+    return True
+
+
+def _pattern_example(pattern, min_len, max_len):
+    """A string matching pattern within the length bounds, from
+    a candidate set covering the common shapes (classes, hex,
+    digits, anchored literals); None if none fits."""
+    lengths = {1, 2, 3, 4, 8, 16, 32, 64}
+    if min_len:
+        lengths.add(min_len)
+    for found in re.findall(r"\{(\d+)", pattern):
+        lengths.add(int(found))
+    literal = pattern.strip("^$")
+    literal = re.sub(r"\\(.)", r"\1", literal)
+    candidates = [literal] if literal and not re.search(
+        r"[\[\]()*+?{}|]", literal) else []
+    for length in sorted(lengths):
+        if length < 1:
+            continue
+        templates = ["." * length, "a" * length, "A" * length,
+                     "0" * length, "_" * length,
+                     ("a0" * length)[:length],
+                     ("abcdef0123456789" * length)[:length],
+                     "A" + "a" * (length - 1),
+                     "a" + "0" * (length - 1),
+                     "a" + "a0_" * length]
+        candidates.extend(t[:length] for t in templates)
+    for candidate in candidates:
+        if min_len and len(candidate) < min_len:
+            candidate = candidate + candidate[-1:] * (
+                min_len - len(candidate))
+        if max_len is not None and len(candidate) > max_len:
+            continue
+        try:
+            if re.search(pattern, candidate):
+                return candidate
+        except re.error:
+            return None
+    return None
+
+
+def _string_example(schema):
+    min_len = schema.get("minLength")
+    min_len = min_len if _is_count(min_len) else 0
+    max_len = schema.get("maxLength")
+    max_len = max_len if _is_count(max_len) else None
+    fmt = schema.get("format")
+    if isinstance(fmt, str) and fmt in _FORMAT_EXAMPLES:
+        value = _FORMAT_EXAMPLES[fmt]
+        if len(value) < min_len:
+            # Pad the part that can grow without breaking format.
+            pad = min_len - len(value)
+            if fmt == "email":
+                value = "u" * (pad + 1) + value[1:]
+            elif fmt in ("uri", "url"):
+                value = value + "a" * pad
+            elif fmt == "hostname":
+                value = "a" * pad + value
+        if max_len is None or len(value) <= max_len:
+            pattern = schema.get("pattern")
+            if not isinstance(pattern, str) or not pattern \
+                    or _valid_against(value, schema):
+                return value
+    pattern = schema.get("pattern")
+    if isinstance(pattern, str) and pattern:
+        value = _pattern_example(pattern, min_len, max_len)
+        if value is not None:
+            return value
+    value = "..."
+    if len(value) < min_len:
+        value = "." * min_len
+    if max_len is not None and len(value) > max_len:
+        value = value[:max_len]
+    return value
+
+
+def _number_example(schema, integer):
+    lo, hi = schema.get("minimum"), schema.get("maximum")
+    excl_lo = schema.get("exclusiveMinimum")
+    excl_hi = schema.get("exclusiveMaximum")
+    lo = lo if _is_number(lo) else None
+    hi = hi if _is_number(hi) else None
+    excl_lo = excl_lo if _is_number(excl_lo) else None
+    excl_hi = excl_hi if _is_number(excl_hi) else None
+    if lo is not None:
+        value = lo
+    elif excl_lo is not None:
+        value = excl_lo + 1
+    else:
+        value = 1
+    if integer:
+        value = math.ceil(value)
+        if excl_lo is not None and value <= excl_lo:
+            value = math.floor(excl_lo) + 1
+        if hi is not None and value > hi:
+            value = math.floor(hi)
+        if excl_hi is not None and value >= excl_hi:
+            value = math.ceil(excl_hi) - 1
+    else:
+        if excl_lo is not None and value <= excl_lo:
+            value = math.nextafter(excl_lo, math.inf)
+        if hi is not None and value > hi:
+            value = hi
+        if excl_hi is not None and value >= excl_hi:
+            value = math.nextafter(excl_hi, -math.inf)
+    multiple = schema.get("multipleOf")
+    if _is_number(multiple) and multiple:
+        candidates = [math.ceil(value / multiple) * multiple,
+                      math.floor(value / multiple) * multiple]
+        for candidate in candidates:
+            if integer:
+                candidate = int(round(candidate))
+            if _valid_against(candidate, schema):
+                value = candidate
+                break
+    return int(value) if integer else value
+
+
+def _example_value(schema, depth=0):
+    """A placeholder that satisfies its own schema, built from
+    required fields only (plus minProperties), so the example is
+    never invalid for a missing field and never invents optional
+    ones (PLAN F4a/M3). Bounds, lengths, pattern, enum/const and
+    combinators are honoured via _valid_against; malformed or
+    deep schemas degrade instead of raising."""
+    if not isinstance(schema, dict) or not schema:
+        return "..."
+    if depth > _SCHEMA_DEPTH_LIMIT:
+        return "..."
+    if "const" in schema:
+        return schema["const"]
+    enum = schema.get("enum")
+    if isinstance(enum, list) and enum:
+        for value in enum:
+            if _valid_against(value, schema, depth):
+                return value
+        return enum[0]
+    for key in ("anyOf", "oneOf"):
+        subs = schema.get(key)
         if isinstance(subs, list) and subs:
-            return _example_value(subs[0])
+            fallback = None
+            for sub in subs:
+                if not isinstance(sub, dict):
+                    continue
+                value = _example_value(sub, depth + 1)
+                if fallback is None:
+                    fallback = value
+                if _valid_against(value, schema, depth):
+                    return value
+            if fallback is not None:
+                return fallback
+    subs = schema.get("allOf")
+    if isinstance(subs, list) and subs:
+        merged = {}
+        fallback = None
+        for sub in subs:
+            if not isinstance(sub, dict):
+                continue
+            value = _example_value(sub, depth + 1)
+            if fallback is None:
+                fallback = value
+            if isinstance(value, dict):
+                merged.update(value)
+        if merged and _valid_against(merged, schema, depth):
+            return merged
+        if fallback is not None and _valid_against(
+                fallback, schema, depth):
+            return fallback
+        if merged:
+            return merged
+        if fallback is not None:
+            return fallback
     typ = schema.get("type")
     if isinstance(typ, list):
-        typ = next((t for t in typ if t != "null"), "string")
+        types = [t for t in typ if isinstance(t, str)]
+        ordered = [t for t in types if t != "null"] + \
+            [t for t in types if t == "null"]
+        for name in ordered:
+            value = _example_value({**schema, "type": name},
+                                   depth + 1)
+            if _valid_against(value, schema, depth):
+                return value
+        typ = ordered[0] if ordered else None
     if typ == "array" or (typ is None and "items" in schema):
         items = schema.get("items")
-        count = schema.get("minItems")
-        count = count if isinstance(count, int) and count > 1 else 1
-        return [_example_value(items) for _ in range(count)]
-    if typ == "object" or (typ is None and "properties" in schema):
+        items = items if isinstance(items, dict) else {}
+        min_items = schema.get("minItems")
+        max_items = schema.get("maxItems")
+        count = min_items if _is_count(min_items) else 1
+        count = max(count, 1) if not _is_count(min_items) \
+            else count
+        if _is_count(max_items):
+            count = min(count, max_items)
+        # Guarded rendering: a huge minItems must not produce a
+        # huge example line.
+        count = min(count, 1000)
+        values = []
+        for index in range(count):
+            value = _example_value(items, depth + 1)
+            if schema.get("uniqueItems") is True and index:
+                candidates = []
+                if isinstance(value, bool):
+                    candidates = [not value]
+                elif isinstance(value, str):
+                    candidates = [value + str(index),
+                                  value[:-1] + str(index % 10)
+                                  if value else str(index)]
+                elif _is_number(value):
+                    candidates = [value + index, value - index]
+                for candidate in candidates:
+                    if candidate not in values and _valid_against(
+                            candidate, items, depth + 1):
+                        value = candidate
+                        break
+            values.append(value)
+        return values
+    if typ == "object" or (typ is None and (
+            "properties" in schema
+            or "additionalProperties" in schema)):
         fields = _schema_fields(schema)
-        if fields:
-            return {name: _example_value(sub)
-                    for name, sub, req in fields if req}
+        value = {name: _example_value(sub, depth + 1)
+                 for name, sub, req in fields if req}
+        min_props = schema.get("minProperties")
+        min_props = min_props if _is_count(min_props) else 0
+        max_props = schema.get("maxProperties")
+        max_props = max_props if _is_count(max_props) else None
+        for name, sub, req in fields:
+            if len(value) >= min_props:
+                break
+            if not req and name not in value:
+                value[name] = _example_value(sub, depth + 1)
         addl = schema.get("additionalProperties")
-        if isinstance(addl, dict) and addl:
-            return {"...": _example_value(addl)}
-        return {}
+        want_map = (not fields and isinstance(addl, dict)
+                    and bool(addl))
+        if want_map and not value and max_props != 0:
+            min_props = max(min_props, 1)
+        names_schema = schema.get("propertyNames")
+        index = 0
+        while len(value) < min_props and (
+                max_props is None or len(value) < max_props):
+            if isinstance(addl, dict) and addl:
+                item_schema = addl
+            elif addl is True:
+                item_schema = {}
+            else:
+                break
+            if isinstance(names_schema, dict):
+                key = _example_value(names_schema, depth + 1)
+                if not isinstance(key, str):
+                    key = "..."
+            else:
+                key = "..." if index == 0 else f"...{index + 1}"
+            if key in value:
+                key = f"{key}{index + 1}"
+                if key in value:
+                    break
+            value[key] = _example_value(item_schema, depth + 1)
+            index += 1
+        return value
     if typ in ("integer", "number"):
-        lo = schema.get("minimum")
-        value = lo if isinstance(lo, (int, float)) else 1
-        hi = schema.get("maximum")
-        if isinstance(hi, (int, float)) and value > hi:
-            value = hi
-        return int(value) if typ == "integer" else value
+        return _number_example(schema, typ == "integer")
     if typ == "boolean":
         return False
+    if typ == "null":
+        return None
+    if typ == "string" or typ is None:
+        return _string_example(schema)
     return "..."
+
+
+_ABBREVIATIONS = {"e.g", "i.e", "etc", "vs", "approx", "fig",
+                  "no", "mr", "mrs", "ms", "dr", "st"}
 
 
 def _first_sentence(text):
     text = " ".join(str(text or "").split())
-    head, sep, _rest = text.partition(". ")
-    return head + "." if sep else text
+    for match in re.finditer(r"[.!?]\s+(?=[A-Z0-9\"'])", text):
+        head = text[:match.start()]
+        last_word = head.rsplit(" ", 1)[-1].strip("(\"'").lower()
+        if last_word in _ABBREVIATIONS:
+            continue
+        return head + text[match.start()]
+    return text
 
 
 def _tool_schema_text(ctx, tool, allowed=None):
@@ -629,18 +1139,23 @@ def _tool_schema_text(ctx, tool, allowed=None):
     sentence = _first_sentence(tool.get("description"))
     lines = [f"{name}: {sentence}" if sentence else f"{name}:"]
     if allowed is not None and name not in allowed:
-        lines.append("  (not in this connector's allowlist; "
-                     "calls will be refused)")
-    fields = _schema_fields(schema)
-    if fields:
-        for field_name, field_schema, required in fields:
-            lines.extend(_field_lines(field_name, field_schema,
-                                      required))
-    else:
-        lines.append("  (no arguments)")
-    example = _example_value(schema)
-    lines.append(f"  example: {ctx.host} {name} "
-                 f"'{json.dumps(example, ensure_ascii=False)}'")
+        lines.append("  (not allowed by this connector)")
+    try:
+        fields = _schema_fields(schema)
+        if fields:
+            for field_name, field_schema, required in fields:
+                lines.extend(_field_lines(field_name, field_schema,
+                                          required))
+        else:
+            lines.append("  (no arguments)")
+        example = _example_value(schema)
+        lines.append(f"  example: {ctx.host} {name} "
+                     f"'{json.dumps(example, ensure_ascii=False)}'")
+    except Exception:
+        # Guarded rendering: a malformed/deep server schema gets
+        # a pointer to the raw form, never a traceback.
+        lines.append(f"  (schema could not be rendered; "
+                     f"use {ctx.host} tools {name} --json)")
     return "\n".join(lines)
 
 
@@ -659,8 +1174,10 @@ def _expected_line(ctx, name, schema):
 
 def teach_lines(ctx, names):
     """{tool: expected-line} for validation failures, from ONE
-    bounded tools/list lookup per invocation (cached on ctx; a
-    failed lookup is cached too and teaches nothing)."""
+    tools/list lookup per invocation under one 5s deadline
+    (cached on ctx; a failed lookup is cached too and teaches
+    nothing). Never raises: any lookup or rendering failure
+    teaches nothing, so the original error prints alone."""
     cache = getattr(ctx, "_tool_schemas", None)
     if cache is None:
         try:
@@ -674,12 +1191,15 @@ def teach_lines(ctx, names):
             pass
     out = {}
     for name in names:
-        tool = cache.get(name)
-        if tool is not None:
-            schema = tool.get("inputSchema")
-            out[name] = _expected_line(
-                ctx, name,
-                schema if isinstance(schema, dict) else {})
+        try:
+            tool = cache.get(name)
+            if tool is not None:
+                schema = tool.get("inputSchema")
+                out[name] = _expected_line(
+                    ctx, name,
+                    schema if isinstance(schema, dict) else {})
+        except Exception:
+            continue
     return out
 
 
@@ -690,11 +1210,15 @@ def _maybe_local_cwd_hint(ctx):
         print(f"[{ctx.label}] hint: {hint}", file=sys.stderr)
 
 
-def call(ctx, tool, args, timeout=None, teach=True):
+def call(ctx, tool, args, timeout=None):
     """Return (structuredContent, content); ToolError on isError.
-    teach=False suppresses the teaching-error lookup for a caller
-    that owns the message for a known old-server rejection (git
-    diff REF pre-T4), so it is not double-annotated (M3)."""
+    An argument-validation failure raises ArgumentError (a
+    ToolError with the tool name); call() itself never annotates
+    and never looks up tools/list. Only the top-level handler in
+    main() and do_batch add the expected-fields line, so a
+    shortcut that catches ToolError and prints its own message,
+    or an internal probe that swallows it, pays no lookup and
+    gets no annotation (PLAN F4b)."""
     args = dict(args)
     if tool in CWD_TOOLS and ctx.target.cwd and "cwd" not in args:
         args["cwd"] = ctx.target.cwd
@@ -724,14 +1248,9 @@ def call(ctx, tool, args, timeout=None, teach=True):
                  if isinstance(c, dict) and c.get("type") == "text"]
         _maybe_local_cwd_hint(ctx)
         text = "\n".join(t for t in texts if t) or f"{tool} error"
-        if teach and _is_validation_error(text):
-            # Teaching error (F4b): append the expected fields.
-            # Success and non-validation errors never pay for the
-            # tools/list lookup; a failed lookup leaves the
-            # original error untouched.
-            taught = teach_lines(ctx, [tool]).get(tool)
-            if taught:
-                text += "\n" + taught
+        if _is_validation_error(text):
+            raise ArgumentError(
+                ctx, tool, text, result.get("structuredContent"))
         raise ToolError(text,
                         result.get("structuredContent"))
     sc = result.get("structuredContent")
@@ -1140,17 +1659,20 @@ def do_attach(ctx, rest):
 
 
 def render_read_entries(ctx, entries, start=1, line_numbers=False,
-                        headers=None, show_all=False, show_sha=False):
+                        headers=None, show_all=False, show_sha=False,
+                        sha_paths=None):
     # Shared format with batch read (mcp_shortcuts.read_entries_text):
     # content only, == path headers for several entries, directory
     # listings cut at 200 unless --all. Errors/truncation go to
     # stderr here; status is 1 on any error, else 3 on truncation
-    # or a cut listing, else 0. --sha adds one [sha256 ...] stderr
-    # line per entry after the content; a missing hash is status 1.
+    # or a cut listing, else 0. --sha adds one [sha256 ...] /
+    # [no sha256 ...] stderr line per requested file, in argument
+    # order, after the content; a missing hash is status 1.
     text, status, stderr_text, errors = \
         mcp_shortcuts.read_entries_text(
             entries, start=start, line_numbers=line_numbers,
-            headers=headers, show_all=show_all, show_sha=show_sha)
+            headers=headers, show_all=show_all, show_sha=show_sha,
+            sha_paths=sha_paths)
     sys.stdout.write(text)
     sys.stderr.write(stderr_text)
     for path, error in errors:
@@ -1258,107 +1780,90 @@ def do_patch(ctx, rest):
     return 0
 
 
-def _fill_atomic_sha(ctx, args, files):
-    """Fill missing expected_sha256 values from current disk
-    content (F4d/B4). Only files with no hash are read (read,
-    end_line 1, 16 paths per call, the read tool's cap); a given
-    hash is never replaced. Every filled path+hash prints on
-    stderr before the atomic_edit call is sent, because the guard
-    then starts at fill time, not when the agent read the file.
-    Any file whose hash cannot be obtained (missing, directory,
-    special, binary, over 16 MiB, error entry) refuses the whole
-    edit: ToolError, exit 1, atomic_edit never sent. A symlink
-    reads as its target here; atomic_edit itself refuses final
-    symlinks, so that still writes nothing."""
-    missing = []
-    seen_paths = set()
+def _atomic_edit_problems(ctx, files):
+    """Local validation for atomic-edit, before anything is sent
+    (PLAN F4d, section 11 B4): every entry must name a path, carry
+    a usable expected_sha256 from when the caller read the file,
+    and carry well-formed edits. There is deliberately no way to
+    fill the hash from current disk content -- that would guard
+    only from send time, not from when the file was read, and
+    printing the filled hash would document the hole, not close
+    it. Returns one named problem per defect."""
+    if not files:
+        return ["files: must be a non-empty array of "
+                "{path, expected_sha256, edits}"]
+    problems = []
     for idx, entry in enumerate(files):
-        if not isinstance(entry, dict) \
-                or not isinstance(entry.get("path"), str) \
-                or not entry["path"]:
-            raise ToolError(
-                f"atomic-edit --fill-sha: files[{idx}] needs a "
-                "path string; nothing sent")
-        if entry["path"] in seen_paths:
-            raise ToolError(
-                f"atomic-edit --fill-sha: {entry['path']} appears "
-                "more than once; duplicate paths are refused, "
-                "merge its edits into one entry; nothing sent")
-        seen_paths.add(entry["path"])
-        given = entry.get("expected_sha256")
-        if given is None or given == "":
-            missing.append(entry)
-        elif not isinstance(given, str):
-            raise ToolError(
-                f"atomic-edit --fill-sha: {entry['path']} "
-                "expected_sha256 must be a string; nothing sent")
-    if not missing:
-        return
-    filled = []
-    for start in range(0, len(missing), 16):
-        chunk = missing[start:start + 16]
-        read_args = {"paths": [e["path"] for e in chunk],
-                     "end_line": 1, "max_bytes": 1048576}
-        if isinstance(args.get("cwd"), str):
-            # Hash the same files atomic_edit will resolve.
-            read_args["cwd"] = args["cwd"]
-        try:
-            sc, _ = call(ctx, "read", read_args)
-        except ToolError as err:
-            # A one-path read reports a missing file as a whole-call
-            # error, not a per-entry one.
-            raise ToolError(
-                "atomic-edit --fill-sha: cannot hash "
-                + ", ".join(e["path"] for e in chunk)
-                + f": {err.text}; nothing sent") from None
-        entries = sc.get("entries")
-        if not isinstance(entries, list) \
-                or len(entries) != len(chunk):
-            raise ToolError(
-                "atomic-edit --fill-sha: read returned "
-                f"{len(entries) if isinstance(entries, list) else 'no'}"
-                f" entries for {len(chunk)} paths; nothing sent")
-        for entry, read_entry in zip(chunk, entries):
-            sha = read_entry.get("sha256") \
-                if isinstance(read_entry, dict) else None
-            problem = None
-            if not isinstance(read_entry, dict):
-                problem = "unexpected read entry"
-            elif read_entry.get("error"):
-                problem = str(read_entry["error"])
-            elif read_entry.get("binary"):
-                problem = "binary file; atomic_edit is text only"
-            elif read_entry.get("type") in ("directory", "special"):
-                problem = f"{read_entry['type']} has no sha256"
-            elif not (isinstance(sha, str)
-                      and re.fullmatch(r"[0-9a-f]{64}", sha)):
-                problem = ("no sha256 returned (over 16 MiB or "
-                           "read budget exhausted)")
-            if problem:
-                raise ToolError(
-                    f"atomic-edit --fill-sha: cannot hash "
-                    f"{entry['path']}: {problem}; nothing sent")
-            filled.append((entry, sha))
-    for entry, sha in filled:
-        entry["expected_sha256"] = sha
-    print(f"[fill-sha] filled {len(filled)} expected_sha256 from "
-          "current disk content; the guard starts now, not from "
-          "when you read the files", file=sys.stderr)
-    for entry, sha in filled:
-        print(f"[fill-sha sha256 {sha} {entry['path']}]",
-              file=sys.stderr)
+        where = f"files[{idx}]"
+        if not isinstance(entry, dict):
+            problems.append(
+                f"{where}: entry must be an object with path, "
+                "expected_sha256 and edits; "
+                "expected_sha256 missing")
+            continue
+        path = entry.get("path")
+        path_ok = isinstance(path, str) and bool(path)
+        label = f"{where} {path}" if path_ok else where
+        if not path_ok:
+            problems.append(
+                f"{where}: path missing or not a non-empty "
+                "string; expected_sha256 cannot be checked "
+                "without it")
+        remedy = (f"; get it with: {ctx.host} read --sha {path}"
+                  if path_ok else "")
+        sha = entry.get("expected_sha256")
+        if sha is None or sha == "":
+            problems.append(
+                f"{label}: expected_sha256 missing{remedy}")
+        elif not isinstance(sha, str) or not re.fullmatch(
+                r"[0-9a-fA-F]{64}", sha):
+            problems.append(
+                f"{label}: expected_sha256 must be 64 "
+                f"hexadecimal characters{remedy}")
+        edits = entry.get("edits")
+        if not isinstance(edits, list) or not edits:
+            problems.append(
+                f"{label}: edits must be a non-empty array")
+            continue
+        for edit_idx, edit in enumerate(edits):
+            edit_where = f"{label} edits[{edit_idx}]"
+            if not isinstance(edit, dict):
+                problems.append(
+                    f"{edit_where}: entry must be an object "
+                    "with old_string and new_string")
+                continue
+            old = edit.get("old_string")
+            new = edit.get("new_string")
+            if not isinstance(old, str) or not old:
+                problems.append(
+                    f"{edit_where}: old_string must be a "
+                    "non-empty string")
+            if not isinstance(new, str):
+                problems.append(
+                    f"{edit_where}: new_string must be a string")
+            if (isinstance(old, str) and "\x00" in old) or \
+                    (isinstance(new, str) and "\x00" in new):
+                problems.append(
+                    f"{edit_where}: old_string/new_string must "
+                    "not contain NUL; atomic_edit is text only")
+            expected = edit.get("expected_replacements")
+            if expected is not None and (
+                    isinstance(expected, bool)
+                    or not isinstance(expected, int)
+                    or not 1 <= expected <= 10000):
+                problems.append(
+                    f"{edit_where}: expected_replacements must "
+                    "be an integer between 1 and 10000")
+    return problems
 
 
 def do_atomic_edit(ctx, rest):
     dry_run = False
-    fill_sha = False
     for tok in rest:
         if tok == "--dry-run":
             dry_run = True
-        elif tok == "--fill-sha":
-            fill_sha = True
         else:
-            die("atomic-edit: [--dry-run] [--fill-sha] < JSON on stdin")
+            die("atomic-edit: [--dry-run] < JSON on stdin")
     raw = sys.stdin.read()
     if not raw.strip():
         die("atomic-edit: empty stdin; pipe the JSON files spec")
@@ -1375,22 +1880,11 @@ def do_atomic_edit(ctx, rest):
             "bare files array")
     if dry_run:
         args["dry_run"] = True
-    if fill_sha:
-        _fill_atomic_sha(ctx, args, args["files"])
-    else:
-        missing = [e["path"] if isinstance(e, dict)
-                   and isinstance(e.get("path"), str) else "?"
-                   for e in args["files"]
-                   if isinstance(e, dict)
-                   and not e.get("expected_sha256")]
-        if missing:
-            raise ToolError(
-                "atomic-edit: missing expected_sha256 for "
-                + ", ".join(missing)
-                + f"; get it with `{ctx.host} read --sha <path>`, "
-                "or pass --fill-sha to fill it from current disk "
-                "content (guards only from that moment on); "
-                "nothing sent")
+    problems = _atomic_edit_problems(ctx, args["files"])
+    if problems:
+        # CliError: exit 2, each defective file named, and the
+        # atomic_edit call is never sent (PLAN F4d).
+        die("atomic-edit: nothing sent\n" + "\n".join(problems))
     sc, _ = call(ctx, "atomic_edit", args)
     for f in sc.get("files", []):
         print(f"{f.get('status')} {f.get('path')} "
@@ -2124,6 +2618,26 @@ def parse_global(argv):
 
 
 def main(argv):
+    """Top-level handler. One of the two places teaching errors
+    are annotated (the other is do_batch): an ArgumentError that
+    reaches here gets the expected-fields line from one bounded
+    tools/list lookup; a failed/late lookup or a rendering
+    failure leaves the original error alone. The __main__ block
+    only prints. Shortcuts/probes that catch ToolError below
+    this point are never annotated (PLAN F4b)."""
+    try:
+        return _main(argv)
+    except ArgumentError as err:
+        try:
+            taught = teach_lines(err.ctx, [err.tool]).get(err.tool)
+        except Exception:
+            taught = None
+        if taught:
+            err.text += "\n" + taught
+        raise
+
+
+def _main(argv):
     host, at_repo, cwd_arg, opts, cmd, rest = parse_global(argv)
     cmd = normalize_cmd(cmd, rest)
     if cmd in KNOWN and (

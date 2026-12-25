@@ -700,7 +700,8 @@ def _sha_line(entry):
     computed from the same descriptor as the content, or why there
     is none. A directory, special file, error entry, budget-exhausted
     entry or a file over 16 MiB has no hash; that is reported, never
-    silently dropped (F4c/M6)."""
+    silently dropped (F4c/M6). Missing format is PLAN F4c's
+    [no sha256 PATH: reason]."""
     path = entry.get("path") or "?"
     sha = entry.get("sha256")
     if isinstance(sha, str) and SHA256_RE.match(sha):
@@ -708,20 +709,48 @@ def _sha_line(entry):
     if entry.get("error"):
         reason = str(entry["error"])
     elif entry.get("type") in ("directory", "special"):
-        reason = f"{entry['type']} has no sha256"
+        reason = str(entry["type"])
     elif isinstance(entry.get("size"), int) \
             and entry["size"] > SHA256_LIMIT:
-        reason = "over 16 MiB, server returns no sha256"
+        reason = "over 16 MiB"
     elif entry.get("note"):
         reason = str(entry["note"])
     else:
         reason = "server returned no sha256"
-    return f"[sha256 unavailable {path}: {reason}]\n", False
+    return f"[no sha256 {path}: {reason}]\n", False
+
+
+def _sha_entry_for(requested, pool):
+    """Pop the entry answering one requested path from pool, or
+    None. Entries carry resolved absolute paths while the request
+    may be relative, so match exact, then path-suffix, then a
+    unique basename. Matching by name (not position) is what
+    keeps one hash line per requested file, in argument order,
+    when the server returns entries short or reordered (F4c)."""
+    wanted = requested[2:] if requested.startswith("./") \
+        else requested
+    for index, entry in enumerate(pool):
+        path = entry.get("path")
+        if isinstance(path, str) and path in (requested, wanted):
+            return pool.pop(index)
+    for index, entry in enumerate(pool):
+        path = entry.get("path")
+        if isinstance(path, str) and path.endswith(
+                "/" + wanted.lstrip("/")):
+            return pool.pop(index)
+    base = wanted.rstrip("/").rsplit("/", 1)[-1]
+    matches = [index for index, entry in enumerate(pool)
+               if isinstance(entry.get("path"), str)
+               and entry["path"].rstrip("/").rsplit("/", 1)[-1]
+               == base]
+    if len(matches) == 1:
+        return pool.pop(matches[0])
+    return None
 
 
 def read_entries_text(entries, start=1, line_numbers=False,
                       headers=None, show_all=False, batch=False,
-                      show_sha=False):
+                      show_sha=False, sha_paths=None):
     """Shared vm-read / batch-read rendering. Returns (text, status,
     stderr_text, errors) where errors is [(path, error)] for hints.
     Status: 1 if any entry errored, else 3 if any entry was
@@ -729,9 +758,11 @@ def read_entries_text(entries, start=1, line_numbers=False,
     error/truncated/note lines are inline in text; in the shortcut
     they go to stderr_text, as before. Raises ValueError on an
     unexpected shape (batch falls back to JSON). With show_sha
-    (vm read --sha, never batch) one [sha256 ...] line per entry is
+    (vm read --sha, never batch) one [sha256 ...] / [no sha256 ...]
+    line per requested file (sha_paths, in argument order) is
     appended to stderr_text after all content, and a missing hash
-    makes the status 1 without hiding the other entries (M6)."""
+    makes the status 1 without hiding the other entries (M6).
+    A requested file with no matching entry still gets its line."""
     if not isinstance(entries, list) or not all(
             isinstance(e, dict) for e in entries):
         raise ValueError("read: entries is not a list of objects")
@@ -809,7 +840,18 @@ def read_entries_text(entries, start=1, line_numbers=False,
             note(f"[truncated size={entry.get('size')}]\n")
             saw_truncated = True
     if show_sha:
-        for entry in entries:
+        if sha_paths is None:
+            sha_entries = list(entries)
+        else:
+            pool = list(entries)
+            sha_entries = []
+            for requested in sha_paths:
+                entry = _sha_entry_for(requested, pool)
+                if entry is None:
+                    entry = {"path": requested,
+                             "error": "no entry returned"}
+                sha_entries.append(entry)
+        for entry in sha_entries:
             line, ok = _sha_line(entry)
             stderr_parts.append(line)
             if not ok:
@@ -854,9 +896,11 @@ def do_read(ctx, rest, call_fn, batch_fn, render):
         elif tok == "--sha":
             # Whole-file sha256 per file on stderr after the
             # content (F4c). The hash covers the whole file, so it
-            # combines with ranges and --tail; a file with no hash
-            # (over 16 MiB, directory, error) exits 1. After -- it
-            # is a path.
+            # combines with ranges, but not --tail: the server
+            # never hashes tail reads, so that combination is
+            # refused below instead of printing a missing hash.
+            # A file with no hash (over 16 MiB, directory, error)
+            # exits 1. After -- it is a path.
             show_sha = True
             i += 1
         elif tok == "--":
@@ -869,6 +913,10 @@ def do_read(ctx, rest, call_fn, batch_fn, render):
             i += 1
     if not specs:
         die("r: path required")
+    if show_sha and tail is not None:
+        die("r: --sha cannot combine with --tail (the server "
+            "never hashes tail reads); use a line range or a "
+            "plain read --sha")
     if tail is not None and line_numbers:
         die("r: -n cannot combine with --tail (no starting line number)")
     # Back-compat: r path a-b
@@ -876,6 +924,7 @@ def do_read(ctx, rest, call_fn, batch_fn, render):
             and not RANGE_RE.match(specs[0])):
         specs = [f"{specs[0]}:{specs[1]}"]
     parsed = [parse_spec(s, context) for s in specs]
+    sha_paths = [p for p, _s, _e in parsed] if show_sha else None
     if tail is not None and any(s is not None or e is not None
                                 for _, s, e in parsed):
         die("r: --tail cannot combine with a line range")
@@ -895,28 +944,30 @@ def do_read(ctx, rest, call_fn, batch_fn, render):
         results = batch_fn(ctx, calls)
         entries, headers = [], []
         status = 0
-        for spec, entry in zip(specs, results):
+        for spec, (path, _s, _e), entry in zip(
+                specs, parsed, results):
             headers.append(spec)
             if "error" in entry:
-                entries.append({"path": spec, "error": entry["error"]})
+                entries.append({"path": path, "error": entry["error"]})
                 continue
             result = entry.get("result") or {}
             if result.get("isError"):
                 texts = [c.get("text", "") for c in
                          result.get("content", [])
                          if isinstance(c, dict)]
-                entries.append({"path": spec,
+                entries.append({"path": path,
                                 "error": " ".join(texts) or "error"})
                 continue
             sc = result.get("structuredContent") or {}
             entries.extend(sc.get("entries") or
-                           [{"path": spec, "error": "no entries"}])
+                           [{"path": path, "error": "no entries"}])
             # Keep headers aligned if a call returned >1 entry.
             while len(headers) < len(entries):
                 headers.append(spec)
         return render(ctx, entries, start=None,
                       line_numbers=line_numbers, headers=headers,
-                      show_all=show_all, show_sha=show_sha)
+                      show_all=show_all, show_sha=show_sha,
+                      sha_paths=sha_paths)
     if len(parsed) > 1:
         args = {"paths": [p for p, _, _ in parsed]}
         if tail is not None:
@@ -929,18 +980,24 @@ def do_read(ctx, rest, call_fn, batch_fn, render):
         return render(ctx, sc.get("entries", []),
                       start=None if tail else 1,
                       line_numbers=line_numbers, show_all=show_all,
-                      show_sha=show_sha)
+                      show_sha=show_sha, sha_paths=sha_paths)
     path, start, end = parsed[0]
     try:
         sc, _ = call_fn(ctx, "read", read_args(path, start, end))
     except ToolError as err:
         _hint(ctx, path, err.text, call_fn)
+        if show_sha and not is_validation_error(err.text):
+            # A one-path read reports a missing file as a
+            # whole-call error, not a per-entry one; --sha still
+            # owes its one [no sha256 PATH: error] line (F4c).
+            print(f"[no sha256 {path}: {err.text}]",
+                  file=sys.stderr)
         raise
     return render(ctx, sc.get("entries", []),
                   start=start if start is not None
                   else (None if tail else 1),
                   line_numbers=line_numbers, show_all=show_all,
-                  show_sha=show_sha)
+                  show_sha=show_sha, sha_paths=sha_paths)
 
 
 # --- s ---------------------------------------------------------------------
@@ -1456,11 +1513,15 @@ def do_git(ctx, rest, call_fn):
         if ref:
             call_args["ref"] = ref
         try:
-            # teach=False with a ref: the pre-T4 message below owns
-            # the old-server rejection, with no tools/list lookup
-            # and no double annotation (M3).
-            sc, _ = call_fn(ctx, "git_diff", call_args,
-                            teach=not ref)
+            # No teaching opt-out is needed here: call() only
+            # raises ArgumentError, and annotation happens in
+            # main()/do_batch. The pre-T4 branch below catches
+            # the old-server ref rejection and prints its own
+            # message, so it is never annotated and never pays
+            # for a lookup; every other validation error (with
+            # or without a ref) re-raises and is taught by the
+            # top-level handler (PLAN F4b).
+            sc, _ = call_fn(ctx, "git_diff", call_args)
         except ToolError as err:
             # Only the old-server schema rejection of the ref field
             # itself gets the pre-T4 message, in either wording the
@@ -1657,9 +1718,17 @@ def _entry_error_text(entry):
     result = entry.get("result") or {}
     if not isinstance(result, dict) or not result.get("isError"):
         return ""
-    return "\n".join(
+    texts = [
         c.get("text", "") for c in result.get("content", [])
-        if isinstance(c, dict) and c.get("type") == "text")
+        if isinstance(c, dict) and c.get("type") == "text"]
+    # A validation failure carried only in structuredContent
+    # still counts for teaching (F4b).
+    sc = result.get("structuredContent")
+    if isinstance(sc, dict) and isinstance(sc.get("error"), str):
+        texts.append(sc["error"])
+    elif isinstance(sc, str):
+        texts.append(sc)
+    return "\n".join(t for t in texts if t)
 
 
 def do_batch(ctx, rest, batch_fn, teach_fn=None):
@@ -1707,7 +1776,11 @@ def do_batch(ctx, rest, batch_fn, teach_fn=None):
                     and item["name"] not in failing:
                 failing.append(item["name"])
         if failing:
-            taught = teach_fn(ctx, failing) or {}
+            try:
+                taught = teach_fn(ctx, failing) or {}
+            except Exception:
+                # Teaching must never replace the batch result.
+                taught = {}
             seen = set()
             bodies = list(bodies)
             for idx, (item, entry) in enumerate(zip(calls, results)):
