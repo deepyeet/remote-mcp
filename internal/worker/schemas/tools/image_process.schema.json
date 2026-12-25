@@ -1,0 +1,217 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/tools/image_process.schema.json",
+  "title": "image_process Tool Schema",
+  "description": "Tool contract for image_process (async, v1.1, full, R=F D=F I=F O=F). Retry-safe ONLY when idempotency_key is supplied. All spatial ops use EXIF-normalized image pixel coordinates. Consumers MUST extract InputSchema from #/$defs/input and OutputSchema from #/$defs/output.",
+  "$defs": {
+    "HexColor": {
+      "type": "string",
+      "pattern": "^#[0-9A-Fa-f]{6}$",
+      "not": { "pattern": "[\\r\\n]" }
+    },
+    "OpConvert": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "format"],
+      "properties": {
+        "op": { "type": "string", "const": "convert" },
+        "format": { "type": "string", "enum": ["jpeg", "png", "webp", "tiff", "pdf"] },
+        "quality": { "type": "integer", "minimum": 1, "maximum": 100 },
+        "lossless": { "type": "boolean" },
+        "strip_alpha": { "type": "boolean" }
+      }
+    },
+    "OpResize": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "anyOf": [
+        { "required": ["width"] },
+        { "required": ["height"] }
+      ],
+      "properties": {
+        "op": { "type": "string", "const": "resize" },
+        "width": { "type": "integer", "minimum": 1, "maximum": 20000 },
+        "height": { "type": "integer", "minimum": 1, "maximum": 20000 },
+        "fit": { "type": "string", "enum": ["contain", "cover", "fill", "inside", "outside"], "default": "inside" },
+        "allow_upscale": { "type": "boolean", "default": false }
+      }
+    },
+    "OpCrop": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "rect"],
+      "properties": {
+        "op": { "type": "string", "const": "crop" },
+        "rect": { "$ref": "../envelope.schema.json#/$defs/ImageRect" }
+      }
+    },
+    "OpRotate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "angle"],
+      "properties": {
+        "op": { "type": "string", "const": "rotate" },
+        "angle": { "type": "number", "minimum": -360, "maximum": 360 },
+        "expand": { "type": "boolean", "default": true },
+        "background": { "$ref": "#/$defs/HexColor" }
+      }
+    },
+    "OpThumbnail": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "max_edge"],
+      "properties": {
+        "op": { "type": "string", "const": "thumbnail" },
+        "max_edge": { "type": "integer", "minimum": 16, "maximum": 2048 },
+        "format": { "type": "string", "enum": ["jpeg", "png", "webp"], "default": "jpeg" },
+        "quality": { "type": "integer", "minimum": 1, "maximum": 100, "default": 85 }
+      }
+    },
+    "OpContactSheet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": { "type": "string", "const": "contact_sheet" },
+        "columns": { "type": "integer", "minimum": 1, "maximum": 10, "default": 4 },
+        "thumb_max_edge": { "type": "integer", "minimum": 64, "maximum": 1024, "default": 320 },
+        "padding_px": { "type": "integer", "minimum": 0, "maximum": 64, "default": 8 },
+        "include_labels": { "type": "boolean", "default": true }
+      }
+    },
+    "OpPhash": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": { "type": "string", "const": "phash" },
+        "algorithm": { "type": "string", "enum": ["phash", "dhash", "ahash"], "default": "phash" },
+        "hash_size": { "type": "integer", "enum": [8, 16], "default": 8 }
+      }
+    },
+    "OpBlurRegion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "rect"],
+      "properties": {
+        "op": { "type": "string", "const": "blur_region" },
+        "rect": { "$ref": "../envelope.schema.json#/$defs/ImageRect" },
+        "radius": { "type": "number", "minimum": 1, "maximum": 100, "default": 12 },
+        "method": { "type": "string", "enum": ["gaussian", "pixelate"], "default": "gaussian" }
+      }
+    },
+    "OpStripMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": { "type": "string", "const": "strip_metadata" },
+        "keep_icc": { "type": "boolean", "default": true },
+        "keep_orientation": { "type": "boolean", "default": false }
+      }
+    },
+    "OpOptimizeForLlm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": { "type": "string", "const": "optimize_for_llm" },
+        "max_edge": { "type": "integer", "minimum": 256, "maximum": 4096, "default": 1568 },
+        "max_bytes": { "type": "integer", "minimum": 16384, "maximum": 2516582, "default": 524288 },
+        "format": { "type": "string", "enum": ["jpeg", "webp", "png"], "default": "jpeg" },
+        "quality": { "type": "integer", "minimum": 40, "maximum": 95, "default": 82 }
+      }
+    },
+    "ImageOp": {
+      "oneOf": [
+        { "$ref": "#/$defs/OpConvert" },
+        { "$ref": "#/$defs/OpResize" },
+        { "$ref": "#/$defs/OpCrop" },
+        { "$ref": "#/$defs/OpRotate" },
+        { "$ref": "#/$defs/OpThumbnail" },
+        { "$ref": "#/$defs/OpContactSheet" },
+        { "$ref": "#/$defs/OpPhash" },
+        { "$ref": "#/$defs/OpBlurRegion" },
+        { "$ref": "#/$defs/OpStripMetadata" },
+        { "$ref": "#/$defs/OpOptimizeForLlm" }
+      ],
+      "description": "Discriminated image operation union (10 ops)."
+    },
+    "ImageOutputItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source_index", "source_artifact_id", "ok"],
+      "properties": {
+        "source_index": { "type": "integer", "minimum": 0 },
+        "source_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "ok": { "type": "boolean" },
+        "output_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "media_type": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "width_px": { "type": "integer", "minimum": 1 },
+        "height_px": { "type": "integer", "minimum": 1 },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "phash": { "type": "string", "pattern": "^[0-9a-f]{16,64}$", "not": { "pattern": "[\\r\\n]" } },
+        "error": { "$ref": "../error.schema.json#/$defs/StructuredError" }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sources", "ops"],
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/SourceRef" },
+          "minItems": 1,
+          "maxItems": 100
+        },
+        "ops": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ImageOp" },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "preserve_icc": {
+          "type": "boolean",
+          "default": true
+        },
+        "idempotency_key": { "$ref": "../envelope.schema.json#/$defs/IdempotencyKey" },
+        "wait_ms": { "$ref": "../envelope.schema.json#/$defs/WaitMs" },
+        "_ack": { "$ref": "../envelope.schema.json#/$defs/AckFlag" }
+      }
+    },
+    "CompletedOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job_id",
+        "state",
+        "processed_count",
+        "failed_count",
+        "outputs"
+      ],
+      "properties": {
+        "job_id": { "$ref": "../envelope.schema.json#/$defs/JobID" },
+        "state": { "type": "string", "const": "completed" },
+        "processed_count": { "type": "integer", "minimum": 0 },
+        "failed_count": { "type": "integer", "minimum": 0 },
+        "outputs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ImageOutputItem" },
+          "maxItems": 100
+        },
+        "manifest_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      }
+    },
+    "output": {
+      "oneOf": [
+        { "$ref": "../envelope.schema.json#/$defs/AsyncPendingOutput" },
+        { "$ref": "#/$defs/CompletedOutput" },
+        { "$ref": "../envelope.schema.json#/$defs/AsyncFailedOutput" },
+        { "$ref": "../envelope.schema.json#/$defs/AsyncCancelledOutput" }
+      ]
+    }
+  }
+}

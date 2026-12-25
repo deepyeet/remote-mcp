@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"path/filepath"
 	"regexp"
@@ -46,6 +47,16 @@ type SubmitRequest struct {
 	Total           int64
 	Stage           string
 	ExecutedOn      *ExecutedOn
+	// ReserveBytes, when >0, atomically reserves that much quota for the
+	// job's outputs before a FRESH job record is created (M1). Idempotent
+	// replays reserve nothing. The caller owns SubmitResult.Reservation.
+	ReserveBytes int64
+	// Reservation optionally supplies an already-held reservation whose
+	// remaining bytes cover ReserveBytes (e.g. the tail of an aggregate
+	// ingest+output reservation taken before ingest, M2 round 2). On a
+	// fresh job it is returned as SubmitResult.Reservation; on replay
+	// or refusal it is left untouched for the caller to release.
+	Reservation *QuotaReservation
 }
 
 // SubmitResult reports the job and whether an idempotent replay returned
@@ -53,6 +64,8 @@ type SubmitRequest struct {
 type SubmitResult struct {
 	Job      *Job
 	Replayed bool
+	// Reservation is non-nil only for a fresh job with ReserveBytes > 0.
+	Reservation *QuotaReservation
 }
 
 // CanonicalArgsHash computes the canonical idempotency hash for (tool,
@@ -102,9 +115,10 @@ func keySet(keys ...string) map[string]bool {
 }
 
 var validRecipes = map[string]bool{
-	"photo_scan": true, "receipt_archive": true, "form_fill_batch": true,
-	"redact_and_sanitize": true, "stitch_and_ocr": true,
-	"ocr_and_transform": true, "corpus_ingest_pipeline": true,
+	"receipt_archive": true, "photo_scan": true, "searchable_pdf": true,
+	"tax_evidence_pack": true, "publish_clean": true, "book_scan": true,
+	"stitch_and_ocr": true, "form_fill_batch": true, "image_batch": true,
+	"filing_proposal": true,
 }
 
 func canonicalArgsHashAndRefs(tool string, args map[string]any, resolved map[string]string) (string, []string, error) {
@@ -716,7 +730,11 @@ func (s *Store) Submit(req SubmitRequest) (*SubmitResult, error) {
 	// headroom at all accepts no new work (its outputs could not be
 	// stored). Idempotent replays above are exempt; exactly-full is
 	// refused with ErrQuota, one byte of headroom admits.
-	if err := s.admitLocked(ph, 1, 1); err != nil {
+	need := req.ReserveBytes
+	if need < 1 {
+		need = 1
+	}
+	if err := s.admitWithReservationLocked(ph, need, need, req.Reservation); err != nil {
 		return nil, err
 	}
 
@@ -792,7 +810,108 @@ func (s *Store) Submit(req SubmitRequest) (*SubmitResult, error) {
 			return nil, err
 		}
 	}
-	return &SubmitResult{Job: job.clone()}, nil
+	res := &SubmitResult{Job: job.clone()}
+	if req.Reservation != nil && req.Reservation.store == s && req.Reservation.ph == ph {
+		res.Reservation = req.Reservation
+	} else if req.ReserveBytes > 0 {
+		s.reservedDocstore += req.ReserveBytes
+		s.reservedPrincipal[ph] += req.ReserveBytes
+		res.Reservation = &QuotaReservation{store: s, ph: ph, bytes: req.ReserveBytes}
+	}
+	return res, nil
+}
+
+// HasIdempotency reports whether an unexpired idempotency record
+// exists for (principal, tool, key), so handlers can distinguish a
+// replay (whose export destination legitimately exists already) from
+// a fresh submission during preflight.
+func (s *Store) HasIdempotency(principal, tool, key string) bool {
+	if key == "" {
+		return false
+	}
+	ph, err := PrincipalHash(principal)
+	if err != nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.idempotency[idemKey(ph, tool, key)]
+	if !ok {
+		return false
+	}
+	exp, err := time.Parse(time.RFC3339Nano, rec.ExpiresAt)
+	return err == nil && exp.After(s.now())
+}
+
+// PeekIdempotency resolves an idempotency key against canonical args
+// WITHOUT creating anything: it returns the existing job when this
+// submission is a replay, ErrIdempotencyConflict when the key was
+// used with different args, and (nil, nil) when the submission is
+// fresh (no/expired/dangling pointer, or only a failed/cancelled
+// no-pointer job). Handlers call it before ingest, secret resolution
+// and queue/quota reservation so replays and conflicts have no side
+// effects (M2 round 3). Submit remains authoritative under races;
+// callers that need replay-vs-fresh atomicity serialize per key.
+func (s *Store) PeekIdempotency(principal, tool, key string, args map[string]any, resolved map[string]string) (*Job, error) {
+	if key == "" {
+		return nil, nil
+	}
+	ph, err := PrincipalHash(principal)
+	if err != nil {
+		return nil, err
+	}
+	if !reIdempotency.MatchString(key) {
+		return nil, fmt.Errorf("%w: invalid idempotency_key", ErrValidation)
+	}
+	hash, _, err := canonicalArgsHashAndRefs(tool, args, resolved)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkOpenLocked(); err != nil {
+		return nil, err
+	}
+	now := s.now()
+	if rec, ok := s.idempotency[idemKey(ph, tool, key)]; ok {
+		exp, perr := time.Parse(time.RFC3339Nano, rec.ExpiresAt)
+		if perr == nil && exp.After(now) {
+			if rec.CanonicalArgsHash != hash {
+				return nil, ErrIdempotencyConflict
+			}
+			job, ok := s.jobs[rec.JobID]
+			if !ok {
+				return nil, nil // dangling: fresh, Submit overwrites
+			}
+			if job.PrincipalHash != ph {
+				return nil, ErrNotFound
+			}
+			return job.clone(), nil
+		}
+		return nil, nil // expired: fresh
+	}
+	// No pointer: mirror Submit's crash-window fallback.
+	var found *Job
+	for _, j := range s.sortedJobs() {
+		if j.PrincipalHash != ph || j.Tool != tool || j.IdempotencyKey != key {
+			continue
+		}
+		created, perr := time.Parse(time.RFC3339Nano, j.CreatedAt)
+		if perr != nil || now.Sub(created) > s.cfg.IdempotencyTTL {
+			continue
+		}
+		if j.State == StateFailed || j.State == StateCancelled {
+			continue
+		}
+		found = j
+	}
+	if found == nil {
+		return nil, nil
+	}
+	if found.CanonicalArgsHash != hash {
+		return nil, ErrIdempotencyConflict
+	}
+	return found.clone(), nil
 }
 
 // GetJob returns a job visible to the principal. Another principal's job
@@ -950,7 +1069,8 @@ func (s *Store) Progress(jobID string, done, total int64, stage string) (*Job, e
 	if job.State != StateWorking {
 		return nil, fmt.Errorf("%w: progress on %s job", ErrInvalidTransition, job.State)
 	}
-	if done < job.Done || total < 0 || total > 10000000 || done > total {
+	if done < job.Done || total < 0 || total > 10000000 || done > total ||
+		(job.Total > 0 && total > 0 && total < job.Total) {
 		return nil, fmt.Errorf("%w: invalid progress", ErrValidation)
 	}
 	if stage != "" {
@@ -1237,6 +1357,10 @@ type CompleteRequest struct {
 	// reapable), but the job never reports completed.
 	Export      func() error
 	ExportError *worker.StructuredError
+	// Reservation is the job's own quota reservation; it is swapped for
+	// persisted usage under the store mutex right before admission so it
+	// never double-counts against the job's outputs (M1).
+	Reservation *QuotaReservation
 
 	// Result XOR ResultArtifactID, exactly as the schema requires.
 	// Inline Result is inner-validated as the tool's CompletedOutput by
@@ -1254,13 +1378,23 @@ type CompleteRequest struct {
 	Done               int64 // 0 = keep current (set to Total if Total>0 and !Partial)
 	Total              int64 // 0 = keep current
 	Stage              string
+
+	// Precomputed by Complete before taking s.mu (mutex hash,
+	// round 4): blob ids, existing-blob content verification, and
+	// the exact manifest encoded size. Hashing/marshalling up to
+	// MaxJobOutputBytes under the store mutex stalled every other
+	// store operation behind one job's commit.
+	precomputedIDs   []string
+	preverifiedBlobs map[string]fs.FileInfo
+	manifestBytes    int64
 }
 
 type preparedBlob struct {
-	blob ProducedBlob
-	id   string
-	hash string
-	opts putOptions
+	blob        ProducedBlob
+	id          string
+	hash        string
+	opts        putOptions
+	preverified fs.FileInfo
 }
 
 // Complete runs the exact 5-step commit (plan v2 section 4.3):
@@ -1279,6 +1413,19 @@ type preparedBlob struct {
 // half-completed. Retrying Complete with the same request after a
 // step 1-3 failure is idempotent.
 func (s *Store) Complete(jobID string, req CompleteRequest) (*Job, error) {
+	// Hash blobs and size the manifest before the mutex.
+	req.precomputedIDs = make([]string, len(req.Blobs))
+	req.preverifiedBlobs = map[string]fs.FileInfo{}
+	for i, b := range req.Blobs {
+		id := ArtifactIDFor(b.Data)
+		req.precomputedIDs[i] = id
+		if hash, err := hashOfArtifactID(id); err == nil {
+			if sum, fi, herr := s.hashBlobRelIdentity(blobRel(hash), int64(len(b.Data))); herr == nil && sum == hash {
+				req.preverifiedBlobs[hash] = fi
+			}
+		}
+	}
+	req.manifestBytes = ManifestEncodedSize(req.Manifest)
 	s.mu.Lock()
 	job, next, prepped, outputs, manifest, err := s.prepareCompleteLocked(jobID, req)
 	if err != nil {
@@ -1299,14 +1446,29 @@ func (s *Store) Complete(jobID string, req CompleteRequest) (*Job, error) {
 			newPrincipal = satAdd(newPrincipal, int64(len(p.blob.Data)))
 		}
 	}
-	if err := s.admitLocked(ph, newDocstore, newPrincipal); err != nil {
+	// The immutable manifest is docstore disk too: admit its encoded
+	// size (unless an identical manifest already exists) so spill +
+	// manifest cannot push a job past quota uncounted (M1 round 2).
+	if manifest != nil {
+		if _, err := s.fsys.Root.Lstat(manifestRel(manifest.JobID)); err != nil {
+			// Exact size, precomputed off-mutex; fall back to
+			// computing it here if prepare filled manifest
+			// fields the estimate could not see.
+			size := req.manifestBytes
+			if exact := ManifestEncodedSize(manifest); exact > size {
+				size = exact
+			}
+			newDocstore = satAdd(newDocstore, size)
+		}
+	}
+	if err := s.admitWithReservationLocked(ph, newDocstore, newPrincipal, req.Reservation); err != nil {
 		s.mu.Unlock()
 		return nil, err
 	}
 
 	// Step 1: promote blobs (immutable, content-verified, idempotent).
 	for _, p := range prepped {
-		if _, err := s.promoteBlobLocked(p.hash, p.blob.Data); err != nil {
+		if _, err := s.promoteBlobLockedPreverified(p.hash, p.blob.Data, p.preverified); err != nil {
 			for _, q := range prepped {
 				s.registerOrphanLocked(q.hash)
 			}
@@ -1344,6 +1506,12 @@ func (s *Store) Complete(jobID string, req CompleteRequest) (*Job, error) {
 			return nil, err
 		}
 	}
+	// Blobs, grants and manifest are persisted; the reservation has
+	// been swapped for real usage and is released now. Earlier
+	// failures keep it intact for an idempotent Complete retry.
+	if r := req.Reservation; r != nil && r.store == s && r.ph == ph {
+		r.releaseLocked()
+	}
 	if err := s.fault(StepCommitManifestWritten); err != nil {
 		s.mu.Unlock()
 		return nil, err
@@ -1355,25 +1523,31 @@ func (s *Store) Complete(jobID string, req CompleteRequest) (*Job, error) {
 	// while unlocked; the guard is refcounted by job.
 	commitRefs := collectCommitRefHashes(req, prepped, outputs, manifest)
 	if req.Export != nil {
-		s.guardCommitLocked(jobID, commitRefs)
+		s.guardCommitLocked(jobID, ph, commitRefs)
 		s.exportsInFlight++
 		s.mu.Unlock()
 		exportErr := runExport(req.Export)
 		s.mu.Lock()
 		s.exportsInFlight--
-		s.unguardCommitLocked(jobID, commitRefs)
+		// Keep the guard (and its expiry pin) through
+		// revalidation: grants valid at export start must not
+		// fail the commit solely because a TTL passed during
+		// export (commit expiry pin, round 5).
 		if s.closed {
+			s.unguardCommitLocked(jobID, commitRefs)
 			s.mu.Unlock()
 			return nil, ErrClosed
 		}
 		if err := s.fsys.poisoned(); err != nil {
 			// Another operation hit an ambiguous durability failure
 			// during the export; do not commit on a poisoned store.
+			s.unguardCommitLocked(jobID, commitRefs)
 			s.mu.Unlock()
 			return nil, err
 		}
 		current, ok := s.jobs[jobID]
 		if !ok || current.Terminal() {
+			s.unguardCommitLocked(jobID, commitRefs)
 			s.mu.Unlock()
 			if ok {
 				return current.clone(), fmt.Errorf("%w: job became terminal during export", ErrTerminal)
@@ -1381,13 +1555,13 @@ func (s *Store) Complete(jobID string, req CompleteRequest) (*Job, error) {
 			return nil, ErrNotFound
 		}
 		// Re-validate every referenced grant still exists (deletes were
-		// blocked by the guard, but expiry may have passed during a
-		// long export).
+		// blocked by the guard; expiry is pinned by it).
 		if exportErr == nil {
 			if err := s.revalidateCommitRefsLocked(ph, current, req, outputs, manifest); err != nil {
 				exportErr = err
 			}
 		}
+		s.unguardCommitLocked(jobID, commitRefs)
 		if exportErr != nil {
 			serr := req.ExportError
 			if serr == nil {
@@ -1646,7 +1820,13 @@ func (s *Store) prepareCompleteLocked(jobID string, req CompleteRequest) (job, n
 		if b.Retention == "" {
 			b.Retention = RetentionDerivative
 		}
-		id := ArtifactIDFor(b.Data)
+		id := ""
+		if i < len(req.precomputedIDs) {
+			id = req.precomputedIDs[i]
+		}
+		if id == "" {
+			id = ArtifactIDFor(b.Data)
+		}
 		if b.ExpectedID != "" && b.ExpectedID != id {
 			return nil, nil, nil, nil, nil, fmt.Errorf("%w: blobs[%d] hash mismatch", ErrValidation, i)
 		}
@@ -1671,7 +1851,7 @@ func (s *Store) prepareCompleteLocked(jobID string, req CompleteRequest) (job, n
 			pageCount: b.PageCount, widthPx: b.WidthPx, heightPx: b.HeightPx,
 			previewBinding: b.PreviewBinding,
 		}
-		prepped = append(prepped, preparedBlob{blob: b, id: id, hash: hash, opts: opts})
+		prepped = append(prepped, preparedBlob{blob: b, id: id, hash: hash, opts: opts, preverified: req.preverifiedBlobs[hash]})
 		expect[hash] = manifestExpect{bytes: int64(len(b.Data)), mediaType: b.MediaType}
 	}
 	// Refuse to touch any artifact another job's export is guarding,
@@ -1999,6 +2179,8 @@ func (s *Store) ReapJobs(ttl time.Duration) (int, error) {
 		}
 		if err := s.fsys.removeRel(manifestRel(job.JobID)); err != nil && firstErr == nil {
 			firstErr = err
+		} else {
+			delete(s.manifestBytes, job.JobID)
 		}
 		n++
 	}
@@ -2010,6 +2192,7 @@ func (s *Store) ReapJobs(ttl time.Duration) (int, error) {
 			delete(s.idempotency, key)
 		}
 	}
+	s.reconcileQuotaLocked()
 	if firstErr == nil {
 		firstErr = s.fsys.poisoned()
 	}

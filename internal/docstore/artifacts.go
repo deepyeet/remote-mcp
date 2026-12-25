@@ -9,6 +9,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"reflect"
 	"sort"
 
 	"github.com/deepyeet/remote-mcp/internal/worker"
@@ -17,18 +18,43 @@ import (
 // admitLocked is quota admission, run before ingest/job-output promotion
 // (plan v2 section 3.3): docstore total and per-principal grant bytes.
 // Overflow-safe (subtraction form) and fail-closed with ErrQuota
-// (resource_limit); nothing is written on failure.
+// (resource_limit); nothing is written on failure. Zero-byte
+// admission always succeeds (it charges no bytes; there is one
+// empty blob and session/record counts are capped separately) --
+// the same contract for Put, PutMany, direct and declared
+// resumable zero-byte uploads (zero-byte quota, round 5).
 func (s *Store) admitLocked(ph string, newDocstore, newPrincipal int64) error {
 	if newDocstore < 0 || newPrincipal < 0 {
 		return fmt.Errorf("%w: negative admission bytes", ErrValidation)
 	}
-	if newDocstore > 0 && newDocstore > s.cfg.MaxDocstoreBytes-s.usedBytes {
+	availDocstore := s.cfg.MaxDocstoreBytes - s.usedBytes - s.reservedDocstore
+	if newDocstore > 0 && newDocstore > availDocstore {
 		return fmt.Errorf("%w: docstore quota exceeded", ErrQuota)
 	}
-	if newPrincipal > 0 && newPrincipal > s.cfg.MaxPrincipalBytes-s.principalBytes[ph] {
+	availPrincipal := s.cfg.MaxPrincipalBytes - s.principalBytes[ph] - s.reservedPrincipal[ph]
+	if newPrincipal > 0 && newPrincipal > availPrincipal {
 		return fmt.Errorf("%w: principal quota exceeded", ErrQuota)
 	}
 	return nil
+}
+
+// admitWithReservationLocked admits new bytes crediting the caller's
+// own reservation: bytes already reserved for this work are not
+// double-counted, and the reservation is NOT consumed here. Callers
+// shrink/release it only after the bytes are persisted, so a refused
+// admission leaves the reservation intact for retry or clean release
+// (M1 round 2: shrink/release-before-admit lost the reservation on
+// every quota refusal).
+func (s *Store) admitWithReservationLocked(ph string, newDocstore, newPrincipal int64, res *QuotaReservation) error {
+	if res != nil && res.store == s && res.ph == ph && !res.released && res.bytes > 0 {
+		if credit := min(res.bytes, newDocstore); credit > 0 {
+			newDocstore -= credit
+		}
+		if credit := min(res.bytes, newPrincipal); credit > 0 {
+			newPrincipal -= credit
+		}
+	}
+	return s.admitLocked(ph, newDocstore, newPrincipal)
 }
 
 // Admit checks whether additional bytes would fit both quotas without
@@ -62,7 +88,8 @@ func (s *Store) hasGrantLocked(ph, hash string) bool {
 // ErrNotFound so existence never leaks across principals.
 func (s *Store) grantForLocked(ph, hash string) (*Grant, error) {
 	now := s.now()
-	if g, ok := s.grants[ph][hash]; ok && !s.grantExpired(g, now) {
+	if g, ok := s.grants[ph][hash]; ok &&
+		(!s.grantExpired(g, now) || s.commitPinnedLocked(ph, hash)) {
 		return g, nil
 	}
 	if s.cfg.Visibility == VisibilityInstance {
@@ -234,6 +261,9 @@ func (s *Store) validatePutOptionsLocked(ph, hash, id string, o putOptions) erro
 // expired, so a fresh Put/Complete starts from a clean grant (and may use
 // a different retention class) instead of resurrecting the expired one.
 func (s *Store) expireGrantIfNeededLocked(ph, hash string) error {
+	if s.commitPinnedLocked(ph, hash) {
+		return nil
+	}
 	g, ok := s.grants[ph][hash]
 	if !ok || !s.grantExpired(g, s.now()) {
 		return nil
@@ -421,11 +451,21 @@ func retentionRank(r string) int {
 // blob byte-for-byte, so a planted/corrupt blob at the content address is
 // rejected rather than granted.
 func (s *Store) promoteBlobLocked(hash string, data []byte) (existed bool, err error) {
+	return s.promoteBlobLockedPreverified(hash, data, nil)
+}
+
+// promoteBlobLockedPreverified skips the under-mutex read-back
+// comparison only when the caller verified the existing blob's
+// content hash over a pinned FD before taking s.mu AND the blob
+// still has that exact file identity under the mutex (mutex hash
+// swap, round 5). A swapped or newly appeared blob is compared
+// byte-for-byte as before.
+func (s *Store) promoteBlobLockedPreverified(hash string, data []byte, preverified fs.FileInfo) (existed bool, err error) {
 	existed, err = s.fsys.writeAtomicNoReplaceRel(blobRel(hash), data, 0o400)
 	if err != nil {
 		return false, err
 	}
-	if existed {
+	if existed && !s.blobIdentityMatchesLocked(blobRel(hash), preverified) {
 		prev, _, err := s.fsys.readFileRel(blobRel(hash), int64(len(data)), 0o400)
 		if err != nil {
 			return false, err
@@ -464,6 +504,8 @@ type PutRequest struct {
 	HeightPx       *int64
 	ExpectedID     string
 	PreviewBinding *worker.StoredPreviewBinding
+	// Reservation optionally supplies quota already held for these bytes.
+	Reservation *QuotaReservation
 }
 
 // PutResult reports the artifact and whether the blob already existed.
@@ -540,7 +582,7 @@ func (s *Store) Put(req PutRequest) (*PutResult, error) {
 	if !s.hasGrantLocked(ph, hash) {
 		newPrincipal = int64(len(req.Data))
 	}
-	if err := s.admitLocked(ph, newDocstore, newPrincipal); err != nil {
+	if err := s.admitWithReservationLocked(ph, newDocstore, newPrincipal, req.Reservation); err != nil {
 		return nil, err
 	}
 	existed, err := s.promoteBlobLocked(hash, req.Data)
@@ -552,10 +594,404 @@ func (s *Store) Put(req PutRequest) (*PutResult, error) {
 		s.registerOrphanLocked(hash)
 		return nil, err
 	}
+	// Consume the reservation only now that the bytes are persisted,
+	// and only by the bytes actually charged: a deduped re-put of an
+	// already-granted blob charges nothing, so shrinking by the full
+	// size would steal an aggregate reservation's remainder from the
+	// work it was taken for (dedup quota minor, round 3).
+	if r := req.Reservation; r != nil && r.store == s && r.ph == ph {
+		r.shrinkLocked(max(newDocstore, newPrincipal))
+	}
 	return &PutResult{
 		ArtifactID: id, Bytes: int64(len(req.Data)), Deduped: existed,
 		Summary: summaryOf(s.grants[ph][hash]),
 	}, nil
+}
+
+// EnsureGrant grants an already-stored artifact to the principal (or
+// upgrades its retention/label) without re-ingesting bytes. It is the
+// dedup fast path for host-source ingest whose content hash was
+// verified in preflight: no temp write, no quota charge beyond a
+// first grant for this principal (dedup quota minor, round 3).
+func (s *Store) EnsureGrant(principal, artifactID, retention, label string) (*PutResult, error) {
+	return s.EnsureGrantReserved(principal, artifactID, retention, label, nil)
+}
+
+// EnsureGrantReserved is EnsureGrant crediting an aggregate quota
+// reservation the caller already holds (round 4): if the grant
+// expired between preflight and ingest, the first-grant charge is
+// admitted against that reservation instead of double-counting it
+// as unrelated usage and refusing a request quota was reserved for.
+func (s *Store) EnsureGrantReserved(principal, artifactID, retention, label string, reservation *QuotaReservation) (*PutResult, error) {
+	ph, err := PrincipalHash(principal)
+	if err != nil {
+		return nil, err
+	}
+	hash, err := hashOfArtifactID(artifactID)
+	if err != nil {
+		return nil, err
+	}
+	if retention == "" {
+		retention = RetentionOrigin
+	}
+	if !validRetentions[retention] {
+		return nil, fmt.Errorf("%w: invalid retention", ErrValidation)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkOpenLocked(); err != nil {
+		return nil, err
+	}
+	if s.isCommittingArtifactLocked(hash) {
+		return nil, fmt.Errorf("%w: artifact is being committed by a job", ErrInvalidTransition)
+	}
+	art, ok := s.artifacts[hash]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	if err := s.expireGrantIfNeededLocked(ph, hash); err != nil {
+		return nil, err
+	}
+	mediaType := art.MediaType
+	if g, had := s.grants[ph][hash]; had {
+		mediaType = g.MediaType
+	}
+	opts := putOptions{bytes: art.Bytes, mediaType: mediaType, retention: retention, label: label}
+	if err := s.validatePutOptionsLocked(ph, hash, artifactID, opts); err != nil {
+		return nil, err
+	}
+	var newPrincipal int64
+	if !s.hasGrantLocked(ph, hash) {
+		newPrincipal = art.Bytes
+	}
+	if err := s.admitWithReservationLocked(ph, 0, newPrincipal, reservation); err != nil {
+		return nil, err
+	}
+	if err := s.upsertArtifactGrantLocked(ph, hash, artifactID, opts); err != nil {
+		return nil, err
+	}
+	if reservation != nil && reservation.store == s && reservation.ph == ph {
+		reservation.shrinkLocked(newPrincipal)
+	}
+	return &PutResult{
+		ArtifactID: artifactID, Bytes: art.Bytes, Deduped: true,
+		Summary: summaryOf(s.grants[ph][hash]),
+	}, nil
+}
+
+// PutMany promotes a batch of blobs for one principal all-or-nothing
+// on validation and quota: every request is validated and the
+// aggregate new bytes (dedup-aware) admitted before anything is
+// promoted, so a refused batch persists nothing and leaves the
+// reservation intact (M1 round 2, sync outputs). Duplicate content
+// within the batch is stored once.
+// PutMany persists a batch for one principal atomically at the
+// record level. Duplicate contract (round 5): results are one per
+// input request, in input order. A duplicate of an earlier request
+// in the same batch returns the same artifact with Deduped set and
+// is charged quota once. Duplicates must carry identical options
+// (retention, media type, pinned, label, lineage, source job,
+// dimensions, preview binding); conflicting duplicates are refused
+// with ErrValidation before anything is persisted, rather than
+// silently dropping the later request's options.
+func (s *Store) PutMany(reqs []PutRequest, reservation *QuotaReservation) ([]*PutResult, error) {
+	type prepared = putManyPrepared
+	var ph string
+	seen := map[string]int{} // hash -> batch index
+	var batch []prepared
+	var dupOf []int // per input: batch index, -1 until assigned
+	for i, req := range reqs {
+		reqPh, err := PrincipalHash(req.Principal)
+		if err != nil {
+			return nil, err
+		}
+		if i == 0 {
+			ph = reqPh
+		} else if reqPh != ph {
+			return nil, fmt.Errorf("%w: PutMany requires one principal", ErrValidation)
+		}
+		retention := req.Retention
+		if retention == "" {
+			retention = RetentionOrigin
+		}
+		id := ArtifactIDFor(req.Data)
+		if req.ExpectedID != "" && req.ExpectedID != id {
+			return nil, fmt.Errorf("%w: hash mismatch", ErrValidation)
+		}
+		if err := validateMediaType(req.MediaType); err != nil {
+			return nil, err
+		}
+		if !validRetentions[retention] {
+			return nil, fmt.Errorf("%w: invalid retention", ErrValidation)
+		}
+		if req.Pinned && retention != RetentionDerivative {
+			return nil, fmt.Errorf("%w: only derivative grants may be pinned", ErrValidation)
+		}
+		if err := validateLabel(req.Label); err != nil {
+			return nil, err
+		}
+		if err := validateDims(req.PageCount, req.WidthPx, req.HeightPx); err != nil {
+			return nil, err
+		}
+		if req.PreviewBinding != nil && retention != RetentionEphemeralSensitive {
+			return nil, fmt.Errorf("%w: preview binding requires ephemeral_sensitive retention", ErrValidation)
+		}
+		hash, _ := hashOfArtifactID(id)
+		opts := putOptions{
+			bytes: int64(len(req.Data)), mediaType: req.MediaType, retention: retention,
+			pinned: req.Pinned, label: req.Label, lineage: req.Lineage,
+			sourceJobID: req.SourceJobID, pageCount: req.PageCount,
+			widthPx: req.WidthPx, heightPx: req.HeightPx, previewBinding: req.PreviewBinding,
+		}
+		if idx, dup := seen[hash]; dup {
+			if !samePutOptions(batch[idx].opts, opts) {
+				return nil, fmt.Errorf("%w: PutMany duplicate with conflicting options", ErrValidation)
+			}
+			dupOf = append(dupOf, idx)
+			continue
+		}
+		seen[hash] = len(batch)
+		dupOf = append(dupOf, len(batch))
+		batch = append(batch, prepared{req: req, id: id, hash: hash, opts: opts})
+	}
+	if len(batch) == 0 {
+		return nil, nil
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkOpenLocked(); err != nil {
+		return nil, err
+	}
+	var newDocstore, newPrincipal, total int64
+	for i := range batch {
+		p := &batch[i]
+		if s.isCommittingArtifactLocked(p.hash) {
+			return nil, fmt.Errorf("%w: artifact is being committed by a job", ErrInvalidTransition)
+		}
+		if err := s.expireGrantIfNeededLocked(ph, p.hash); err != nil {
+			return nil, err
+		}
+		if err := s.validatePutOptionsLocked(ph, p.hash, p.id, p.opts); err != nil {
+			return nil, err
+		}
+		if _, exists := s.artifacts[p.hash]; !exists {
+			if _, orphan := s.orphanBlobs[p.hash]; !orphan {
+				newDocstore = satAdd(newDocstore, int64(len(p.req.Data)))
+			}
+		}
+		var itemDoc, itemPrin int64
+		if _, exists := s.artifacts[p.hash]; !exists {
+			if _, orphan := s.orphanBlobs[p.hash]; !orphan {
+				itemDoc = int64(len(p.req.Data))
+			}
+		}
+		if !s.hasGrantLocked(ph, p.hash) {
+			itemPrin = int64(len(p.req.Data))
+		}
+		// Principal quota must aggregate first-grant bytes even when
+		// every blob already exists (docstore dedup): omitting this
+		// let PutMany grant unlimited existing artifacts to a new
+		// principal past MaxPrincipalBytes (round 4 blocking).
+		newPrincipal = satAdd(newPrincipal, itemPrin)
+		p.charge = max(itemDoc, itemPrin)
+		if art, ok := s.artifacts[p.hash]; ok {
+			p.priorArt = art.clone()
+		}
+		if g, ok := s.grants[ph][p.hash]; ok {
+			p.priorGrant = g.clone()
+		}
+		if tb, ok := s.tombstones[ph][p.hash]; ok {
+			cp := *tb
+			p.priorTomb = &cp
+		}
+		if fi, err := s.fsys.Root.Lstat(blobRel(p.hash)); err == nil && fi.Mode().IsRegular() {
+			p.blobBefore = true
+		}
+		total = satAdd(total, p.charge)
+	}
+	if err := s.admitWithReservationLocked(ph, newDocstore, newPrincipal, reservation); err != nil {
+		return nil, err
+	}
+	results := make([]*PutResult, 0, len(batch))
+	for i, p := range batch {
+		existed, err := s.promoteBlobLocked(p.hash, p.req.Data)
+		if err == nil {
+			err = s.upsertArtifactGrantLocked(ph, p.hash, p.id, p.opts)
+		}
+		if err != nil {
+			// IO failure mid-batch: roll back every item this
+			// batch already granted/restored so a refused batch
+			// persists no new access (PutMany IO minor, round 3).
+			// Blobs promoted for rolled-back new artifacts are
+			// unlinked when they did not exist before the batch.
+			s.rollbackPutManyLocked(ph, batch[:i+1])
+			return nil, err
+		}
+		results = append(results, &PutResult{
+			ArtifactID: p.id, Bytes: int64(len(p.req.Data)), Deduped: existed,
+			Summary: summaryOf(s.grants[ph][p.hash]),
+		})
+	}
+	if reservation != nil && reservation.store == s && reservation.ph == ph {
+		reservation.shrinkLocked(total)
+	}
+	// Expand to one result per input; duplicates after the first
+	// occurrence are Deduped.
+	expanded := make([]*PutResult, len(reqs))
+	used := make([]bool, len(batch))
+	for i, idx := range dupOf {
+		r := *results[idx]
+		if used[idx] {
+			r.Deduped = true
+		}
+		used[idx] = true
+		expanded[i] = &r
+	}
+	return expanded, nil
+}
+
+// samePutOptions compares normalized Put options for the PutMany
+// duplicate contract. Dimension pointers compare by value (distinct
+// pointers to equal values are the same options) and lineage
+// compares as a set, ignoring order and duplicates (PutMany
+// duplicate pointer values lineage set, round 6).
+func samePutOptions(a, b putOptions) bool {
+	if a.bytes != b.bytes || a.mediaType != b.mediaType ||
+		a.retention != b.retention || a.pinned != b.pinned ||
+		a.label != b.label || a.sourceJobID != b.sourceJobID {
+		return false
+	}
+	for _, pair := range [][2]*int64{
+		{a.pageCount, b.pageCount}, {a.widthPx, b.widthPx}, {a.heightPx, b.heightPx},
+	} {
+		if (pair[0] == nil) != (pair[1] == nil) {
+			return false
+		}
+		if pair[0] != nil && *pair[0] != *pair[1] {
+			return false
+		}
+	}
+	if (a.previewBinding == nil) != (b.previewBinding == nil) {
+		return false
+	}
+	if a.previewBinding != nil && !reflect.DeepEqual(a.previewBinding, b.previewBinding) {
+		return false
+	}
+	setA := make(map[string]bool, len(a.lineage))
+	for _, id := range a.lineage {
+		setA[id] = true
+	}
+	setB := make(map[string]bool, len(b.lineage))
+	for _, id := range b.lineage {
+		setB[id] = true
+	}
+	if len(setA) != len(setB) {
+		return false
+	}
+	for id := range setA {
+		if !setB[id] {
+			return false
+		}
+	}
+	return true
+}
+
+type putManyPrepared struct {
+	req    PutRequest
+	id     string
+	hash   string
+	opts   putOptions
+	charge int64 // reservation bytes this item actually consumes
+	// Pre-batch snapshots for IO rollback (PutMany IO minor).
+	priorArt   *Artifact
+	priorGrant *Grant
+	priorTomb  *Tombstone
+	blobBefore bool
+}
+
+// rollbackPutManyLocked undoes a partially applied PutMany batch in
+// reverse order: grants/artifacts created by the batch are removed,
+// pre-existing records are restored from snapshot, tombstones the
+// batch consumed are rewritten, and blobs the batch promoted for
+// brand-new artifacts are unlinked. Best-effort on IO error: memory
+// is always restored to the snapshot and quota reconciled, so a
+// failed rollback leaves at worst an orphan blob counted toward
+// quota (never a grant the caller was told did not persist).
+func (s *Store) rollbackPutManyLocked(ph string, batch []putManyPrepared) {
+	for i := len(batch) - 1; i >= 0; i-- {
+		p := batch[i]
+		// Grant: remove if created, restore if pre-existing.
+		if p.priorGrant == nil {
+			_ = s.fsys.removeRel(grantRel(ph, p.hash))
+			delete(s.grants[ph], p.hash)
+			if len(s.grants[ph]) == 0 {
+				delete(s.grants, ph)
+			}
+		} else {
+			restore := p.priorGrant.clone()
+			if cur, ok := s.grants[ph][p.hash]; ok && cur.EnvelopeVersion >= restore.EnvelopeVersion {
+				restore.EnvelopeVersion = cur.EnvelopeVersion + 1
+			}
+			if raw, err := encodeRecord("artifact_grant", restore.EnvelopeVersion, restore); err == nil {
+				_ = s.fsys.writeAtomicRel(grantRel(ph, p.hash), raw, 0o600)
+			}
+			if s.grants[ph] == nil {
+				s.grants[ph] = map[string]*Grant{}
+			}
+			s.grants[ph][p.hash] = restore
+		}
+		// Tombstone consumed by upsert: rewrite the snapshot.
+		if p.priorTomb != nil {
+			if _, ok := s.tombstones[ph][p.hash]; !ok {
+				tb := *p.priorTomb
+				tb.EnvelopeVersion++
+				if raw, err := encodeRecord("artifact_tombstone", tb.EnvelopeVersion, &tb); err == nil {
+					_ = s.fsys.writeAtomicRel(tombstoneRel(ph, p.hash), raw, 0o600)
+				}
+				if s.tombstones[ph] == nil {
+					s.tombstones[ph] = map[string]*Tombstone{}
+				}
+				s.tombstones[ph][p.hash] = &tb
+			}
+		}
+		// Artifact record: remove if created, restore if pre-existing.
+		if p.priorArt == nil {
+			_ = s.fsys.removeRel(artifactStateRel(p.hash))
+			delete(s.artifacts, p.hash)
+			// Unlink a blob this batch promoted when no grant
+			// anywhere references the hash; otherwise account it
+			// as an orphan until GC.
+			referenced := false
+			for _, byHash := range s.grants {
+				if _, ok := byHash[p.hash]; ok {
+					referenced = true
+					break
+				}
+			}
+			if !p.blobBefore && !referenced {
+				if err := s.fsys.removeRel(blobRel(p.hash)); err == nil {
+					delete(s.orphanBlobs, p.hash)
+				} else {
+					s.registerOrphanLocked(p.hash)
+				}
+			} else if !referenced {
+				s.registerOrphanLocked(p.hash)
+			}
+		} else {
+			restore := p.priorArt.clone()
+			if cur, ok := s.artifacts[p.hash]; ok && cur.EnvelopeVersion >= restore.EnvelopeVersion {
+				restore.EnvelopeVersion = cur.EnvelopeVersion + 1
+			}
+			if raw, err := encodeRecord("artifact", restore.EnvelopeVersion, restore); err == nil {
+				_ = s.fsys.writeAtomicRel(artifactStateRel(p.hash), raw, 0o600)
+			}
+			rc := restore.Refcount
+			restore.persistedRefcount = &rc
+			s.artifacts[p.hash] = restore
+		}
+	}
+	s.reconcileQuotaLocked()
 }
 
 // HasAccess reports whether the principal may read the artifact now
@@ -629,31 +1065,31 @@ func (s *Store) Grant(principal, artifactID string) (*Grant, error) {
 // openBlobLocked ACL-checks and opens the blob as a pinned FD: regular
 // file, no symlink, exact recorded size, mode tightened to 0400. The FD
 // pins the inode, so there is no path TOCTOU for the caller.
-func (s *Store) openBlobLocked(ph, hash, artifactID string) (*os.File, *ArtifactSummary, error) {
+func (s *Store) openBlobLocked(ph, hash, artifactID string) (*os.File, *ArtifactSummary, fs.FileInfo, error) {
 	g, err := s.grantForLocked(ph, hash)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	art, ok := s.artifacts[hash]
 	if !ok {
-		return nil, nil, ErrNotFound
+		return nil, nil, nil, ErrNotFound
 	}
 	if art.Bytes > s.cfg.MaxBlobBytes {
-		return nil, nil, fmt.Errorf("%w: blob exceeds size cap", ErrValidation)
+		return nil, nil, nil, fmt.Errorf("%w: blob exceeds size cap", ErrValidation)
 	}
 	file, st, err := s.fsys.openRegularRel(blobRel(hash), 0o400)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, nil, ErrNotFound
+			return nil, nil, nil, ErrNotFound
 		}
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if st.Size() != art.Bytes {
 		_ = file.Close()
-		return nil, nil, fmt.Errorf("%w: blob size does not match artifact record", ErrValidation)
+		return nil, nil, nil, fmt.Errorf("%w: blob size does not match artifact record", ErrValidation)
 	}
 	sum := summaryOf(g)
-	return file, &sum, nil
+	return file, &sum, st, nil
 }
 
 // OpenBlob returns the blob as an open file for streaming/range download
@@ -687,7 +1123,7 @@ func (s *Store) OpenBlob(principal, artifactID string) (*os.File, *ArtifactSumma
 		s.mu.Unlock()
 		return nil, nil, err
 	}
-	file, sum, err := s.openBlobLocked(ph, hash, artifactID)
+	file, sum, st, err := s.openBlobLocked(ph, hash, artifactID)
 	s.mu.Unlock()
 	if err != nil {
 		return nil, nil, err
@@ -702,6 +1138,13 @@ func (s *Store) OpenBlob(principal, artifactID string) (*os.File, *ArtifactSumma
 		_ = file.Close()
 		return nil, nil, fmt.Errorf("%w: blob failed content-hash verification", ErrValidation)
 	}
+	// Blob restat (round 7): identity after hashing must match
+	// identity at open before the FD is served.
+	st2, err := file.Stat()
+	if err != nil || !sameBlobIdentity(st, st2) || st2.Size() != sum.Bytes {
+		_ = file.Close()
+		return nil, nil, fmt.Errorf("%w: blob changed during verification", ErrValidation)
+	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		_ = file.Close()
 		return nil, nil, err
@@ -713,20 +1156,11 @@ func (s *Store) OpenBlob(principal, artifactID string) (*os.File, *ArtifactSumma
 // recorded size, and verifies the content hash on the way out; a
 // corrupted blob is an error, never served.
 func (s *Store) Read(principal, artifactID string) ([]byte, *ArtifactSummary, error) {
-	ph, err := PrincipalHash(principal)
-	if err != nil {
-		return nil, nil, err
-	}
-	hash, err := hashOfArtifactID(artifactID)
-	if err != nil {
-		return nil, nil, err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.checkOpenLocked(); err != nil {
-		return nil, nil, err
-	}
-	file, sum, err := s.openBlobLocked(ph, hash, artifactID)
+	// OpenBlob ACL-checks, pins the FD and hash-verifies without
+	// holding s.mu; reading the bytes here likewise stays off the
+	// store mutex so a large blob cannot stall every other store
+	// operation behind its read+hash (mutex hash, round 4).
+	file, sum, err := s.OpenBlob(principal, artifactID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -734,9 +1168,6 @@ func (s *Store) Read(principal, artifactID string) ([]byte, *ArtifactSummary, er
 	data := make([]byte, sum.Bytes)
 	if _, err := readFullAt(file, data); err != nil {
 		return nil, nil, err
-	}
-	if ArtifactIDFor(data) != artifactID {
-		return nil, nil, fmt.Errorf("%w: blob failed content-hash verification", ErrValidation)
 	}
 	return data, sum, nil
 }

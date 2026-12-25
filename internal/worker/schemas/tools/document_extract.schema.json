@@ -1,0 +1,180 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/tools/document_extract.schema.json",
+  "title": "document_extract Tool Schema",
+  "description": "Tool contract for document_extract (sync, read/full, R=T D=F I=T O=F). Unscoped reads over >10 pages return document_map instead of dumping whole-document text. Consumers MUST extract InputSchema from #/$defs/input and OutputSchema from #/$defs/output.",
+  "$defs": {
+    "IncludeKind": {
+      "type": "string",
+      "enum": ["text", "layout", "tables", "images", "attachments", "metadata", "links", "annotations"]
+    },
+    "DocumentMapEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "start_page"],
+      "properties": {
+        "title": { "type": "string", "maxLength": 512 },
+        "start_page": { "$ref": "../envelope.schema.json#/$defs/PageNumber" },
+        "end_page": { "$ref": "../envelope.schema.json#/$defs/PageNumber" },
+        "level": { "type": "integer", "minimum": 0, "maximum": 10 }
+      }
+    },
+    "ExtractedBlock": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["page", "kind", "text", "basis"],
+      "properties": {
+        "page": { "$ref": "../envelope.schema.json#/$defs/PageNumber" },
+        "bbox": { "$ref": "../envelope.schema.json#/$defs/PdfRect" },
+        "kind": {
+          "type": "string",
+          "enum": ["paragraph", "heading", "list_item", "caption", "header", "footer", "metadata", "annotation", "link", "attachment"]
+        },
+        "text": { "type": "string", "maxLength": 65536 },
+        "basis": { "type": "string", "enum": ["native", "ocr", "hybrid", "metadata"] },
+        "confidence": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "ExtractedTable": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["page", "rows"],
+      "properties": {
+        "page": { "$ref": "../envelope.schema.json#/$defs/PageNumber" },
+        "bbox": { "$ref": "../envelope.schema.json#/$defs/PdfRect" },
+        "headers": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 1024 },
+          "maxItems": 128
+        },
+        "rows": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "items": { "type": "string", "maxLength": 4096 },
+            "maxItems": 128
+          },
+          "maxItems": 2000
+        }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source"],
+      "properties": {
+        "source": { "$ref": "../envelope.schema.json#/$defs/SourceRef" },
+        "pages": { "$ref": "../envelope.schema.json#/$defs/PageRange" },
+        "region": { "$ref": "../envelope.schema.json#/$defs/PdfRect" },
+        "ref": { "$ref": "../cursor_ref.schema.json#/$defs/HitRefToken" },
+        "include": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/IncludeKind" },
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true,
+          "default": ["text"],
+          "description": "Content kinds to extract. Defaults to ['text'] for format='json'|'markdown', and normalizes to ['tables'] when format='rows' and include is omitted."
+        },
+        "format": {
+          "type": "string",
+          "enum": ["json", "markdown", "rows"],
+          "default": "json"
+        },
+        "hidden_text_policy": { "$ref": "../envelope.schema.json#/$defs/HiddenTextPolicy" },
+        "max_bytes": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 524288,
+          "default": 131072
+        },
+        "cursor": { "$ref": "../cursor_ref.schema.json#/$defs/CursorToken" },
+        "password_ref": { "$ref": "../envelope.schema.json#/$defs/PasswordRef" },
+        "_ack": { "$ref": "../envelope.schema.json#/$defs/AckFlag" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "format": { "const": "markdown" } }, "required": ["format"] },
+          "then": {
+            "properties": {
+              "include": {
+                "items": {
+                  "enum": ["text", "layout", "tables", "metadata", "links", "annotations"]
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "format": { "const": "rows" } }, "required": ["format"] },
+          "then": {
+            "properties": {
+              "include": {
+                "items": { "const": "tables" }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "artifact_id",
+        "extracted_pages",
+        "basis",
+        "confidence_summary",
+        "content_warning",
+        "hidden_text_findings",
+        "blocks",
+        "tables",
+        "truncated"
+      ],
+      "properties": {
+        "artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "extracted_pages": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/PageNumber" },
+          "maxItems": 2000
+        },
+        "basis": { "type": "string", "enum": ["native", "ocr", "hybrid", "none"] },
+        "confidence_summary": { "$ref": "../envelope.schema.json#/$defs/ConfidenceSummary" },
+        "content_warning": { "$ref": "../envelope.schema.json#/$defs/ContentWarning" },
+        "hidden_text_findings": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/HiddenTextFinding" },
+          "maxItems": 256
+        },
+        "document_map": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/DocumentMapEntry" },
+          "maxItems": 500
+        },
+        "blocks": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ExtractedBlock" },
+          "maxItems": 2000
+        },
+        "tables": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ExtractedTable" },
+          "maxItems": 200
+        },
+        "markdown": { "type": "string", "maxLength": 524288 },
+        "output_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "truncated": { "type": "boolean" },
+        "truncation": { "$ref": "../envelope.schema.json#/$defs/TruncationMeta" },
+        "next_cursor": { "$ref": "../cursor_ref.schema.json#/$defs/CursorToken" },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "truncated": { "const": true } }, "required": ["truncated"] },
+          "then": { "required": ["truncation"] },
+          "else": { "not": { "required": ["truncation"] } }
+        }
+      ]
+    }
+  }
+}

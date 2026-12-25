@@ -442,6 +442,10 @@ func (f *confinedFS) readFileRelFast(rel string, maxBytes int64, tightenPerm fs.
 		if err := file.Sync(); err != nil {
 			return nil, nil, f.markAmbiguous("chmod", rel, err)
 		}
+		st, err = file.Stat()
+		if err != nil {
+			return nil, nil, err
+		}
 	}
 	if st.Size() < 0 || st.Size() > maxBytes {
 		return nil, nil, fmt.Errorf("%w: %q exceeds %d byte cap", ErrValidation, path.Base(rel), maxBytes)
@@ -457,7 +461,17 @@ func (f *confinedFS) readFileRelFast(rel string, maxBytes int64, tightenPerm fs.
 		}
 		return nil, nil, err
 	}
-	return data, st, nil
+	// Blob restat (round 7): identity after the read must match
+	// identity at open, and the returned FileInfo describes the
+	// bytes read.
+	st2, err := file.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !sameBlobIdentity(st, st2) {
+		return nil, nil, fmt.Errorf("%w: %q changed during read", ErrValidation, path.Base(rel))
+	}
+	return data, st2, nil
 }
 
 // listDirRelCounted lists a directory in bounded batches, invoking count
@@ -545,7 +559,17 @@ func (f *confinedFS) readFileRel(rel string, maxBytes int64, tightenPerm fs.File
 		}
 		return nil, nil, err
 	}
-	return data, st, nil
+	// Blob restat (round 7): identity after the read must match
+	// identity at open, and the returned FileInfo describes the
+	// bytes read.
+	st2, err := file.Stat()
+	if err != nil {
+		return nil, nil, err
+	}
+	if !sameBlobIdentity(st, st2) {
+		return nil, nil, fmt.Errorf("%w: %q changed during read", ErrValidation, path.Base(rel))
+	}
+	return data, st2, nil
 }
 
 func tempName() (string, error) {
