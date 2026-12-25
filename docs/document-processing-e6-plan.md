@@ -1,13 +1,13 @@
 # remote-mcp Document / Image / PDF Pack — E6 Implementation Plan
 
-- **Version:** v2.1 (post-U0.3/U0.4 E6 gate adjudication)
-- **Date:** 2026-12-25 (HKT)
+- **Version:** v3 (E6 default-lock gate adjudication post-U2.0b)
+- **Date:** 2026-12-25 (UTC) / 2026-12-26 (HKT)
 - **Owner:** Yiyang
 - **Author / Design Authority:** E6 Principal Engineer session (`agy-bridge` on `juju-vm`)
 - **Coordinator:** Muse
-- **Adjudication Record:** `docs/document-processing-e6-adjudication.md` (design review §1–§3 + 2026-12-25 gate adjudication A–F §4)
-- **Target Repository:** `~/workspace/dev/repos/remote-mcp` (`github.com/deepyeet/remote-mcp`, gate baseline `a549196`, branch `main`)
-- **Status:** v2.1 — Owner approvals on record (*"Approve all complete all items autonomously"* + *"Roll out on VM too remember"* + `juju-vm` standing build approval). U0.3 **FROZEN WITH CONDITIONS (`C-A1`, `C-A2`)**; U0.4 FAIL 673/675 blocks ONLY `U2.3`/`U2.4` pending fresh held-out unit `U2.0`; `U1.3` → `U1.4` and parallel `U2.0a` authorized, followed by `U2.1` → `U2.2`/`U2.5`/`U2.0b` → E6 lock (`Plan v3`) → `U2.3`/`U2.4` → `U2.6` → `U2.7` (incl. live `juju-vm` production rollout verification).
+- **Adjudication Record:** `docs/document-processing-e6-adjudication.md` (§1–§4) + `docs/document-processing-e6-default-lock.md` (Plan v3 default-lock gate)
+- **Target Repository:** `~/workspace/dev/repos/remote-mcp` (`github.com/deepyeet/remote-mcp`, `doc-u20b` at `9490ae2` over `origin/main` `73089fe`)
+- **Status:** v3 — `U2.0b` PASSED `1799/1800` on `heldout_v2` (spent; never rescore). **Baseline defaults LOCKED; `U2.3` and `U2.4` UNLOCKED** upon `doc-u20b` merge (`M-C1`..`M-C3`). DocAligner enters `U2.3` as `advisory_crosscheck`, Tesseract is default-off opt-in, OCRmyPDF uses `--pdfa-backend internal`, and English KV is locked `en_kv_always_review: true` until compact supplementary gate **`U2.0c`** passes (runs in parallel with `U2.6`, before promotion / `U2.7` Part 2 live `juju-vm` rollout). Assignments de-escalated to Spark-default to protect remaining 5% Gemini weekly quota.
 
 ---
 
@@ -570,14 +570,14 @@ Phase 4 — v1.2 Pi Rollout & Optional Escalations:
 
 #### Phase 2 — v1.0 MVP (`juju-vm`, `deployment_profile: vm-doc`, First-Class Production Rollout)
 
-##### `U2.0` — Fresh Held-Out Benchmark Amendment & v1.0 Model Pinning Gate (`U2.0a` + `U2.0b`, Decision B/E/F)
-- **Dependencies:** `U2.0a` has no Phase 1 code dependency (runs **in parallel** with `U1.3`/`U1.4`, file-disjoint); `U2.0b` depends on `U2.0a` + `U2.1` container build and **gates `U2.3` & `U2.4`**.
-- **Files:** `deploy/doc-worker/{ledger.json,models/MANIFEST.sha256,licenses/}`, `docs/license-ledger.md`, `benchmarks/{preregistration-v2-amendment.json,generate_fixtures.py,prototypes/}`, `docs/u20-heldout-amendment-report.md`.
-- **Invariants:**
-  - `U2.0a`: Pins exact URLs + commits + SHA-256 + license-text hashes + real attributions in `ledger.json` for `docaligner-lcnet100`, `docaligner-fastvit-t8`, `rapidocr-ppocrv6-small`, `rapidocr-ppocrv4-cls` (separately), `verapdf` + `verapdf-profiles` (host/CI gate only), and records `tesseract`/`tesseract-traineddata` Debian bookworm pin plan (`DocQuadNet-256` & `UVDoc` deferred to v1.1/post-`U2.7`; `GC-Net` rejected/dropped; `rapidocr-dicts-fonts` excluded); commits `benchmarks/preregistration-v2-amendment.json` + fresh disjoint `heldout_v2/` (`N >= 25`/class, all 27 classes, fixed `encrypted_leak_evidence`) BEFORE any model executes on `heldout_v2/`.
-  - `U2.0b`: Tunes DocAligner/RapidOCR/Tesseract thresholds strictly on existing `tune/` (committed frozen), then executes **one-shot** offline inside the `U2.1` `--network=none` container against `heldout_v2/` (harness refuses `--sweeps`/`--summary-out`/`--contact-sheet` on `heldout_v2`; spent U0.4 `test/` never rescored) + verifies `pikepdf.pdfa` vs host `veraPDF` agreement.
-- **Acceptance:** `python3 deploy/doc-worker/gen_notice.py --check` + `U2.0b` report passes preregistered gates + **E6 Default-Lock Sign-Off (`Plan v3`)**.
-- **Implementer / Reviewer:** **Spark** (escalate to Neon High only if DocAligner heatmap wrapper hits snags) / **Spark** + **E6 Gate**.
+##### `U2.0` — Fresh Held-Out Benchmark Amendment & Supplementary Promotion Gate (`U2.0a` + `U2.0b` [DONE] + `U2.0c` [NEW])
+- **Status:** `U2.0a` merged (`d4a7e68`); `U2.0b` scored once on `doc-u20b` (`9490ae2`, `docs/u20b-heldout-report.md`, **PASS 1799/1800**, all 27 classes pass; `heldout_v2` **SPENT**, never rescore). **E6 Default-Lock Gate (`docs/document-processing-e6-default-lock.md`) unlocked `U2.3`/`U2.4` on locked baseline defaults.**
+- **New `U2.0c` (Compact Supplementary Held-Out Gate — DocAligner, OCRmyPDF/Tesseract, English KV):**
+  - **Dependencies:** `U2.3` & `U2.4` (runs **in parallel** with `U2.6` & `U2.7` Part 1; does NOT block `U2.3`/`U2.4`/`U2.6`). Blocks promotion of DocAligner to `primary_ensemble`, verified OCRmyPDF PDF/A-2b `pass` claims, and lifting `en_kv_always_review: true`.
+  - **Files:** `benchmarks/{pyproject.toml,uv.lock,preregistration-v3-supp.json,generate_fixtures.py}`, `docs/u20c-supp-report.md`.
+  - **Invariants:** Reconcile `benchmarks/pyproject.toml` Pillow `12.3.0` → `13.0.0` before generating fresh disjoint `heldout_v3_supp/` (400 corner fixtures [6×50 receipts + 100 `no_doc_negative`], 150 OCR/OCRmyPDF/Tesseract PDF/A-2b fixtures [3×50], 100 English KV fixtures [50 shared + 50 harder EN]); commit preregistration BEFORE scoring; tune DocAligner/Tesseract/EN-KV strictly on existing `tune/`; score **one-shot** offline in `U2.1` `--network=none` container + host `veraPDF 1.30.4` flavour 2b check (spent `test/` and `heldout_v2/` untouched).
+  - **Promotion gates:** DocAligner all 6 receipt classes pass + `0` clipped + `100/100` `no_doc_negative` + pale abstain `<=1/50`; OCRmyPDF PDF/A-2b `>=0.96` veraPDF 2b PASS + `0` false `pikepdf.pdfa` `pass` + total/date `>=0.92`/lang + `0` wrong-confident + RSS `<=2.0 GiB`; English KV `total+date >=0.92`, `wrong_confident == 0`, `arithmetic_ok >=0.85`, `merchant >=0.85`.
+  - **Implementer / Reviewer:** **Spark** / **Spark** + **E6** (gate sign-off if promoting).
 
 ##### `U2.1` — Rootless Docker Multi-Arch Image, Supervisor, Model Manifest & 3-Play Ansible (`B-05`, `B-09`, `M-04`, `M-05`, `M-21`, `Q-01`)
 - **Dependencies:** `U0.1`, `U0.3`, `U1.3` *(Ansible `play-01-host-prereqs.yml` execution gated on Owner approval).*
@@ -593,19 +593,19 @@ Phase 4 — v1.2 Pi Rollout & Optional Escalations:
 - **Acceptance:** `python3 -m pytest worker/tests/test_read_ops.py`.
 - **Implementer / Reviewer:** **Spark** / **Spark** — bounded read-only library integrations against frozen `U0.3` schemas.
 
-##### `U2.3` — `scan_process` MVP (`receipt`, `photo`, `form`, `manual` profiles)
-- **Dependencies:** `U2.1`, **E6 `U2.0b` Default-Lock Gate (`Plan v3`)** *(U0.4 provisional defaults expire before this unit)*.
+##### `U2.3` — `scan_process` MVP (`receipt`, `photo`, `form`, `manual` profiles) — **UNLOCKED (Plan v3)**
+- **Dependencies:** `U2.1`, `doc-u20b` merged to `main` (`docs/document-processing-e6-default-lock.md`).
 - **Files:** `worker/ops/scan_process.py`, `worker/engines/{corners,geometry,enhance}.py`, `worker/tests/test_scan_process.py`.
-- **Invariants:** Locked `U2.0b` DocAligner (`lcnet100`/`fastvit_t8`) + classical + `EdgeSnapCornerRefiner` corner ensemble (`DocQuadNet-256` & `UVDoc` deferred to v1.1/post-`U2.7`; `GC-Net` rejected); low confidence / disagreement emits `review_items` (`overlay_artifact_id`, no host path); no-doc returns `no_document`; single composed `cv2.remap`; `dewarp` defaults `"off"`/perspective-only in v1.0; archival color luminance-ratio division preserves stamps; Sauvola via `cv2.boxFilter` (derivative only); tall receipt aspect preserved in lossless JPEG PDF; `quad_overrides` in canonical normalized pixels.
-- **Acceptance:** `python3 -m pytest worker/tests/test_scan_process.py && python3 benchmarks/score.py --suite scan`.
-- **Implementer / Reviewer:** **Gemini Neon High** / **Spark** — algorithmic CV ensemble and composed remap math.
+- **Invariants:** Locked classical multi-strategy ensemble + `EdgeSnapCornerRefiner` + glyph-row/border/agreement abstention as proven fallback/cross-check; **DocAligner (`lcnet100` default candidate, `fastvit_t8` selectable) wired behind `docaligner_mode: "advisory_crosscheck"` guardrail** (agree `IoU >= 0.92` + `EdgeSnap` → accept; classical abstain + DocAligner valid → **`needs_review: true` with overlay**, NEVER silent crop; disagree `IoU < 0.92` or weak peak → veto silent classical crop to `needs_review: true`; promotion to `primary_ensemble` gated on `U2.0c`); `DocQuadNet-256` & `UVDoc` deferred to v1.1/post-`U2.7`, `GC-Net` rejected; no-doc returns `no_document`; single composed `cv2.remap`; `dewarp` default `"off"` (perspective-only); archival-colour luminance-ratio master preserves stamps; Sauvola via `cv2.boxFilter` derivative-only; tall receipt aspect preserved in lossless JPEG PDF; `quad_overrides` in canonical normalized pixels.
+- **Acceptance:** `python3 -m pytest worker/tests/test_scan_process.py` (incl. `advisory_crosscheck` agree/veto/pale-review/no-doc tests) + `tune/` regression check (never rescore spent `heldout_v2`).
+- **Implementer / Reviewer:** **Spark** / **Spark** *(de-escalated from Neon High per 5% Gemini weekly quota; escalate to Neon High only on 2-round review failure or post-reset)*.
 
-##### `U2.4` — `document_ocr` MVP (OCRmyPDF + RapidOCR + PDF/A + Receipt KV)
-- **Dependencies:** `U2.1`, **E6 `U2.0b` Default-Lock Gate (`Plan v3`)** *(U0.4 provisional defaults expire before this unit)*.
-- **Files:** `worker/ops/ocr.py`, `worker/engines/{ocr_rapid,ocr_tesseract,pdfa,receipt_kv}.py`, `worker/tests/test_ocr.py`.
-- **Invariants:** Hard-reject `rapidocr_tiny` for `ja`/`zh`/`auto`; offline pinned `rapidocr-ppocrv6-small` + `rapidocr-ppocrv4-cls` (zero standalone dict/font files); pinned Debian Tesseract fallback + `jpn_vert`; OCRmyPDF `--jobs 1` with `TMPDIR` inside `jobs/<id>/tmp`; `skip_text` default; `pikepdf.pdfa.check()` (`not_checked` never `pass`, agreement verified against pinned host `veraPDF` in CI); receipt KV validates JP 8%/10% tax arithmetic, handles en merchant/label line-joining, and masks card digits everywhere; low-confidence totals emit `review_items`.
-- **Acceptance:** `python3 -m pytest worker/tests/test_ocr.py && python3 benchmarks/score.py --suite ocr_pdfa`.
-- **Implementer / Reviewer:** **Spark** / **Gemini Neon High** — integration with mandatory high-tier review of Japanese routing, PDF/A verdicts, and card masking.
+##### `U2.4` — `document_ocr` MVP (RapidOCR + OCRmyPDF internal + Tesseract opt-in + PDF/A + Receipt KV) — **UNLOCKED (Plan v3)**
+- **Dependencies:** `U2.1`, `doc-u20b` merged to `main` (`docs/document-processing-e6-default-lock.md`).
+- **Files:** `worker/ops/ocr.py`, `worker/engines/{ocr_rapid,ocr_tesseract,pdfa,receipt_kv}.py`, `worker/tests/test_ocr.py` (plus `worker/registry.py` capability probe fix if needed for Ghostscript-free OCRmyPDF).
+- **Invariants:** Locked primary OCR: offline pinned `rapidocr-ppocrv6-small` + `rapidocr-ppocrv4-cls` at `limit_side_len=736, box_thresh=0.5, unclip_ratio=1.6` (zero standalone dict/font files; hard-reject `rapidocr_tiny` for `ja`/`zh`/`auto`; `medium` explicit escalation); **Tesseract 5.3.0 default OFF** under `engine: "auto"` (explicit `engine: "tesseract"`, `jpn_vert`, or `cross_check: true` only; never silently overwrites RapidOCR totals/dates); **OCRmyPDF** wired with `--jobs 1`, `TMPDIR` inside `jobs/<id>/tmp`, and Ghostscript-free `--pdfa-backend internal` (fix U2.1b capability probe; if pinned OCRmyPDF hard-requires Ghostscript for any PDF/A step, fail closed on `pdfa-2b` with `missing_dependency` and keep `output_type: "pdf"` working); `skip_text` default; locked `pikepdf.pdfa.check()` advisory verdicts (`claim_unverified` / `pass` / `fail` / `not_checked` — never promote `not_checked` to `pass`, verified `pass` claim gated on `U2.0c` veraPDF 2b agreement); receipt KV locks arithmetic-validation + review-routing invariant (`ja`/`zh` confident when reconciled; **`en_kv_always_review: true` default until `U2.0c` passes**, while implementing EN item/merchant line-joining tuned on `tune/`; card digits masked everywhere).
+- **Acceptance:** `python3 -m pytest worker/tests/test_ocr.py` (incl. `tiny` reject, `en_kv_always_review`, Tesseract opt-in/disagreement review, OCRmyPDF internal PDF/A honest verdict, card-digit masking) + `tune/` check (never rescore spent `heldout_v2`).
+- **Implementer / Reviewer:** **Spark** / **Spark** *(escalate reviewer to Neon High only if ja-routing/PDF-A/card-masking review stalls; preserves remaining 5% Gemini weekly quota)*.
 
 ##### `U2.5` — `document_transform` & `document_sanitize` MVP
 - **Dependencies:** `U2.1`.
@@ -619,16 +619,16 @@ Phase 4 — v1.2 Pi Rollout & Optional Escalations:
 - **Files:** `worker/ops/pipeline.py`, `worker/recipes/core_*.py`, `worker/tests/test_pipeline_mvp.py`, `internal/docpack/pipeline_test.go`.
 - **Invariants:** Implements MVP recipes (`receipt_archive`, `photo_scan`, `searchable_pdf`, `tax_evidence_pack`, `publish_clean`) + `resume_from_job` + `overrides` (`quad_overrides`, `field_overrides`) verifying parent hash match; recipes are strictly static declarative step graphs (never execute document text); partial batch failures produce usable artifacts + explicit gap list + `partial: true`; `tax_evidence_pack` performs async OCR/KV duplicate pairing (`same_purchase_pair`).
 - **Acceptance:** `python3 -m pytest worker/tests/test_pipeline_mvp.py && go test -race ./internal/docpack/...`.
-- **Implementer / Reviewer:** **Spark** / **Gemini Neon High** — composition over verified ops with mandatory high-tier review of resume/lineage/partial-failure invariants.
+- **Implementer / Reviewer:** **Spark** / **Spark** *(escalate reviewer to Neon High only on failed resume/lineage invariant loop; preserves remaining 5% Gemini weekly quota)* — static declarative composition over verified ops.
 
 ##### `U2.7` — **HARD GATE:** Pre-v1.0 MVP Security, Isolation, Clean-VM Recreation & **Live `juju-vm` Production Rollout Gate** (`B-07`, `B-09`, `M-22`)
-- **Dependencies:** `U1.4`, `U2.1`–`U2.6`.
+- **Dependencies:** `U1.4`, `U2.1`–`U2.6` *(plus `U2.0c` before Part 2 if promoting DocAligner/OCRmyPDF-PDF-A/EN-KV; otherwise ships safely in guardrailed mode)*.
 - **Files:** `tests/security/test_mvp_security.py`, `tests/e2e/test_mvp_e2e.py`, `docs/document-processing-v10-security-review.md`.
 - **Invariants:**
   - *Part 1 (Pre-Deploy Security & Recreation):* (1) container `--network=none` egress block + RO `artifacts/`/`models/` tamper block + `os.pipe` secret isolation + cross-job staging check + `C-A1`/`C-A2`, (2) symlink-swap/hardlink/FIFO/home-root/cross-principal artifact-ID/session-mismatch attacks, (3) audit log sentinel leak = 0, (4) `light` p95 latency benchmark while `heavy` OCR runs, (5) full US-01/US-02/US-07/US-08/US-13/US-14 E2E via `client.py upload` → `document_pipeline` → `client.py download` + SHA-256 check, (6) clean-VM/snapshot Ansible recreation + rollback test, (7) `pi-muse2` `off` verification, (8) `gen_notice.py --check`.
-  - *Part 2 (Live `juju-vm` Production Rollout Verification — per owner "Roll out on VM too remember"):* Execute `play-01-host-prereqs.yml` (diff/check first, rollback recorded) + `play-02-doc-pack-user.yml` + `play-03-client-rollout.yml` live on `juju-vm` & Muse VM connector; verify live `vm document_capabilities` (expected pinned digest + verified models), live `client.py upload` → `vm document_pipeline(receipt_archive)` synthetic batch → `client.py download` SHA-256 parity, live `systemctl --user restart remote-mcp-doc-worker remote-mcp` clean recovery + existing 30 host tools intact, and rollback drill. **Unlocks G-3 blind validation of the 7 private Fukuoka receipts inside Rootless Docker.**
-- **Acceptance:** Full gate matrix green (§8.3) + **Fresh Gemini Neon High Security Reviewer + E6 Sign-Off** *(no agy Claude/GPT routing while weekly pool at 5%)*.
-- **Implementer / Reviewer:** **Spark** (test harness) + **Fresh Gemini Neon High Security Reviewer** + **E6 Sign-Off**.
+  - *Part 2 (Live `juju-vm` Production Rollout Verification — per owner "Roll out on VM too remember"):* Execute `play-01-host-prereqs.yml` (diff/check first, rollback recorded) + `play-02-doc-pack-user.yml` + `play-03-client-rollout.yml` live on `juju-vm` & Muse VM connector; verify live `vm document_capabilities` (expected pinned digest + verified models), live `client.py upload` → `vm document_pipeline(receipt_archive)` synthetic batch → `client.py download` SHA-256 parity, live `systemctl --user restart remote-mcp-doc-worker remote-mcp` clean recovery + existing host tools intact, and rollback drill. **Unlocks G-3 blind validation of the 7 private Fukuoka receipts inside Rootless Docker.**
+- **Acceptance:** Full gate matrix green (§8.3) + **Fresh Spark Adversarial Security Reviewer + E6 Sign-Off** *(zero agy Claude/GPT routing; final 5% Gemini reserved strictly for E6 gate sign-off or post-reset)*.
+- **Implementer / Reviewer:** **Spark** (test harness + live rollout) + **Fresh Spark Adversarial Security Reviewer** + **E6 Sign-Off**.
 
 ---
 
@@ -820,11 +820,17 @@ Phase 4 — v1.2 Pi Rollout & Optional Escalations:
 - **E6 adjudication & v2 turn (2026-12-25, Gemini Neon XHigh via `agy-bridge`):** runtime ~9m05s; 20 tool calls; input 305,684, output 73,056, cached read 2,508,478, thought 20,893, total 2,887,218 tokens. Gemini weekly `97% → 95%` remaining, five-hour `91% → 84%` remaining; agy Claude/GPT unchanged (`5%` weekly / `100%` five-hour).
 
 - **E6 gate adjudication turn v2.1 (2026-12-25, Gemini Neon via `agy-bridge`):** Pre-turn coordinator preflight Gemini weekly `69%` remaining (reset 2026-12-27T03:51:46Z), five-hour `78%` remaining; agy Claude/GPT weekly `5%` remaining (not used). *[Coordinator placeholder: fill exact token usage, runtime, and post-turn delta from bridge reply JSON.]*
+- **E6 default-lock gate turn v3 (2026-12-25 UTC / 2026-12-26 HKT, Gemini Neon via `agy-bridge`):** Pre-turn Gemini weekly `5%` remaining (reset `2026-12-27T03:51:46Z`), five-hour `23%` (`2026-12-26T00:38:25Z`); agy Claude/GPT weekly `0%`. Coordinator-filled: runtime ~3 min, 10 tool calls; input 538,395, output 28,742, cached read 967,782, thought 6,545, total 1,534,919 tokens. Post-turn Gemini weekly 5% -> 2% remaining, five-hour 23% -> 11% remaining (upper bound for this turn: a concurrent pl7-impl Neon turn was running in the same window); agy Claude/GPT weekly 0% unchanged.
 
 ---
 
 ## 14. Changelog
 
+- **v3 (2026-12-26 HKT):** E6 default-lock gate adjudication post-`U2.0b` (`docs/u20b-heldout-report.md` PASS 1799/1800 on spent `heldout_v2`; full record in `docs/document-processing-e6-default-lock.md`):
+  1. **Unlocked `U2.3` & `U2.4`** (upon `doc-u20b` merge under `M-C1`..`M-C3`) with locked baseline defaults: classical corner ensemble + `EdgeSnap` (fallback/cross-check), archival-colour master / Sauvola derivative / dewarp off / GC-Net off, RapidOCR `PP-OCRv6-small` + `PP-OCRv4` cls primary OCR (`limit_side_len=736, box_thresh=0.5, unclip_ratio=1.6`), arithmetic-validated KV review-routing invariant, and `pikepdf.pdfa` advisory (`claim_unverified`, 50/50 host `veraPDF 1.30.4` agreement).
+  2. **Hybrid guardrail + supplementary gate `U2.0c`:** DocAligner enters `U2.3` as `advisory_crosscheck` (never unilateral auto-crop); Tesseract stays default-off opt-in; OCRmyPDF uses Ghostscript-free `--pdfa-backend internal` (fixing U2.1b probe); compact pre-registered gate **`U2.0c`** (400 corner + 150 OCR/PDF-A + 100 EN-KV fixtures, Pillow `13.0.0` reconciled, runs parallel with `U2.6`) gates promotion before `U2.7` Part 2.
+  3. **English KV:** Locked `en_kv_always_review: true` in `U2.4` until `U2.0c` passes `total+date >= 0.92`, `wrong_confident == 0`, `arithmetic_ok >= 0.85`, `merchant >= 0.85`.
+  4. **Quota rebalancing:** De-escalated `U2.3`, `U2.4`, `U2.6`, `U2.0c`, and `U2.7` harness/review to **Spark** to conserve final 5% Gemini weekly quota for E6 sign-off (agy Claude/GPT 0%).
 - **v2.1 (2026-12-25 HKT):** E6 gate adjudication (Decisions A–F in `docs/document-processing-e6-adjudication.md` §4) on baseline `a549196`:
   1. **U0.3 (`fcebfac`/`22b0dab`):** `FREEZE WITH CONDITIONS` (`C-A1` full bundled JSON Schema + `ValidateWorkerArgs` gate; `C-A2` audit/error non-leak of whitelisted form-field maps), plus `internal/server` `umask 0002` test-dir chmod hygiene in `U1.3`.
   2. **U0.4 (`5590ee1`, FAIL 673/675):** Partial gate blocking ONLY `U2.3`/`U2.4` engine-default lock-in; provisional defaults expire before `U2.3`/`U2.4`; inserted named unit **`U2.0` (`U2.0a` ∥ `U1.3`/`U1.4`, `U2.0b` one-shot inside `U2.1` container → E6 lock in `Plan v3`)**.

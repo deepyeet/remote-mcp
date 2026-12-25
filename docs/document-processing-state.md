@@ -1,6 +1,6 @@
 # Document-processing pack — persistent state
 
-Last updated: 2026-12-26 HKT, after the 63-tool integration was merged to `main` at `7e6a126`; next is U2.1 (see checkpoint at end of file). Prior: 2026-12-25 HKT E6 gate adjudication (`docs/document-processing-e6-adjudication.md` §4 + `docs/document-processing-e6-plan.md` **v2.1**).
+Last updated: 2026-12-26 HKT, after E6 default-lock gate adjudication (**Plan v3**, `docs/document-processing-e6-default-lock.md`) on `doc-u20b` (`9490ae2`); `U2.3`/`U2.4` unlocked upon `doc-u20b` merge (see checkpoint at end of file).
 
 ## Current step
 
@@ -39,7 +39,8 @@ E6 gate adjudication complete on `main` at `a549196`. **Merged on `main`:** `U0.
 - `docs/u04-prototype-report.md` sha256 `be7eb7fe57929541b799c6a7f0cb94259fe507bb1f01e5ec30602827ca73ba03` (375 lines)
 - `docs/license-ledger.md` sha256 `1913372502084a363bcf5f1f41b96de67fa7673640b9643f3f46ab2b01f85` (326 lines)
 - `docs/document-processing-e6-adjudication.md` sha256 `88f5690743897aa5f8b1f678b0c716dff927452fbc6a00d70113904621cd7858` (191 lines; includes §4 2026-12-25 Gate Adjudication A–F)
-- `docs/document-processing-e6-plan.md` **v2.1** sha256 `29d310d74f848bb6e5a9ce3f4c4d2a58a5389cf0451b0a3d15e2ee26f6b1cda8` (845 lines)
+- `docs/document-processing-e6-plan.md` **v3** sha256 `6969a8ac2b5ea7cb8460668bf9345af8e38145b351f7afdd25ac2155677756c0` (851 lines)
+- `docs/document-processing-e6-default-lock.md` sha256 `5ca232396ab293ca51ff226d3a2c9abc7e212d12509927bb7efbd804b010f75a` (128 lines; Plan v3 default-lock gate)
 
 *(Rule per m-01: any edit to `docs/document-processing-e6-plan.md`, including quota updates, must update its SHA-256 and line count here in the same step.)*
 
@@ -202,3 +203,12 @@ Coordinator (Muse):
 - **veraPDF agreement measured:** pinned host-only 1.30.4 fetched hash-verified via `fetch_models.py --include host-only`, installed transiently in `/tmp`, validated on tune first; heldout `pdfa_claim` veraPDF flavour 2b FAIL 50/50 agreeing with pikepdf.pdfa fail 50/50, claim reported `claim_unverified` 50/50. Never entered image/models mount.
 - **Deviation for E6 (material):** DocAligner lcnet100/fastvit_t8 and Tesseract/OCRmyPDF were NOT exercised (brief narrowed harness to exactly U0.4; amendment H1/H2 + Decision E envisaged them). Their accuracy on this corpus is unmeasured and now unmeasurable on it. Report gives per-default lock inputs (classical corners as fallback, RapidOCR-small primary, archival colour, PDF/A advisory, forms fail-closed/CJK, fresh-PDF redaction, constrained NCC stitch supported; English KV confident-extract and DocAligner/Tesseract defaults not supported) but **locks nothing** — E6 default-lock gate (Plan v3) decides whether U2.3/U2.4 unlock and whether DocAligner/Tesseract enter as unevaluated candidates or need a supplementary fresh corpus.
 - **Next:** E6 default-lock adjudication, then U2.3/U2.4 (plus U2.2/U2.5 parallel tracks), U2.6, U2.7 security + live VM rollout. Private receipts still post-U2.7 only. Branch `doc-u20b` pushed, not merged, nothing deployed.
+
+## Checkpoint 2026-12-26 HKT — E6 default-lock gate adjudicated (Plan v3, `doc-u20b`)
+
+- **Verdict (`docs/document-processing-e6-default-lock.md` + `docs/document-processing-e6-plan.md` v3):** **UNLOCK `U2.3` & `U2.4`** upon merging `doc-u20b` (`0a08f7a` + `9490ae2` + this adjudication commit) to `main` under merge conditions `M-C1`..`M-C3` (no rebase of scored commits, `heldout_v2` stays spent/untouched, reconcile Pillow `12.3.0` → `13.0.0` in `U2.0c`).
+- **Locked defaults:** Classical corners + `EdgeSnap` + abstention (fallback/cross-check only), archival-colour master / Sauvola derivative / dewarp off / GC-Net off, RapidOCR `PP-OCRv6-small` + `PP-OCRv4` cls primary OCR (`736/0.5/1.6`), arithmetic-validated KV review-routing invariant, `pikepdf.pdfa` advisory (`claim_unverified`, 50/50 host `veraPDF 1.30.4` agreement), signed/DocMDP fail-closed, CJK Type0 dual-renderer, fresh-PDF text-rebuild redaction, constrained NCC stitch.
+- **Hybrid guardrails + supplementary gate `U2.0c`:** DocAligner (`lcnet100`/`fastvit_t8`) enters `U2.3` as `advisory_crosscheck` (may veto silent classical crop or surface review overlay when classical abstains; never unilateral auto-crop); Tesseract stays default-off opt-in (`engine: "auto"` uses RapidOCR only); OCRmyPDF runs Ghostscript-free `--pdfa-backend internal` (fixing U2.1b probe; fail closed if Ghostscript required); English KV locked `en_kv_always_review: true`. Compact pre-registered **`U2.0c`** (400 corner + 150 OCR/PDF-A + 100 EN-KV fixtures in fresh `heldout_v3_supp/`) runs in parallel with `U2.6` and gates DocAligner promotion, verified OCRmyPDF PDF/A-2b `pass` claims, and lifting `en_kv_always_review` (`total+date >= 0.92`, `wrong_confident == 0`, `arithmetic_ok >= 0.85`, `merchant >= 0.85`).
+- **Assignments (quota-tight: Gemini weekly 5% left until 2026-12-27T03:51:46Z, agy Claude/GPT 0%):** Spark impl + Spark rev for `U2.2`, `U2.5`, `U2.3`, `U2.4`, `U2.6`, `U2.0c`, and `U2.7` harness/adversarial review; reserve final 5% Gemini / post-reset strictly for E6 gate sign-off (`U2.0c` promotions, `U2.7` live `juju-vm` v1.0 release).
+- **Quota (E6 default-lock turn):** Coordinator-filled: runtime ~3 min, 10 tool calls; input 538,395, output 28,742, cached read 967,782, thought 6,545, total 1,534,919 tokens. Post-turn Gemini weekly 5% -> 2% remaining, five-hour 23% -> 11% remaining (upper bound for this turn: a concurrent pl7-impl Neon turn was running in the same window); agy Claude/GPT weekly 0% unchanged.
+- **Next:** Coordinator verified diff in `remote-mcp-u20b` and committed/pushed `doc-u20b` (not merged/deployed in that step); merge to `main` under `M-C1`..`M-C3`, then dispatch **`U2.3` & `U2.4`** (parallel with `U2.2`/`U2.5`) → **`U2.6` ∥ `U2.0c`** → **`U2.7` (Security + Live `juju-vm` v1.0 Rollout)**. Private receipts remain strictly post-`U2.7` (G-3).
