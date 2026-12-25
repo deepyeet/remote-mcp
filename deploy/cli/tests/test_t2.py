@@ -260,7 +260,9 @@ class TestTemplates(unittest.TestCase):
         self.assertLessEqual(len(text.split()), 200)
         for needle in ("vm wait", "vm bridge usage", "sleep-polling",
                        "states why", "bundle-transfer", "mirrors",
-                       "stacked", "Checkpoint"):
+                       "Stacked", "Checkpoint", "one worktree per task",
+                       "origin/main", "shared local main", "push early",
+                       "ride-along"):
             self.assertIn(needle, text)
 
     def test_docs_proposal_is_proposal_only(self):
