@@ -47,12 +47,23 @@ type StdinInput struct {
 	WaitForExit    bool   `json:"wait_for_exit,omitempty"`
 	OutputMode     string `json:"output_mode,omitempty"`
 	CleanANSI      bool   `json:"clean_ansi,omitempty"`
+	// SinceOffset reads from an absolute output offset without removing
+	// anything, so a lost response can be read again.
+	SinceOffset *int64 `json:"since_offset,omitempty"`
+	CoalesceMS  *int   `json:"coalesce_ms,omitempty"`
 }
 type TerminateInput struct {
 	SessionID string `json:"session_id"`
 	Signal    string `json:"signal,omitempty"`
 }
 
+// maxReplayBytes is how many already delivered bytes a session keeps so a
+// lost response can be read again. Undelivered output is kept up to
+// maxBufferBytes in total.
+const maxReplayBytes = 256 << 10
+
+// Output is addressed by absolute offsets: raw bytes since the session
+// started, whatever clean_ansi, output_mode or invalid UTF-8 do to the text.
 type session struct {
 	mu                          sync.Mutex
 	interact                    chan struct{}
@@ -69,10 +80,13 @@ type session struct {
 	signal                      string
 	waitError                   string
 	timedOut                    bool
-	pending                     []byte
-	dropped                     int64
+	buf                         []byte // retained output
+	base                        int64  // absolute offset of buf[0]
+	read                        int64  // cursor for calls without since_offset
+	dropped                     int64  // undelivered bytes lost, not yet reported
 	totalDropped                int64
-	notify                      chan struct{}
+	changed                     chan struct{} // closed and replaced under mu on append and exit
+	requestID                   string
 	done                        chan struct{}
 	readDone                    chan struct{}
 	killOnce                    sync.Once
@@ -215,7 +229,12 @@ func (r *Runtime) execCommand(ctx context.Context, principal string, in ExecInpu
 			if s == nil {
 				return protocol.Result{}, fmt.Errorf("request_id already executed as session %s; its output session was recycled and the command will not be replayed", rec.SessionID)
 			}
-			out, e := s.poll(ctx, yield, spec, waitForExit)
+			// The caller is saying it never saw the first response, so
+			// replay from the earliest retained byte. Reading by offset
+			// removes nothing and needs no interact lock: the abandoned
+			// first call may still be holding it.
+			var earliest int64
+			out, e := s.pollLocked(ctx, yield, spec, waitForExit, &earliest, 0)
 			if e != nil {
 				return protocol.Result{}, e
 			}
@@ -274,7 +293,7 @@ func (r *Runtime) execCommand(ctx context.Context, principal string, in ExecInpu
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
 	sort.Strings(cmd.Env)
-	s := &session{id: hex.EncodeToString(idBytes), principal: principal, command: in.Cmd, cwd: cwd, cmd: cmd, tty: in.TTY, startedAt: time.Now().UTC(), interact: make(chan struct{}, 1), notify: make(chan struct{}, 1), done: make(chan struct{}), readDone: make(chan struct{}), killDone: make(chan struct{})}
+	s := &session{id: hex.EncodeToString(idBytes), principal: principal, command: in.Cmd, cwd: cwd, cmd: cmd, tty: in.TTY, startedAt: time.Now().UTC(), interact: make(chan struct{}, 1), changed: make(chan struct{}), requestID: in.RequestID, done: make(chan struct{}), readDone: make(chan struct{}), killDone: make(chan struct{})}
 	if err := ctx.Err(); err != nil {
 		r.mu.Unlock()
 		return protocol.Result{}, err
@@ -342,39 +361,78 @@ func (r *Runtime) execCommand(ctx context.Context, principal string, in ExecInpu
 	return protocol.JSONResult(out), nil
 }
 
+// end is the offset just past the newest output byte.
+func (s *session) end() int64 { return s.base + int64(len(s.buf)) }
+
+// unread counts the bytes a call without since_offset has not received.
+func (s *session) unread() int64 { return s.end() - max(s.read, s.base) }
+
+// boundaryLocked is the offset up to which output can be returned: while the
+// command runs, a rune still being written is held back.
+func (s *session) boundaryLocked() int64 {
+	if s.finishedAt.IsZero() {
+		return s.base + int64(completeUTF8Prefix(s.buf))
+	}
+	return s.end()
+}
+
+// cursorLocked is where a read starts: since_offset, or the session cursor
+// when from is nil, never before the oldest retained byte.
+func (s *session) cursorLocked(from *int64) int64 {
+	if from != nil {
+		return max(*from, s.base)
+	}
+	return max(s.read, s.base)
+}
+
+func (s *session) wakeLocked() {
+	close(s.changed)
+	s.changed = make(chan struct{})
+}
+
 func (s *session) wake() {
-	select {
-	case s.notify <- struct{}{}:
-	default:
+	s.mu.Lock()
+	s.wakeLocked()
+	s.mu.Unlock()
+}
+
+// discardFrontLocked releases the oldest n retained bytes. Reslicing keeps
+// appends amortized constant; append reallocates and frees the old array.
+func (s *session) discardFrontLocked(n int) {
+	s.buf = s.buf[n:]
+	s.base += int64(n)
+}
+
+// trimReplayLocked releases delivered bytes beyond the replay window.
+func (s *session) trimReplayLocked() {
+	if excess := s.read - s.base - maxReplayBytes; excess > 0 {
+		s.discardFrontLocked(int(excess))
 	}
 }
+
 func (s *session) appendOutput(p []byte) {
 	s.mu.Lock()
-	if len(p) >= maxBufferBytes {
-		s.dropped += int64(len(s.pending) + len(p) - maxBufferBytes)
-		s.pending = append(s.pending[:0], p[len(p)-maxBufferBytes:]...)
-	} else {
-		overflow := len(s.pending) + len(p) - maxBufferBytes
-		if overflow > 0 {
-			s.dropped += int64(overflow)
-			copy(s.pending, s.pending[overflow:])
-			s.pending = s.pending[:len(s.pending)-overflow]
-		}
-		s.pending = append(s.pending, p...)
-	}
-	// Never leave a cut UTF-8 continuation byte at the start after dropping bytes.
-	if s.dropped > 0 {
-		n := 0
-		for n < len(s.pending) && s.pending[n]&0xc0 == 0x80 {
-			n++
-		}
-		if n > 0 {
-			s.dropped += int64(n)
-			s.pending = s.pending[n:]
+	defer s.mu.Unlock()
+	s.buf = append(s.buf, p...)
+	// Delivered bytes go first: beyond the replay window, then as much of the
+	// window as the session cap requires. Only then is undelivered output
+	// lost, and counted.
+	s.trimReplayLocked()
+	if over := len(s.buf) - maxBufferBytes; over > 0 {
+		s.discardFrontLocked(over)
+		if s.base > s.read {
+			// Never leave a cut UTF-8 continuation byte at the start
+			// after dropping undelivered bytes.
+			n := 0
+			for n < len(s.buf) && s.buf[n]&0xc0 == 0x80 {
+				n++
+			}
+			s.discardFrontLocked(n)
+			s.dropped += s.base - s.read
+			s.read = s.base
 		}
 	}
-	s.mu.Unlock()
-	s.wake()
+	s.wakeLocked()
 }
 func (s *session) readOutput() {
 	defer close(s.readDone)
@@ -459,9 +517,9 @@ func (s *session) wait() {
 		}
 	}
 	s.finishedAt = time.Now().UTC()
+	s.wakeLocked()
 	s.mu.Unlock()
 	close(s.done)
-	s.wake()
 }
 
 func (s *session) acquire(ctx context.Context) error {
@@ -499,7 +557,7 @@ func (s *session) snapshotLocked() map[string]any {
 		prefix := []byte(command[:maxCommandPreviewBytes])
 		command = string(prefix[:completeUTF8Prefix(prefix)])
 	}
-	o := map[string]any{"session_id": s.id, "pid": s.pid, "running": s.finishedAt.IsZero(), "tty": s.tty, "started_at": s.startedAt, "cwd": s.cwd, "command": command, "command_truncated": commandTruncated, "command_bytes": len(s.command), "buffered_bytes": len(s.pending), "dropped_bytes_total": s.totalDropped + s.dropped, "timed_out": s.timedOut}
+	o := map[string]any{"session_id": s.id, "pid": s.pid, "running": s.finishedAt.IsZero(), "tty": s.tty, "started_at": s.startedAt, "cwd": s.cwd, "command": command, "command_truncated": commandTruncated, "command_bytes": len(s.command), "buffered_bytes": int(s.unread()), "dropped_bytes_total": s.totalDropped + s.dropped, "timed_out": s.timedOut}
 	if s.inputPending {
 		o["stdin_pending"] = true
 	}
@@ -517,20 +575,36 @@ func (s *session) snapshotLocked() map[string]any {
 	}
 	return o
 }
-func (s *session) drainLocked(spec drainSpec) map[string]any {
-	end := len(s.pending)
-	if s.finishedAt.IsZero() {
-		end = completeUTF8Prefix(s.pending)
+
+// drainLocked returns output from the session cursor and consumes it (from is
+// nil), or returns output from *from and removes nothing.
+func (s *session) drainLocked(spec drainSpec, from *int64) map[string]any {
+	start := s.cursorLocked(from)
+	var dropped int64
+	if from == nil {
+		dropped = s.dropped
+	} else if start > *from {
+		// The requested bytes are no longer retained. Do not resume inside
+		// a rune; a rune has at most three continuation bytes.
+		for n := 0; n < utf8.UTFMax-1 && start < s.end() && s.buf[start-s.base]&0xc0 == 0x80; n++ {
+			start++
+		}
+		dropped = start - *from
 	}
+	pending := s.buf[start-s.base:]
+	running := s.finishedAt.IsZero()
+	// limit is zero when since_offset points inside a rune still being written.
+	limit := int(max(s.boundaryLocked()-start, 0))
+	end := limit
 	var text string
-	var returned, skipped int
+	var returned, skipped, consumed int
 	if spec.mode != outputStream && end > spec.max {
 		head := 0
 		if spec.mode == outputHeadTail {
-			head = completeUTF8Prefix(s.pending[:spec.max/4])
+			head = completeUTF8Prefix(pending[:spec.max/4])
 		}
 		tail := end - (spec.max - head)
-		for tail < end && s.pending[tail]&0xc0 == 0x80 {
+		for tail < end && pending[tail]&0xc0 == 0x80 {
 			tail++
 		}
 		skipped = tail - head
@@ -538,33 +612,44 @@ func (s *session) drainLocked(spec drainSpec) map[string]any {
 		if head > 0 {
 			marker = "\n" + marker
 		}
-		text = string(s.pending[:head]) + marker + string(s.pending[tail:end])
+		text = string(pending[:head]) + marker + string(pending[tail:end])
 		returned = head + end - tail
-		s.pending = s.pending[end:]
+		consumed = end
 	} else {
-		n := min(len(s.pending), spec.max)
-		if n < len(s.pending) || s.finishedAt.IsZero() {
-			n = completeUTF8Prefix(s.pending[:n])
+		n := min(len(pending), spec.max)
+		if n < len(pending) || running {
+			n = completeUTF8Prefix(pending[:n])
 		}
-		text = string(s.pending[:n])
+		n = min(n, limit)
+		text = string(pending[:n])
 		returned = n
-		s.pending = s.pending[n:]
+		consumed = n
 	}
+	next := start + int64(consumed)
 	text = strings.ToValidUTF8(text, string(utf8.RuneError))
 	if spec.clean {
 		text = cleanTerminalText(text)
 	}
+	if from == nil {
+		s.read = next
+		s.totalDropped += s.dropped
+		s.dropped = 0
+	} else {
+		s.read = max(s.read, next)
+	}
+	hasMore := s.end() > next
+	s.trimReplayLocked()
 	out := s.snapshotLocked()
 	out["output"] = text
 	out["output_bytes"] = returned
+	out["offset"] = start
+	out["next_offset"] = next
 	if spec.mode != outputStream {
 		out["skipped_bytes"] = skipped
 	}
-	out["dropped_bytes"] = s.dropped
-	out["truncated"] = s.dropped > 0
-	out["has_more_output"] = len(s.pending) > 0
-	s.totalDropped += s.dropped
-	s.dropped = 0
+	out["dropped_bytes"] = dropped
+	out["truncated"] = dropped > 0
+	out["has_more_output"] = hasMore
 	return out
 }
 
@@ -579,16 +664,30 @@ const (
 	waitForExitOnly
 )
 
+// poll reads at the session cursor, one consuming reader at a time.
 func (s *session) poll(ctx context.Context, yield time.Duration, spec drainSpec, mode pollMode) (map[string]any, error) {
 	if err := s.acquire(ctx); err != nil {
 		return nil, fmt.Errorf("session %s remains available: %w", s.id, err)
 	}
 	defer s.release()
-	return s.pollLocked(ctx, yield, spec, mode)
+	return s.pollLocked(ctx, yield, spec, mode, nil, 0)
 }
-func (s *session) pollLocked(ctx context.Context, yield time.Duration, spec drainSpec, mode pollMode) (map[string]any, error) {
+
+// pollLocked waits for output and drains it. The caller holds the interact
+// lock unless from is set, which makes the read removal free.
+func (s *session) pollLocked(ctx context.Context, yield time.Duration, spec drainSpec, mode pollMode, from *int64, coalesce time.Duration) (map[string]any, error) {
 	t := time.NewTimer(yield)
 	defer t.Stop()
+	// settle fires when the coalesce window, opened by the first readable
+	// output, has passed.
+	var settle <-chan time.Time
+	var settleTimer *time.Timer
+	defer func() {
+		if settleTimer != nil {
+			settleTimer.Stop()
+		}
+	}()
+	settled := false
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, fmt.Errorf("session %s remains available; call cancellation does not stop the command: %w", s.id, err)
@@ -600,33 +699,42 @@ func (s *session) pollLocked(ctx context.Context, yield time.Duration, spec drai
 		// A full output budget also yields early instead of accumulating output
 		// for the whole wait and needlessly overflowing the bounded buffer;
 		// tail and head_tail skip the excess anyway, so they keep waiting.
-		readable := len(s.pending) > 0 && completeUTF8Prefix(s.pending) > 0
-		full := readable && spec.mode == outputStream && len(s.pending) >= spec.max
+		start := s.cursorLocked(from)
+		readable := s.boundaryLocked() > start
+		budgetFilled := readable && s.end()-start >= int64(spec.max)
+		full := budgetFilled && spec.mode == outputStream
 		var ready bool
 		switch {
 		case !s.finishedAt.IsZero():
 			ready = true
 		case mode == waitForOutput:
-			ready = readable
+			ready = readable && (coalesce == 0 || settled || budgetFilled)
+			if !ready && readable && settleTimer == nil {
+				settleTimer = time.NewTimer(coalesce)
+				settle = settleTimer.C
+			}
 		case mode == waitForExit:
 			ready = readable && s.tty || full
 		default:
 			ready = full
 		}
 		if ready || yield == 0 {
-			out := s.drainLocked(spec)
+			out := s.drainLocked(spec, from)
 			s.mu.Unlock()
 			return out, nil
 		}
+		changed := s.changed
 		s.mu.Unlock()
 		select {
 		case <-ctx.Done():
 			return nil, fmt.Errorf("session %s remains available; call cancellation does not stop the command: %w", s.id, ctx.Err())
-		case <-s.notify:
+		case <-changed:
 		case <-s.done:
+		case <-settle:
+			settled, settle = true, nil
 		case <-t.C:
 			s.mu.Lock()
-			out := s.drainLocked(spec)
+			out := s.drainLocked(spec, from)
 			s.mu.Unlock()
 			return out, nil
 		}
@@ -661,14 +769,35 @@ func (r *Runtime) writeStdin(ctx context.Context, principal string, in StdinInpu
 	if (in.Rows == 0) != (in.Cols == 0) || in.Rows < 0 || in.Rows > 500 || in.Cols < 0 || in.Cols > 500 {
 		return protocol.Result{}, errors.New("rows and cols must both be between 1 and 500")
 	}
+	coalesceMS, err := bounds(in.CoalesceMS, 0, 0, 5000, "coalesce_ms")
+	if err != nil {
+		return protocol.Result{}, err
+	}
+	if in.SinceOffset != nil && *in.SinceOffset < 0 {
+		return protocol.Result{}, errors.New("since_offset must be 0 or more")
+	}
 	s, err := r.owned(principal, in.SessionID)
 	if err != nil {
 		return protocol.Result{}, err
 	}
-	if err = s.acquire(ctx); err != nil {
-		return protocol.Result{}, err
+	// Reject a bad offset before any input or signal is delivered. The end
+	// only grows, so an accepted offset stays valid.
+	if in.SinceOffset != nil {
+		s.mu.Lock()
+		end := s.end()
+		s.mu.Unlock()
+		if *in.SinceOffset > end {
+			return protocol.Result{}, fmt.Errorf("since_offset %d is beyond the end of output %d", *in.SinceOffset, end)
+		}
 	}
-	defer s.release()
+	// A poll by offset without input, signal, close or resize is idempotent:
+	// it takes no interact lock, so it never delays input or termination.
+	if in.SinceOffset == nil || in.Chars != "" || in.Signal != "" || in.CloseStdin || in.Rows > 0 {
+		if err = s.acquire(ctx); err != nil {
+			return protocol.Result{}, err
+		}
+		defer s.release()
+	}
 	s.mu.Lock()
 	finished := !s.finishedAt.IsZero()
 	inputClosed := s.inputClosed
@@ -730,7 +859,7 @@ func (r *Runtime) writeStdin(ctx context.Context, principal string, in StdinInpu
 	if in.WaitForExit {
 		mode = waitForExitOnly
 	}
-	out, err := s.pollLocked(ctx, yield, spec, mode)
+	out, err := s.pollLocked(ctx, yield, spec, mode, in.SinceOffset, time.Duration(coalesceMS)*time.Millisecond)
 	if err != nil {
 		return protocol.Result{}, err
 	}
@@ -785,10 +914,15 @@ func (r *Runtime) listProcesses(principal string) protocol.Result {
 	items := make([]map[string]any, 0, len(ss))
 	for _, s := range ss {
 		s.mu.Lock()
-		items = append(items, s.snapshotLocked())
+		item := s.snapshotLocked()
+		item["end_offset"] = s.end()
+		if s.requestID != "" {
+			item["request_id"] = s.requestID
+		}
+		items = append(items, item)
 		s.mu.Unlock()
 	}
-	return protocol.JSONResult(map[string]any{"sessions": items, "retention_seconds": int(retention.Seconds())})
+	return protocol.JSONResult(map[string]any{"sessions": items, "retention_seconds": int(retention.Seconds()), "server_started_at": r.startedAt})
 }
 func (r *Runtime) terminate(ctx context.Context, principal string, in TerminateInput) (protocol.Result, error) {
 	if in.Signal == "" {
