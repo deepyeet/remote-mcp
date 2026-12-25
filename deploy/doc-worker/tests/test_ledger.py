@@ -1,0 +1,591 @@
+"""U0.1 ledger tests: valid ledger, tier invariants, NOTICE consistency.
+
+Runnable with pytest (plan acceptance) or plain unittest, from repo root:
+    uv run --no-project --with pytest python -m pytest deploy/doc-worker/tests/test_ledger.py -q
+    python3 -m unittest discover -s deploy/doc-worker/tests -v
+    python3 deploy/doc-worker/tests/test_ledger.py
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+DOC_WORKER = Path(__file__).resolve().parent.parent
+REPO = DOC_WORKER.parent.parent
+sys.path.insert(0, str(DOC_WORKER))
+
+import gen_notice  # noqa: E402
+
+LEDGER_PATH = DOC_WORKER / "ledger.json"
+MARKDOWN_PATH = REPO / "docs" / "license-ledger.md"
+
+# Core coverage: shipped engines/models/fonts/datasets for Phases 0-4 plus
+# the named traps.  Deleting one of these entries must fail the suite even
+# though gen_notice only hard-requires the invariant subset.
+EXPECTED_IDS = {
+    # runtime / container / host
+    "cpython", "debian-bookworm-slim-base", "onnx-runtime", "ncnn", "numpy",
+    "sqlite-fts5", "rootless-docker", "ansible", "uv",
+    # scan / image
+    "docaligner-lcnet100", "docaligner-fastvit-t8", "makeacopy-docquadnet-256",
+    "uvdoc", "gc-net-weights", "page-dewarp", "opencv", "opencv-python-wheel",
+    "ffmpeg", "pillow", "libvips", "pyvips", "imagemagick", "exiftool",
+    "imagehash",
+    "pillow-heif-wheel", "libheif", "libde265", "x265", "hugin-libpano-enblend",
+    "scantailor-advanced", "unpaper", "intel-text-sr-0001", "img2pdf",
+    # OCR / layout
+    "ocrmypdf", "ocrmypdf-heic-extra", "rapidocr", "rapidocr-ppocrv6-small",
+    "rapidocr-ppocrv6-medium", "rapidocr-ppocrv6-tiny", "rapidocr-dicts-fonts",
+    "rapidocr-ppocrv5-cls",
+    "paddleocr", "tesseract", "tesseract-traineddata", "easyocr", "docling",
+    "docling-layout-heron", "docling-tableformer", "mineru", "mineru-models",
+    "marker", "surya", "olmocr",
+    # PDF / forms / fonts
+    "qpdf", "pikepdf", "pdfium", "pypdfium2", "pypdf", "pdfplumber",
+    "poppler-utils", "pymupdf", "mupdf", "ghostscript", "verapdf",
+    "verapdf-profiles", "pdfcpu", "stirling-pdf", "pyhanko", "endesive",
+    "fonttools", "noto-sans-cjk", "fillpdf", "libreoffice",
+    # datasets / inspiration traps
+    "docaligner-training-datasets", "makeacopy-training-datasets",
+    "uvdoc-training-images", "synthetic-fixture-corpus", "doctr-plusplus",
+    "docuwarp", "google-ml-kit", "rembg-bria-rmbg", "real-esrgan",
+    "azzindani-mcp-documents", "nfsarch33-pdf-mcp-server", "paperpilot",
+}
+
+
+def load_ledger() -> dict:
+    return json.loads(LEDGER_PATH.read_text(encoding="utf-8"))
+
+
+def entry(ledger: dict, entry_id: str) -> dict:
+    return next(e for e in ledger["entries"] if e["id"] == entry_id)
+
+
+class LedgerTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self.ledger = load_ledger()
+
+    def mutated(self, entry_id: str, **changes) -> dict:
+        ledger = copy.deepcopy(self.ledger)
+        entry(ledger, entry_id).update(changes)
+        return ledger
+
+    def cleared(self, entry_id: str, **changes) -> dict:
+        """A fully pinned/verified/versioned entry with real attribution,
+        cleared required_before_use=false, plus optional overrides."""
+        pin = {
+            "upstream_commit": "0123456789abcdef",
+            "license_text_sha256": "a" * 64,
+            "pinned_urls": [f"https://example.invalid/{entry_id}"],
+            "version_observed": "1.2.3 pinned",
+            "provenance_status": "verified",
+            "attribution": (
+                f"Copyright Example Holder; "
+                f"license text: licenses/{entry_id}/LICENSE"
+            ),
+            "required_before_use": False,
+        }
+        pin.update(changes)
+        return self.mutated(entry_id, **pin)
+
+    def assertInvalid(self, ledger: dict, needle: str = "") -> None:
+        errors = gen_notice.validate_ledger(ledger)
+        self.assertTrue(errors, "expected validation errors, got none")
+        if needle:
+            self.assertTrue(
+                any(needle in e for e in errors),
+                f"expected an error containing {needle!r}, got {errors}",
+            )
+
+
+class TestRealLedger(LedgerTestCase):
+    def test_ledger_valid_and_notice_consistent(self) -> None:
+        self.assertEqual(gen_notice.validate_ledger(self.ledger), [])
+        self.assertEqual(gen_notice.check(LEDGER_PATH, MARKDOWN_PATH), [])
+
+    def test_cli_check_exit_zero(self) -> None:
+        self.assertEqual(gen_notice.main(["--check"]), 0)
+
+    def test_expected_coverage_present(self) -> None:
+        ids = {e["id"] for e in self.ledger["entries"]}
+        self.assertEqual(EXPECTED_IDS - ids, set())
+
+    def test_entries_sorted_unique(self) -> None:
+        ids = [e["id"] for e in self.ledger["entries"]]
+        self.assertEqual(ids, sorted(ids))
+        self.assertEqual(len(ids), len(set(ids)))
+
+    def test_no_invented_pins(self) -> None:
+        # U0.1 records license identity, not pinned artifacts: every commit /
+        # license hash is null, every pinned_urls empty, and every non-
+        # inspiration entry is gated required_before_use.
+        for e in self.ledger["entries"]:
+            self.assertIsNone(e["upstream_commit"], e["id"])
+            self.assertIsNone(e["license_text_sha256"], e["id"])
+            self.assertEqual(e["pinned_urls"], [], e["id"])
+            if e["usage"] != "inspiration_only":
+                self.assertTrue(e["required_before_use"], e["id"])
+
+    def test_notice_render_is_deterministic(self) -> None:
+        first = gen_notice.render_notice(self.ledger)
+        second = gen_notice.render_notice(load_ledger())
+        self.assertEqual(first, second)
+        self.assertIn("private local-only", first)
+        self.assertIn("ghostscript", first)
+        # Inspiration-only traps are listed as not included, never shipped.
+        worker_section = first.split("Not in the default worker image")[0]
+        self.assertNotIn("pymupdf", worker_section)
+        self.assertIn("pymupdf", first.split("Not included")[1])
+
+    def test_notice_sections_split_worker_vs_not_default(self) -> None:
+        notice = gen_notice.render_notice(self.ledger)
+        worker, rest = notice.split("Not in the default worker image", 1)
+        not_default, excluded = rest.split("Not included", 1)
+        self.assertIn("Included in the default private local worker image", worker)
+        # Default worker content.
+        for eid in ("pillow", "rapidocr", "imagehash", "rapidocr-ppocrv5-cls"):
+            self.assertIn(f"({eid})", worker, eid)
+        # Host/optional/conditional: never claimed as worker content.
+        for eid in (
+            "imagemagick",
+            "hugin-libpano-enblend",
+            "verapdf",
+            "verapdf-profiles",
+            "go-mcp-sdk",
+            "golang-x-sys",
+            "google-jsonschema-go",
+            "ghostscript",
+            "docling",
+            "ansible",
+        ):
+            self.assertNotIn(f"({eid})", worker, eid)
+            self.assertIn(f"({eid})", not_default, eid)
+        self.assertIn("pymupdf", excluded)
+
+    def test_imagehash_assumed_bsd2_gated(self) -> None:
+        e = entry(self.ledger, "imagehash")
+        self.assertEqual((e["tier"], e["usage"]), ("green", "embed"))
+        self.assertIn("BSD-2", e["code_license"])
+        self.assertEqual(e["provenance_status"], "assumed")
+        self.assertTrue(e["required_before_use"])
+        self.assertTrue(e["local_private_ok"])
+
+    def test_ppocrv5_cls_distinguished_from_v6(self) -> None:
+        cls = entry(self.ledger, "rapidocr-ppocrv5-cls")
+        self.assertEqual(cls["kind"], "model")
+        self.assertEqual(cls["usage"], "embed")
+        self.assertTrue(cls["weights_license"])
+        self.assertIn("PP-OCRv6 has no cls", cls["notes"])
+        for eid in (
+            "rapidocr-ppocrv6-small",
+            "rapidocr-ppocrv6-medium",
+            "rapidocr-ppocrv6-tiny",
+        ):
+            self.assertIn("no cls model", entry(self.ledger, eid)["notes"], eid)
+
+    def test_not_default_reclassifications(self) -> None:
+        expected = {
+            "imagemagick": "optional_escalation",
+            "hugin-libpano-enblend": "optional_escalation",
+            "verapdf": "host_tooling",
+            "verapdf-profiles": "host_tooling",
+            "go-mcp-sdk": "host_embed",
+        }
+        for eid, usage in expected.items():
+            self.assertEqual(entry(self.ledger, eid)["usage"], usage, eid)
+            self.assertNotIn(usage, gen_notice.WORKER_USAGES, eid)
+
+    def test_ghostscript_exception_shape(self) -> None:
+        gs = entry(self.ledger, "ghostscript")
+        self.assertEqual(gs["tier"], "red")
+        self.assertEqual(gs["usage"], "private_local_exception")
+        self.assertEqual(gs["exception"]["build_arg"], "INCLUDE_GHOSTSCRIPT")
+        self.assertEqual(gs["exception"]["scope"], "private_local_only")
+        self.assertTrue(gs["local_private_ok"])
+
+    def test_heic_postures(self) -> None:
+        wheel = entry(self.ledger, "pillow-heif-wheel")
+        self.assertEqual((wheel["tier"], wheel["usage"]), ("red", "inspiration_only"))
+        for eid in ("libheif", "libde265"):
+            e = entry(self.ledger, eid)
+            self.assertEqual((e["tier"], e["usage"]), ("yellow", "decode_only_dynamic_link"))
+
+    def test_noto_ofl_subset_rules_recorded(self) -> None:
+        noto = entry(self.ledger, "noto-sans-cjk")
+        self.assertEqual(noto["kind"], "font")
+        self.assertIn("OFL", noto["font_license"])
+        self.assertIn("reserved font name", noto["notes"].lower())
+        self.assertIn("subset", noto["notes"].lower())
+
+
+class TestInvalidLedgers(LedgerTestCase):
+    def test_red_non_inspiration_fails(self) -> None:
+        self.assertInvalid(self.mutated("pymupdf", usage="embed"), "pymupdf")
+
+    def test_red_local_private_ok_fails(self) -> None:
+        self.assertInvalid(self.mutated("marker", local_private_ok=True), "marker")
+
+    def test_exception_reserved_for_ghostscript(self) -> None:
+        ledger = self.mutated(
+            "pymupdf",
+            usage="private_local_exception",
+            local_private_ok=True,
+            required_before_use=True,
+            exception={
+                "kind": "include_ghostscript",
+                "scope": "private_local_only",
+                "build_arg": "INCLUDE_GHOSTSCRIPT",
+                "invoke": "unmodified_cli_subprocess_only",
+            },
+        )
+        self.assertInvalid(ledger, "reserved for ghostscript")
+
+    def test_ghostscript_without_exception_fails(self) -> None:
+        ledger = copy.deepcopy(self.ledger)
+        del entry(ledger, "ghostscript")["exception"]
+        self.assertInvalid(ledger, "exception")
+
+    def test_ghostscript_exception_scope_drift_fails(self) -> None:
+        ledger = copy.deepcopy(self.ledger)
+        entry(ledger, "ghostscript")["exception"]["scope"] = "public"
+        self.assertInvalid(ledger, "exception.scope")
+
+    def test_ghostscript_retier_fails(self) -> None:
+        self.assertInvalid(self.mutated("ghostscript", tier="yellow"), "ghostscript")
+
+    def test_pillow_heif_wheel_retier_fails(self) -> None:
+        self.assertInvalid(
+            self.mutated("pillow-heif-wheel", tier="green", usage="embed"),
+            "pillow-heif-wheel",
+        )
+
+    def test_libheif_encode_path_fails(self) -> None:
+        self.assertInvalid(self.mutated("libheif", usage="dynamic_link"), "libheif")
+
+    def test_noto_subset_rule_removal_fails(self) -> None:
+        self.assertInvalid(
+            self.mutated("noto-sans-cjk", notes="OFL font."),
+            "noto-sans-cjk",
+        )
+
+    def test_amber_embed_fails(self) -> None:
+        self.assertInvalid(
+            self.mutated("gc-net-weights", usage="embed", local_private_ok=True),
+            "gc-net-weights",
+        )
+
+    def test_missing_field_fails(self) -> None:
+        ledger = copy.deepcopy(self.ledger)
+        del entry(ledger, "pikepdf")["public_image_obligations"]
+        self.assertInvalid(ledger, "missing required field")
+
+    def test_unknown_field_fails(self) -> None:
+        self.assertInvalid(self.mutated("pikepdf", surprise=True), "unknown field")
+
+    def test_missing_invariant_entry_fails(self) -> None:
+        ledger = copy.deepcopy(self.ledger)
+        ledger["entries"] = [e for e in ledger["entries"] if e["id"] != "x265"]
+        self.assertInvalid(ledger, "missing invariant entries")
+
+    def test_duplicate_and_unsorted_fail(self) -> None:
+        ledger = copy.deepcopy(self.ledger)
+        ledger["entries"].append(copy.deepcopy(ledger["entries"][0]))
+        self.assertInvalid(ledger)
+        ledger = copy.deepcopy(self.ledger)
+        ledger["entries"] = list(reversed(ledger["entries"]))
+        self.assertInvalid(ledger, "sorted by id")
+
+    def test_unpinned_without_required_before_use_fails(self) -> None:
+        self.assertInvalid(
+            self.mutated("rapidocr", required_before_use=False),
+            "required_before_use",
+        )
+
+    def test_assumed_provenance_without_gate_fails(self) -> None:
+        # Pin everything except provenance status: assumed still gates.
+        ledger = self.mutated(
+            "fonttools",
+            upstream_commit="0123456789abcdef",
+            license_text_sha256="a" * 64,
+            pinned_urls=["https://example.invalid/fonttools"],
+            required_before_use=False,
+        )
+        self.assertInvalid(ledger, "provenance_status")
+
+    def test_fully_pinned_verified_entry_may_clear_gate(self) -> None:
+        self.assertEqual(gen_notice.validate_ledger(self.cleared("rapidocr")), [])
+
+    def test_cleared_template_attribution_fails(self) -> None:
+        ledger = self.cleared(
+            "rapidocr",
+            attribution="Retain upstream notices for RapidOCR.",
+        )
+        self.assertInvalid(ledger, "template attribution")
+
+    def test_cleared_without_license_text_location_fails(self) -> None:
+        ledger = self.cleared(
+            "rapidocr", attribution="Copyright Example Holder."
+        )
+        self.assertInvalid(ledger, "license-text location")
+
+    def test_cleared_without_version_observed_fails(self) -> None:
+        ledger = self.cleared("rapidocr", version_observed=None)
+        self.assertInvalid(ledger, "version_observed")
+
+    def test_public_obligations_required(self) -> None:
+        self.assertInvalid(
+            self.mutated("pikepdf", public_image_obligations=[]),
+            "public_image_obligations",
+        )
+        self.assertInvalid(
+            self.mutated("pikepdf", public_image_obligations=["Ship it."]),
+            "public-image obligation",
+        )
+
+    def test_bad_hash_commit_and_urls_fail(self) -> None:
+        self.assertInvalid(
+            self.mutated("qpdf", license_text_sha256="not-a-hash"),
+            "license_text_sha256",
+        )
+        self.assertInvalid(
+            self.mutated("qpdf", upstream_commit="xyz"), "upstream_commit"
+        )
+        self.assertInvalid(
+            self.mutated("qpdf", pinned_urls=["https://user:pw@example.invalid/qpdf"]),
+            "pinned_url",
+        )
+        self.assertInvalid(
+            self.mutated("qpdf", pinned_urls=["https://example.invalid/qpdf?token=1"]),
+            "pinned_url",
+        )
+        self.assertInvalid(
+            self.mutated("qpdf", pinned_urls=["http://example.invalid/qpdf"]),
+            "pinned_url",
+        )
+
+    def test_shipped_model_without_weights_license_fails(self) -> None:
+        self.assertInvalid(
+            self.mutated("uvdoc", weights_license=None), "weights_license"
+        )
+
+    def test_optional_escalation_clearing_rules(self) -> None:
+        # Unpinned optional escalation cannot clear.
+        self.assertInvalid(
+            self.mutated("docling", required_before_use=False),
+            "required_before_use",
+        )
+        # Pinned but template attribution cannot clear.
+        self.assertInvalid(
+            self.cleared(
+                "docling",
+                attribution="Retain upstream notices for Docling.",
+            ),
+            "template attribution",
+        )
+        # Pinned + verified + versioned + real attribution may clear;
+        # clearing is the pin gate only, not enablement.
+        self.assertEqual(gen_notice.validate_ledger(self.cleared("docling")), [])
+
+    def test_ghostscript_clearing_rules(self) -> None:
+        # Unpinned Ghostscript cannot clear.
+        self.assertInvalid(
+            self.mutated("ghostscript", required_before_use=False),
+            "required_before_use",
+        )
+        # Pinned but template attribution cannot clear.
+        self.assertInvalid(
+            self.cleared(
+                "ghostscript",
+                attribution="Retain upstream notices for Ghostscript (unmodified CLI).",
+            ),
+            "template attribution",
+        )
+        # Pinned + verified + versioned + real attribution may clear;
+        # INCLUDE_GHOSTSCRIPT/allow_ghostscript_fallback stay separate.
+        self.assertEqual(
+            gen_notice.validate_ledger(self.cleared("ghostscript")), []
+        )
+
+    def test_amber_cannot_clear_in_place(self) -> None:
+        # Even fully pinned/verified with real attribution, amber stays
+        # gated until provenance review changes tier/usage.
+        for eid in ("gc-net-weights", "mineru", "rapidocr-dicts-fonts"):
+            with self.subTest(eid=eid):
+                self.assertInvalid(self.cleared(eid), "amber")
+
+    def test_shipped_usages_must_be_local_private_ok(self) -> None:
+        representatives = {
+            "embed": "pillow",
+            "dynamic_link": "libvips",
+            "decode_only_dynamic_link": "libheif",
+            "invoke_unmodified": "poppler-utils",
+            "font_subset_embed": "noto-sans-cjk",
+            "container_layer": "cpython",
+            "private_local_exception": "ghostscript",
+            "optional_escalation": "docling",
+            "host_tooling": "ansible",
+            "host_embed": "go-mcp-sdk",
+        }
+        for usage, eid in representatives.items():
+            with self.subTest(usage=usage, eid=eid):
+                self.assertEqual(entry(self.ledger, eid)["usage"], usage)
+                self.assertInvalid(
+                    self.mutated(eid, local_private_ok=False),
+                    "local_private_ok=true",
+                )
+
+    def test_malformed_types_error_not_traceback(self) -> None:
+        cases = [
+            ("tier", ["green"]),
+            ("usage", {"embed": True}),
+            ("kind", ["component"]),
+            ("conversion", ["none"]),
+            ("provenance_status", ["verified"]),
+            ("notes", 42),
+            ("name", ["Pillow"]),
+            ("attribution", None),
+            ("phases", "2"),
+            ("pinned_urls", "https://example.invalid/pillow"),
+            ("public_image_obligations", "Public image: retain notices."),
+            ("source_refs", "research-brief"),
+            ("local_private_ok", "yes"),
+            ("required_before_use", 1),
+            ("version_observed", 13),
+            ("font_license", 42),
+        ]
+        for field, value in cases:
+            with self.subTest(field=field):
+                # Must return errors, never raise.
+                errors = gen_notice.validate_ledger(
+                    self.mutated("pillow", **{field: value})
+                )
+                self.assertTrue(errors, field)
+        # Malformed top levels / entry shapes.
+        for bad in (None, [], "ledger", 42, {"entries": "nope"}):
+            with self.subTest(bad=repr(bad)):
+                self.assertTrue(gen_notice.validate_ledger(bad))
+        ledger = copy.deepcopy(self.ledger)
+        ledger["entries"][0] = "not-an-object"
+        self.assertTrue(gen_notice.validate_ledger(ledger))
+        ledger = copy.deepcopy(self.ledger)
+        entry(ledger, "pillow")["id"] = 42
+        self.assertTrue(gen_notice.validate_ledger(ledger))
+        ledger = copy.deepcopy(self.ledger)
+        entry(ledger, "ghostscript")["exception"] = "include it"
+        self.assertInvalid(ledger, "exception")
+
+    def test_extra_top_level_and_exception_keys_fail(self) -> None:
+        ledger = copy.deepcopy(self.ledger)
+        ledger["surprise"] = True
+        self.assertInvalid(ledger, "unknown top-level field")
+        ledger = copy.deepcopy(self.ledger)
+        entry(ledger, "ghostscript")["exception"]["surprise"] = True
+        self.assertInvalid(ledger, "unknown exception field")
+
+    def test_schema_version_bool_fails(self) -> None:
+        ledger = copy.deepcopy(self.ledger)
+        ledger["schema_version"] = True  # True == 1 must not pass
+        self.assertInvalid(ledger, "schema_version")
+
+    def test_pinned_url_spaces_and_newline_attribution_fail(self) -> None:
+        for url in (
+            "https://example.invalid/a b",
+            "https://example.invalid/a\nb",
+            "https://example.invalid/a\tb",
+            "https://",
+        ):
+            with self.subTest(url=url):
+                self.assertInvalid(
+                    self.mutated("qpdf", pinned_urls=[url]), "pinned_url"
+                )
+        self.assertInvalid(
+            self.mutated("qpdf", attribution="Copyright X.\n- forged line"),
+            "attribution",
+        )
+
+    def test_ghostscript_usage_is_pinned(self) -> None:
+        ledger = copy.deepcopy(self.ledger)
+        gs = entry(ledger, "ghostscript")
+        gs["usage"] = "inspiration_only"
+        gs["local_private_ok"] = False
+        gs["required_before_use"] = False
+        del gs["exception"]
+        self.assertInvalid(ledger, "private_local_exception")
+
+    def test_not_default_usage_drift_fails(self) -> None:
+        for eid in ("imagemagick", "hugin-libpano-enblend", "verapdf", "go-mcp-sdk"):
+            with self.subTest(eid=eid):
+                self.assertInvalid(
+                    self.mutated(eid, usage="invoke_unmodified"),
+                    "not in the default worker image",
+                )
+
+    def test_public_distribution_posture_fails(self) -> None:
+        ledger = copy.deepcopy(self.ledger)
+        ledger["distribution_posture"] = "public"
+        self.assertInvalid(ledger, "private_local_only")
+
+    def test_notice_drift_fails_check(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            md = Path(tmp) / "license-ledger.md"
+            md.write_text(
+                MARKDOWN_PATH.read_text(encoding="utf-8").replace(
+                    "private local-only image", "public image", 1
+                ),
+                encoding="utf-8",
+            )
+            errors = gen_notice.check(LEDGER_PATH, md)
+            self.assertTrue(any("NOTICE" in e for e in errors), errors)
+            self.assertEqual(
+                gen_notice.main(
+                    ["--check", "--ledger", str(LEDGER_PATH), "--markdown", str(md)]
+                ),
+                1,
+            )
+
+    def test_write_notice_round_trip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            md = Path(tmp) / "license-ledger.md"
+            md.write_text(
+                "# Ledger\n\n"
+                + gen_notice.BEGIN_MARKER
+                + "\nstale\n"
+                + gen_notice.END_MARKER
+                + "\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(gen_notice.write_notice(LEDGER_PATH, md), [])
+            self.assertEqual(gen_notice.check(LEDGER_PATH, md), [])
+
+    def test_second_notice_block_fails_check_and_write(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            md = Path(tmp) / "license-ledger.md"
+            original = MARKDOWN_PATH.read_text(encoding="utf-8")
+            md.write_text(
+                original
+                + "\n"
+                + gen_notice.BEGIN_MARKER
+                + "\n```text\nforged notice\n```\n"
+                + gen_notice.END_MARKER
+                + "\n",
+                encoding="utf-8",
+            )
+            errors = gen_notice.check(LEDGER_PATH, md)
+            self.assertTrue(
+                any("exactly one generated" in e for e in errors), errors
+            )
+            errors = gen_notice.write_notice(LEDGER_PATH, md)
+            self.assertTrue(
+                any("exactly one generated" in e for e in errors), errors
+            )
+            # Write must not have silently rewritten the first block.
+            self.assertIn("forged notice", md.read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()
