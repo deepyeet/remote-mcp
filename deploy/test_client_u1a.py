@@ -228,6 +228,23 @@ class TestBatchSequential(unittest.TestCase):
         self.assertEqual(len(results), 5)
         self.assertEqual(peak[0], 1)  # never parallel
 
+    def test_should_continue_stops_abandoned_batch(self):
+        sent = []
+
+        class Stub:
+            def call_tool(self, name, arguments):
+                sent.append(name)
+                return {"content": []}
+
+        calls = [{"name": n, "arguments": {}} for n in
+                 ("device_info", "exec_command", "docker_ps")]
+        results, any_error = client.run_batch(
+            Stub(), calls,
+            should_continue=lambda: len(sent) < 1)
+        self.assertTrue(any_error)
+        self.assertEqual(sent, ["device_info"])
+        self.assertEqual(len(results), 1)
+
     def test_validate_calls(self):
         with self.assertRaises(ValueError):
             client.validate_calls([{"name": "rm_rf"}])
@@ -333,12 +350,45 @@ class TestPool(PoolBase):
                          {"ran": True})
         self.assertEqual(len(conn.requests), 4)
 
-        conn = FakeConn([FakeResponse(500, b"boom")])
+        conn = FakeConn([FakeResponse(500, b"boom", session="bogus")])
         c = self.pooled_client([conn])
+        c.session = "s1"
         with self.assertRaises(client.McpError) as ctx:
             c.call_tool("device_info", {})
         self.assertEqual(ctx.exception.http_status, 500)
         self.assertEqual(len(conn.requests), 1)
+        # Error-response session header must not poison the session.
+        self.assertEqual(c.session, "s1")
+
+    def test_drain_and_sse_read_have_overall_deadlines(self):
+        # Trickle: lines keep arriving inside any per-line idle
+        # timeout; only an overall deadline bounds the wait (M2).
+        class Trickle:
+            def __init__(self, line):
+                self.line = line
+                self.count = 0
+                self.headers = make_headers(
+                    {"Content-Type": "text/event-stream"})
+
+            def readline(self):
+                self.count += 1
+                time.sleep(0.05)
+                return self.line
+
+        drain_src = Trickle(b"data: {}\n")
+        started = time.monotonic()
+        self.assertFalse(client.Client._drain(
+            drain_src, None, drain_seconds=0.22))
+        self.assertLess(time.monotonic() - started, 0.6)
+        self.assertLess(drain_src.count, 10)
+
+        sse_src = Trickle(b'data: {"jsonrpc":"2.0",'
+                          b'"method":"notifications/x"}\n')
+        started = time.monotonic()
+        with self.assertRaises(client.McpError):
+            client.Client._read_result(
+                sse_src, 1, deadline=time.monotonic() + 0.22)
+        self.assertLess(time.monotonic() - started, 0.6)
 
     def test_pool_off_by_default(self):
         c = client.Client(CONFIG)
@@ -361,6 +411,8 @@ class TestProbe(PoolBase):
         return conn, factory
 
     def test_probe_honored(self):
+        # initialize, notification, ping, list, tools/call, then a
+        # delayed-idle ping on the same connection (M1).
         conn, factory = self._probe_client([
             json_result(1, {"protocolVersion": "2025-11-25",
                             "capabilities": {"tools": {}}},
@@ -368,17 +420,27 @@ class TestProbe(PoolBase):
             FakeResponse(202, b""),
             json_result(3, {}),
             json_result(4, {"tools": []}),
+            json_result(5, {"content": []}),
+            json_result(6, {}),
             FakeResponse(200, b""),  # DELETE close
         ])
         out = io.StringIO()
         with mock.patch.object(client, "Client", factory), \
                 redirect_stdout(out):
-            code = client.probe_keepalive(CONFIG)
+            code = client.probe_keepalive(CONFIG, idle_seconds=0.01)
         self.assertEqual(code, 0)
         doc = json.loads(out.getvalue())
         self.assertTrue(doc["keepalive_honored"])
+        self.assertEqual(doc["idle_seconds_proven"], 0.01)
+        self.assertLess(doc["pool_idle_evict_seconds"],
+                        client.PROBE_IDLE_SECONDS)
+        self.assertIn("daemon-stop", doc["verdict"])
+        self.assertIn("MCP_KEEPALIVE=1", doc["verdict"])
         self.assertNotIn("secret-test-value", out.getvalue())
         self.assertNotIn("s1", out.getvalue())
+        methods = [json.loads(body)["method"]
+                   for _m, _p, body, _h in conn.requests if body]
+        self.assertIn("tools/call", methods)
 
     def test_probe_will_close_not_honored(self):
         conn, factory = self._probe_client([
@@ -397,22 +459,28 @@ class TestProbe(PoolBase):
 class StubDaemonClient:
     def __init__(self):
         self.session = "stub"
+        self.keepalive_enabled = False
         self.calls = []
+        self.finished = []
         self.gate = threading.Event()
         self.gate.set()
         self.closed = False
 
-    def initialize(self):
+    def initialize(self, timeout=None):
         pass
 
-    def send(self, method, params, notification=False):
+    def send(self, method, params, notification=False, timeout=None):
         return {}
 
     def call_tool(self, name, arguments):
         self.calls.append(name)
         self.gate.wait(10)
+        self.finished.append(name)
         if name == "host_overview":
             return {"isError": True, "content": []}
+        if arguments.get("big"):
+            return {"content": [{"type": "text",
+                                 "text": "x" * arguments["big"]}]}
         return {"content": [], "structuredContent": {"name": name}}
 
     def list_tools(self, cursor=None):
@@ -595,6 +663,276 @@ class TestDaemon(DaemonBase):
                 {"name": "device_info", "arguments": {}}, timeout=5)
         self.assertIsNone(client.daemon_request(
             {"command": "list-tools"}, timeout=5))
+
+    def _raw_conn(self):
+        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        conn.settimeout(5)
+        conn.connect(str(self.sock))
+        self.addCleanup(conn.close)
+        return conn
+
+    def _slow_in_flight(self):
+        stub = StubDaemonClient()
+        stub.gate.clear()
+        stub, thread = self.start_daemon(stub)
+        slow = {}
+        caller = threading.Thread(target=lambda: slow.update(
+            reply=client.daemon_request(
+                {"name": "device_info", "arguments": {}})))
+        caller.start()
+        deadline = time.time() + 5
+        while stub.calls != ["device_info"] and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(stub.calls, ["device_info"])
+        return stub, thread, slow, caller
+
+    def test_queued_after_disconnect_never_executes(self):
+        # B1: caller abandons a queued mutating call (timeout/killed
+        # CLI); it must not run later behind the in-flight call.
+        stub, thread, slow, caller = self._slow_in_flight()
+        queued = self._raw_conn()
+        queued.sendall(json.dumps(
+            {"name": "exec_command",
+             "arguments": {"cmd": "true"}}).encode() + b"\n")
+        time.sleep(0.3)  # let it queue behind device_info
+        queued.close()   # abandonment
+        time.sleep(0.3)
+        stub.gate.set()
+        caller.join(10)
+        self.assertIn("result", slow["reply"])
+        # A later call proves the queue drained past the dropped one.
+        reply = client.daemon_request(
+            {"name": "docker_ps", "arguments": {}}, timeout=5)
+        self.assertIn("result", reply)
+        self.assertEqual(stub.calls, ["device_info", "docker_ps"])
+        client.daemon_request({"command": "stop"}, timeout=5)
+        thread.join(10)
+        self.assertFalse(thread.is_alive())
+
+    def test_queued_after_stop_never_executes(self):
+        stub, thread, slow, caller = self._slow_in_flight()
+        queued = {}
+        qcaller = threading.Thread(target=lambda: queued.update(
+            reply=client.daemon_request(
+                {"name": "exec_command",
+                 "arguments": {"cmd": "true"}}, timeout=10)))
+        qcaller.start()
+        time.sleep(0.3)
+        stop = client.daemon_request({"command": "stop"}, timeout=5)
+        self.assertTrue(stop["stopping"])
+        stub.gate.set()
+        caller.join(10)
+        qcaller.join(10)
+        thread.join(10)
+        self.assertIn("result", slow["reply"])  # in-flight finishes
+        self.assertIn("not executed", queued["reply"]["error"])
+        self.assertEqual(stub.calls, ["device_info"])
+        self.assertFalse(thread.is_alive())
+
+    def test_queued_past_allowance_never_executes(self):
+        with mock.patch.object(client, "DAEMON_QUEUE_ALLOWANCE", 0.3):
+            stub, thread, slow, caller = self._slow_in_flight()
+            queued = {}
+            qcaller = threading.Thread(target=lambda: queued.update(
+                reply=client.daemon_request(
+                    {"name": "exec_command",
+                     "arguments": {"cmd": "true"}}, timeout=10)))
+            qcaller.start()
+            qcaller.join(10)  # dropped with error, gate still shut
+            self.assertIn("not executed", queued["reply"]["error"])
+            stub.gate.set()
+            caller.join(10)
+            self.assertEqual(stub.calls, ["device_info"])
+            client.daemon_request({"command": "stop"}, timeout=5)
+            thread.join(10)
+            self.assertFalse(thread.is_alive())
+
+    def test_slow_reader_reply_does_not_block_next_call(self):
+        # B1: an 8MB reply to a caller that never reads must not
+        # hold the session lock; the next call executes promptly.
+        stub, thread = self.start_daemon()
+        with mock.patch.object(client, "DAEMON_REPLY_TIMEOUT", 2):
+            slow = self._raw_conn()
+            slow.sendall(json.dumps(
+                {"name": "device_info",
+                 "arguments": {"big": 8 * 1024 * 1024}}).encode()
+                + b"\n")
+            deadline = time.time() + 5
+            while (stub.finished != ["device_info"]
+                   and time.time() < deadline):
+                time.sleep(0.02)
+            self.assertEqual(stub.finished, ["device_info"])
+            started = time.monotonic()
+            reply = client.daemon_request(
+                {"name": "docker_ps", "arguments": {}}, timeout=5)
+            self.assertIn("result", reply)
+            self.assertLess(time.monotonic() - started, 3)
+            slow.close()
+            client.daemon_request({"command": "stop"}, timeout=5)
+            thread.join(10)
+            self.assertFalse(thread.is_alive())
+
+    def test_partial_line_conn_cannot_hang_stop(self):
+        # B2: one partial-line connection held open; stop must
+        # still shut the daemon down and unlink its socket.
+        stub, thread = self.start_daemon()
+        partial = self._raw_conn()
+        partial.sendall(b'{"command": "sta')  # no newline, held open
+        time.sleep(0.3)
+        stop = client.daemon_request({"command": "stop"}, timeout=5)
+        self.assertTrue(stop["stopping"])
+        thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertFalse(self.sock.exists())
+        partial.close()
+
+    def test_partial_conn_read_deadline_expires(self):
+        stub, thread = self.start_daemon()
+        with mock.patch.object(client, "DAEMON_READ_TIMEOUT", 0.5):
+            partial = self._raw_conn()
+            partial.sendall(b'{"name": "dev')
+            partial.settimeout(3)
+            self.assertEqual(partial.recv(1), b"")  # daemon closed it
+        status = client.daemon_request({"command": "status"}, timeout=2)
+        self.assertTrue(status["ok"])
+        self.assertEqual(status["version"],
+                         client.DAEMON_PROTOCOL_VERSION)
+        client.daemon_request({"command": "stop"}, timeout=5)
+        thread.join(10)
+        self.assertFalse(thread.is_alive())
+
+    def test_partial_conns_thread_bound(self):
+        # B2: 80 partial connections must not spawn 80 threads;
+        # excess over DAEMON_MAX_CONNECTIONS is closed at accept.
+        stub, thread = self.start_daemon()
+        before = threading.active_count()
+        conns = []
+        for _ in range(80):
+            conn = self._raw_conn()
+            conn.sendall(b'{"name": "dev')
+            conns.append(conn)
+        time.sleep(0.8)
+        self.assertLessEqual(
+            threading.active_count() - before,
+            client.DAEMON_MAX_CONNECTIONS + 2)
+        closed = 0
+        for conn in conns:
+            conn.setblocking(False)
+            try:
+                if conn.recv(1, socket.MSG_PEEK) == b"":
+                    closed += 1
+            except BlockingIOError:
+                pass
+            except OSError:
+                closed += 1
+        self.assertGreaterEqual(
+            closed, 80 - client.DAEMON_MAX_CONNECTIONS)
+        for conn in conns:
+            conn.close()
+        time.sleep(0.5)
+        status = client.daemon_request({"command": "status"}, timeout=2)
+        self.assertTrue(status["ok"])
+        client.daemon_request({"command": "stop"}, timeout=5)
+        thread.join(10)
+        self.assertFalse(thread.is_alive())
+
+    def test_sendall_failure_mutating_never_replays(self):
+        # B3: sendall failure after connect may race delivery;
+        # mutating raises outcome-unknown, safe list returns None,
+        # and only a connect failure is provably unsent.
+        self.sock.write_text("placeholder")
+        self.addCleanup(lambda: self.sock.unlink(missing_ok=True))
+
+        class FakeSock:
+            fail_at = "sendall"
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def settimeout(self, timeout):
+                pass
+
+            def connect(self, path):
+                if self.fail_at == "connect":
+                    raise ConnectionRefusedError("refused")
+
+            def sendall(self, data):
+                raise BrokenPipeError("pipe")
+
+        with mock.patch.object(client.socket, "socket",
+                               lambda *a, **k: FakeSock()):
+            with self.assertRaises(client.McpError):
+                client.daemon_request(
+                    {"name": "exec_command", "arguments": {}},
+                    timeout=5)
+            self.assertIsNone(client.daemon_request(
+                {"command": "list-tools"}, timeout=5))
+            FakeSock.fail_at = "connect"
+            self.assertIsNone(client.daemon_request(
+                {"name": "exec_command", "arguments": {}}, timeout=5))
+
+    def test_oversized_reply_list_falls_back_mutating_raises(self):
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(str(self.sock))
+        server.listen(4)
+
+        def serve():
+            for _ in range(2):
+                conn, _ = server.accept()
+                conn.recv(65536)
+                conn.sendall(b"x" * 4096 + b"\n")
+                conn.close()
+            server.close()
+
+        threading.Thread(target=serve, daemon=True).start()
+        with mock.patch.object(client, "DAEMON_MAX_REPLY_BYTES", 1024):
+            self.assertIsNone(client.daemon_request(
+                {"command": "list-tools"}, timeout=5))
+            with self.assertRaises(client.McpError):
+                client.daemon_request(
+                    {"name": "device_info", "arguments": {}}, timeout=5)
+
+    def test_ensure_daemon_replaces_version_mismatch(self):
+        # M3: an old daemon (status ok, no version) is stopped and
+        # a current one spawned, never sent new payloads. An error
+        # status reply is not "up" either.
+        self.assertFalse(client._daemon_status_current(
+            {"ok": True}))
+        self.assertFalse(client._daemon_status_current(
+            {"error": "boom"}))
+        self.assertTrue(client._daemon_status_current(
+            {"ok": True, "version": client.DAEMON_PROTOCOL_VERSION}))
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(str(self.sock))
+        server.listen(8)
+        seen = []
+
+        def old_daemon():
+            while True:
+                conn, _ = server.accept()
+                data = conn.recv(65536)
+                command = json.loads(data)["command"]
+                seen.append(command)
+                if command == "status":
+                    conn.sendall(b'{"ok": true, "pid": 1}\n')
+                    conn.close()
+                elif command == "stop":
+                    conn.sendall(b'{"ok": true, "stopping": true}\n')
+                    conn.close()
+                    server.close()
+                    self.sock.unlink(missing_ok=True)
+                    return
+
+        threading.Thread(target=old_daemon, daemon=True).start()
+        with mock.patch("subprocess.Popen") as popen:
+            # Spawn is mocked, so no new daemon answers: False, but
+            # only after stop+spawn, never by using the old daemon.
+            self.assertFalse(client.ensure_daemon(wait_seconds=2))
+        self.assertEqual(seen, ["status", "stop"])
+        popen.assert_called_once()
 
 
 if __name__ == "__main__":

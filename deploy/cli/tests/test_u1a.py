@@ -1,10 +1,13 @@
 """U1A-core CLI layer: subprocess timeouts above daemon/tool layers,
 single fail-fast batch, timeout table mirror vs client.py."""
 import importlib.util
+import io
 import json
 import os
+import subprocess
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from test_t0a import T0aBase, fake_result, mcp  # noqa: E402
@@ -100,6 +103,25 @@ class TestCliTimeouts(T0aBase):
     def test_slice_defaults(self):
         self.assertEqual(mcp_wait.DEFAULT_SLICE_MS, 60000)
         self.assertEqual(mcp_wait.MAX_SLICE_MS, 120000)
+
+    def test_subprocess_timeout_is_outcome_unknown_not_traceback(self):
+        # B1: subprocess.TimeoutExpired must surface as a clean
+        # outcome-unknown ToolError (daemon may still execute),
+        # never an unhandled traceback, on call/batch/tools paths.
+        def expire(argv, **kwargs):
+            raise subprocess.TimeoutExpired(argv, kwargs.get("timeout"))
+
+        for argv, stdin in (
+                (["vm", "exec_command", '{"cmd":"true"}'], ""),
+                (["vm", "b"], 'device_info {}\n'),
+                (["vm", "tools"], "")):
+            with mock.patch.object(mcp.subprocess, "run", expire), \
+                    mock.patch.object(sys, "stdin",
+                                      io.StringIO(stdin)):
+                with self.assertRaises(mcp.ToolError) as ctx:
+                    mcp.main(argv)
+            self.assertIn("outcome unknown", ctx.exception.text)
+            self.assertIn("not replayed", ctx.exception.text)
 
 
 if __name__ == "__main__":

@@ -89,16 +89,48 @@ TOOL_TIMEOUTS = {
 }
 # Daemon layer: a caller may queue behind one in-flight long call
 # (execution is serialized on the session), so its wait budget is the
-# tool timeout plus a queue allowance covering one max-length call.
+# tool timeout plus a queue allowance covering one max-length call
+# (165s docker_control < 180s). A queued request that has waited
+# longer than the allowance, whose caller has disconnected, or that
+# is still queued when the daemon stops is dropped WITHOUT executing
+# (see handle()): the caller has already been told outcome-unknown
+# and may retry manually, so starting it late would duplicate a
+# mutation. Callers must keep the daemon socket open until the reply
+# (no half-close): EOF while queued reads as abandonment.
 DAEMON_QUEUE_ALLOWANCE = 180
 DAEMON_MARGIN = 10
-# Keep-alive pool: evict well under the server 120s IdleTimeout.
-POOL_IDLE_EVICT_SECONDS = 60
+# Keep-alive pool: evict well under the server 120s IdleTimeout and
+# under the idle-reuse span probe-keepalive proves (21s), so a pooled
+# socket is never reused after an idle gap the probe did not cover.
+# MCP_KEEPALIVE is read once at Client construction: a running
+# daemon keeps the setting (and pooled connection) of whichever
+# caller spawned it. Enable/disable = daemon-stop, then let the next
+# call spawn a fresh daemon with/without MCP_KEEPALIVE=1 in its env.
+POOL_IDLE_EVICT_SECONDS = 20
 POOL_CONNECT_TIMEOUT = 20
 # Daemon protocol caps: one JSON line each way, never truncated.
 DAEMON_MAX_REQUEST_BYTES = 32 * 1024 * 1024
 DAEMON_MAX_REPLY_BYTES = 128 * 1024 * 1024
-DAEMON_MAX_WORKERS = 64
+# Thread bounds enforced at accept: at most DAEMON_MAX_CONNECTIONS
+# handler threads exist (partial-line connections included), and at
+# most DAEMON_MAX_WORKERS of them may queue/execute tool work, so
+# status/stop keep handler capacity while work is queued (a flood
+# of partial lines can still fill every slot, but only until the
+# read deadline expires them). Excess connections are closed at
+# accept; excess tool requests get an immediate busy error (not
+# executed, safe to retry).
+DAEMON_MAX_CONNECTIONS = 64
+DAEMON_MAX_WORKERS = 32
+# Per-connection deadlines: a request line must arrive within
+# DAEMON_READ_TIMEOUT of connect (local socket, one sendall), and a
+# reply must be fully written within DAEMON_REPLY_TIMEOUT, so a
+# crashed/slow caller cannot pin a handler thread or the session.
+DAEMON_READ_TIMEOUT = 10
+DAEMON_REPLY_TIMEOUT = 30
+# Status handshake: ensure_daemon only trusts a daemon reporting
+# this version; a mismatched (older/newer) daemon is stopped and
+# replaced instead of being sent payloads it may not understand.
+DAEMON_PROTOCOL_VERSION = 2
 # Methods safe to retry on a fresh connection after a transport
 # failure that may have delivered the request. tools/call is never
 # in this set: a mutating call that may have run is outcome-unknown.
@@ -355,6 +387,10 @@ class Client:
 
     def _send_pooled(self, method, encoded, headers, request_id,
                      notification, timeout):
+        # Overall monotonic deadline for request+response: the tool
+        # timeout is a budget, not a per-recv idle allowance that a
+        # trickling stream could extend indefinitely (M2).
+        deadline = time.monotonic() + timeout
         conn, reused = self._acquire_pool_conn(timeout)
         if getattr(conn, "sock", None) is not None:
             try:
@@ -372,11 +408,15 @@ class Client:
         self.pool_stats.append({
             "method": method, "status": status, "reused": reused,
             "will_close": will_close, "connection": id(conn)})
-        if session := response.headers.get("Mcp-Session-Id"):
-            if not all(33 <= ord(c) <= 126 for c in session):
-                self._close_pool()
-                raise McpError("MCP server returned an invalid session header")
-            self.session = session
+        # Adopt a session id only from a successful initialize; an
+        # error response carrying a bogus header must not poison
+        # the session until 404 recovery.
+        if method == "initialize" and 200 <= status < 300:
+            if session := response.headers.get("Mcp-Session-Id"):
+                if not all(33 <= ord(c) <= 126 for c in session):
+                    self._close_pool()
+                    raise McpError("MCP server returned an invalid session header")
+                self.session = session
         consumed = False
         try:
             if 300 <= status < 400:
@@ -396,7 +436,8 @@ class Client:
                     raise McpError("MCP server did not accept the initialization notification")
                 return None
             result, consumed = self._read_result(
-                response, request_id, drain=True, conn=conn)
+                response, request_id, drain=True, conn=conn,
+                deadline=deadline)
             return result
         except McpError:
             raise
@@ -429,8 +470,13 @@ class Client:
         return pooled
 
     # --- core send -------------------------------------------------------
-    def send(self, method, params, *, notification=False):
-        timeout = method_timeout(method, params)
+    def send(self, method, params, *, notification=False,
+             timeout=None):
+        # timeout override caps housekeeping (daemon keepalive ping,
+        # daemon-start initialize) well under the tool budget so it
+        # cannot hold the session lock / cold start for ~135s (M5/M6).
+        if timeout is None:
+            timeout = method_timeout(method, params)
         self.sequence += 1
         request_id = None if notification else self.sequence
         body = {"jsonrpc": "2.0", "method": method, "params": params}
@@ -481,10 +527,11 @@ class Client:
         _add_surrogate(request, self.provider, self.host)
         try:
             with self.opener.open(request, timeout=timeout) as response:
-                if session := response.headers.get("Mcp-Session-Id"):
-                    if not all(33 <= ord(c) <= 126 for c in session):
-                        raise McpError("MCP server returned an invalid session header")
-                    self.session = session
+                if method == "initialize" and 200 <= response.status < 300:
+                    if session := response.headers.get("Mcp-Session-Id"):
+                        if not all(33 <= ord(c) <= 126 for c in session):
+                            raise McpError("MCP server returned an invalid session header")
+                        self.session = session
                 if notification and response.status == 202:
                     return None
                 if notification:
@@ -509,14 +556,37 @@ class Client:
             raise McpError("MCP returned no result object")
         return message["result"]
 
+    @staticmethod
+    def _arm_deadline(conn, deadline):
+        """Set the pooled socket timeout to the time left until the
+        overall deadline; raise McpError once it has passed. The
+        per-recv timeout alone would let a trickling stream extend
+        a call past its budget indefinitely."""
+        if deadline is None:
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise McpError(
+                "MCP request exceeded its overall deadline; "
+                "check any write before retrying")
+        sock = getattr(conn, "sock", None) if conn is not None else None
+        if sock is not None:
+            try:
+                sock.settimeout(remaining)
+            except OSError:
+                pass
+
     @classmethod
-    def _read_result(cls, response, request_id, drain=False, conn=None):
+    def _read_result(cls, response, request_id, drain=False, conn=None,
+                     deadline=None):
         """(result, fully_consumed). A pooled connection is reusable
         only when the response was consumed to EOF/framing end,
         including trailing SSE notifications after the result."""
         content_type = response.headers.get_content_type()
         if content_type == "application/json":
+            cls._arm_deadline(conn, deadline)
             result = cls.decode(response.read(), request_id)
+            cls._arm_deadline(conn, deadline)
             if result is None:
                 raise McpError("MCP returned the wrong request ID")
             return result, True
@@ -524,6 +594,7 @@ class Client:
             raise McpError("MCP returned an unsupported content type")
         data = []
         while True:
+            cls._arm_deadline(conn, deadline)
             line = response.readline()
             if not line:
                 raise McpError("MCP event stream ended before the matching result")
@@ -539,19 +610,29 @@ class Client:
                     return result, cls._drain(response, conn)
 
     @staticmethod
-    def _drain(response, conn):
+    def _drain(response, conn, drain_seconds=2):
+        # Overall drain deadline, not a per-line idle timeout:
+        # trailing lines trickling in must not extend it.
+        deadline = time.monotonic() + drain_seconds
         sock = getattr(conn, "sock", None) if conn is not None else None
         previous = None
         if sock is not None:
             try:
                 previous = sock.gettimeout()
-                sock.settimeout(2)
             except OSError:
                 previous = None
         try:
-            while response.readline():
-                pass
-            return True
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False
+                if sock is not None:
+                    try:
+                        sock.settimeout(remaining)
+                    except OSError:
+                        pass
+                if not response.readline():
+                    return True
         except Exception:
             return False
         finally:
@@ -628,12 +709,12 @@ class Client:
         except Exception:
             pass
 
-    def initialize(self):
+    def initialize(self, timeout=None):
         result = self.send("initialize", {
             "protocolVersion": self.protocol,
             "capabilities": {},
             "clientInfo": {"name": "muse-custom-connector", "version": "1"},
-        })
+        }, timeout=timeout)
         protocol = result.get("protocolVersion")
         capabilities = result.get("capabilities")
         if (
@@ -644,7 +725,8 @@ class Client:
         ):
             raise McpError("MCP server did not negotiate a supported tool protocol")
         self.protocol = protocol
-        self.send("notifications/initialized", {}, notification=True)
+        self.send("notifications/initialized", {}, notification=True,
+                  timeout=timeout)
 
 
 def slim_ack(result):
@@ -748,17 +830,23 @@ def load_calls(path):
     return validate_calls(json.loads(raw))
 
 
-def run_batch(client, calls, fail_fast=False):
+def run_batch(client, calls, fail_fast=False, should_continue=None):
     """Run calls sequentially on one session -- never in parallel
     (parallel read-only batching waits for the session/concurrency
     adjudication). A failed call becomes an error entry; without
     fail_fast the rest still run, with fail_fast execution stops
     after the first error entry (isError result or exception) and
-    later calls are not sent. Returns (results, any_error); with
-    fail_fast, results may be shorter than calls."""
+    later calls are not sent. should_continue, when given, is
+    checked before each call: the daemon passes a caller-present /
+    not-stopping check so an abandoned batch does not keep sending
+    later mutations after its caller gave up (B1). Returns
+    (results, any_error); results may be shorter than calls."""
     results = []
     any_error = False
     for call in calls:
+        if should_continue is not None and not should_continue():
+            any_error = True
+            break
         try:
             if hasattr(client, "call_tool"):
                 result = client.call_tool(call["name"],
@@ -820,8 +908,12 @@ def daemon_request(payload, timeout=None):
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(timeout)
             sock.connect(str(DAEMON_SOCK))
-            sock.sendall(json.dumps(payload).encode() + b"\n")
+            # Mark sent BEFORE sendall (B3): a send failure can race
+            # delivery of the full line, so a mutating payload must
+            # fail outcome-unknown, never fall back to a direct
+            # replay. Only a connect failure is provably unsent.
             sent = True
+            sock.sendall(json.dumps(payload).encode() + b"\n")
             chunks = []
             total = 0
             while True:
@@ -834,6 +926,8 @@ def daemon_request(payload, timeout=None):
                     break
                 total += len(chunk)
                 if total > DAEMON_MAX_REPLY_BYTES:
+                    if not _payload_is_mutating(payload):
+                        return None  # safe list/probe: direct retry
                     raise McpError(
                         "daemon reply exceeded size cap; "
                         "outcome unknown, not replayed")
@@ -882,24 +976,57 @@ def _daemon_lock_held(sock_path):
         os.close(fd)
 
 
+def _daemon_status_current(reply):
+    """True only for a status reply from this protocol version.
+    An error dict, an old daemon with no version field, or a newer
+    daemon all fail: sending them batch/list payloads they may not
+    understand surfaces as a hard failure with no fallback (M3)."""
+    return (isinstance(reply, dict) and reply.get("ok") is True
+            and reply.get("version") == DAEMON_PROTOCOL_VERSION)
+
+
 def ensure_daemon(wait_seconds=45):
     """Start the daemon on demand if none is running; return True if up.
 
     A busy or still-starting daemon (lock held, or socket
     connectable) is waited on, never duplicated: only a daemon
-    that is neither locked nor connectable gets spawned.
+    that is neither locked nor connectable gets spawned. A running
+    daemon reporting a different protocol version (upgrade or
+    rollback left it behind) is stopped and replaced; if it does
+    not exit in time the caller falls back to a direct call rather
+    than using it. Cold start: the daemon initializes (capped at
+    20s per leg, 40s worst) before binding, inside the 45s wait;
+    if that ever expires the caller goes direct while the daemon
+    finishes starting -- duplicate sessions, never a replay (M6).
+    Any spawn failure likewise falls back to direct.
     """
     import subprocess
 
     if DAEMON_SOCK is None:
         return False
-    if daemon_request({"command": "status"}, timeout=3):
+    reply = daemon_request({"command": "status"}, timeout=3)
+    if _daemon_status_current(reply):
         return True
     deadline = time.time() + wait_seconds
-    if _daemon_lock_held(DAEMON_SOCK) or _socket_connectable(DAEMON_SOCK):
+    if isinstance(reply, dict) and reply.get("ok") is True:
+        # Version mismatch: stop the stale daemon (in-flight work
+        # finishes gracefully, queued work is dropped unexecuted)
+        # and spawn a current one once it has exited.
+        daemon_request({"command": "stop"}, timeout=3)
         while time.time() < deadline:
-            if daemon_request({"command": "status"}, timeout=3):
+            if (not _daemon_lock_held(DAEMON_SOCK)
+                    and not _socket_connectable(DAEMON_SOCK)):
+                break
+            time.sleep(0.5)
+        else:
+            return False
+    elif _daemon_lock_held(DAEMON_SOCK) or _socket_connectable(DAEMON_SOCK):
+        while time.time() < deadline:
+            reply = daemon_request({"command": "status"}, timeout=3)
+            if _daemon_status_current(reply):
                 return True
+            if isinstance(reply, dict) and reply.get("ok") is True:
+                return False  # mismatched daemon busy; go direct
             time.sleep(0.5)
         return False
     log_path = daemon_sidecar_path(DAEMON_SOCK, "log")
@@ -915,10 +1042,13 @@ def ensure_daemon(wait_seconds=45):
         subprocess.Popen(
             [sys.executable, str(Path(__file__).resolve()), "serve"],
             stdout=log_fd, stderr=log_fd, start_new_session=True)
+    except OSError:
+        return False
     finally:
         os.close(log_fd)
     while time.time() < deadline:
-        if daemon_request({"command": "status"}, timeout=3):
+        if _daemon_status_current(
+                daemon_request({"command": "status"}, timeout=3)):
             return True
         time.sleep(0.5)
     return False
@@ -939,6 +1069,26 @@ def _unlink_if_same_inode(path, identity):
         return False
 
 
+def _peer_gone(conn):
+    """True if the daemon caller has disconnected (EOF/reset).
+
+    A queued request whose caller is gone must not execute: the
+    caller was told outcome-unknown (timeout/killed CLI) and may
+    retry manually. Readable-with-data is not gone (extra bytes);
+    readable-at-EOF is. Half-close also reads as EOF, hence the
+    protocol rule that callers keep the socket open until reply.
+    """
+    try:
+        readable, _, _ = select.select([conn], [], [], 0)
+        if not readable:
+            return False
+        return conn.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT) == b""
+    except BlockingIOError:
+        return False
+    except (OSError, ValueError):
+        return True
+
+
 def serve_daemon(config, idle_seconds=4 * 3600, client_factory=None):
     """Hold one MCP session; serve calls until idle timeout or stop.
 
@@ -955,7 +1105,10 @@ def serve_daemon(config, idle_seconds=4 * 3600, client_factory=None):
             print("daemon already running (lock held)", flush=True)
             return 0
         client = client_factory() if client_factory else Client(config)
-        client.initialize()
+        # Cap each initialize leg at 20s (40s worst) so cold start
+        # fits ensure_daemon's 45s wait instead of expiring into a
+        # duplicate direct session (M6).
+        client.initialize(timeout=20)
         if DAEMON_SOCK.exists():
             if _socket_connectable(DAEMON_SOCK):
                 # A live daemon without the flock (older build):
@@ -972,7 +1125,13 @@ def serve_daemon(config, idle_seconds=4 * 3600, client_factory=None):
                 client.close()
                 return 0
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        server.bind(str(DAEMON_SOCK))
+        # Bind under a 0077 umask so the socket is never briefly
+        # group/world-accessible between bind and chmod.
+        old_umask = os.umask(0o077)
+        try:
+            server.bind(str(DAEMON_SOCK))
+        finally:
+            os.umask(old_umask)
         os.chmod(DAEMON_SOCK, 0o600)
         server.listen(64)
         server.settimeout(1)
@@ -983,12 +1142,21 @@ def serve_daemon(config, idle_seconds=4 * 3600, client_factory=None):
         workers = set()
         workers_lock = threading.Lock()
         worker_slots = threading.BoundedSemaphore(DAEMON_MAX_WORKERS)
+        conn_slots = threading.BoundedSemaphore(DAEMON_MAX_CONNECTIONS)
+        # conn -> "reading" | "queued" | "executing" | "replying";
+        # shutdown closes only reading conns (partial lines), drops
+        # queued work unexecuted, and lets executing/replying finish
+        # within their deadlines.
+        conn_states = {}
         last_used = [time.time()]
 
         def keepalive():
             # Periodic ping keeps the session warm. Skipped while a
             # call is in flight (the session is active anyway), so
-            # it never queues ahead of or races a real call.
+            # it never queues ahead of or races a real call. Every
+            # leg is timeout-capped (ping 10s, re-initialize 10s per
+            # leg) so housekeeping can hold the session lock for at
+            # most ~30s, not ~135s of a queued call's allowance (M5).
             while not stopping.wait(240):
                 if not lock.acquire(blocking=False):
                     continue
@@ -996,34 +1164,60 @@ def serve_daemon(config, idle_seconds=4 * 3600, client_factory=None):
                     if stopping.is_set():
                         return
                     try:
-                        client.send("ping", {})
+                        client.send("ping", {}, timeout=10)
                     except Exception:
                         try:
                             client.session = None
-                            client.initialize()
+                            client.initialize(timeout=10)
                         except Exception:
                             pass
                 finally:
                     lock.release()
 
+        def set_state(conn, state):
+            with workers_lock:
+                conn_states[conn] = state
+
         def reply(conn, payload):
+            # Overall send deadline, always called WITHOUT the
+            # session lock: a slow/non-reading caller must not block
+            # the next call or pin this handler indefinitely (B1).
+            set_state(conn, "replying")
+            data = memoryview(json.dumps(payload).encode() + b"\n")
+            deadline = time.monotonic() + DAEMON_REPLY_TIMEOUT
             try:
-                conn.sendall(json.dumps(payload).encode() + b"\n")
+                while data:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        return
+                    conn.settimeout(remaining)
+                    sent = conn.send(data)
+                    if sent <= 0:
+                        return
+                    data = data[sent:]
             except OSError:
                 pass  # caller gave up; daemon survives (R2)
 
         def handle(conn):
             with conn:
+                # Read deadline (B2): a partial line held open by a
+                # crashed caller expires instead of pinning a thread
+                # and hanging stop forever.
+                read_deadline = time.monotonic() + DAEMON_READ_TIMEOUT
                 data = b""
                 while b"\n" not in data:
                     if len(data) > DAEMON_MAX_REQUEST_BYTES:
                         reply(conn, {"error": "daemon request "
                                               "exceeded size cap"})
                         return
+                    remaining = read_deadline - time.monotonic()
+                    if remaining <= 0:
+                        return
                     try:
+                        conn.settimeout(remaining)
                         chunk = conn.recv(65536)
                     except OSError:
-                        return  # caller went away mid-request
+                        return  # caller went away / deadline / shutdown
                     if not chunk:
                         return
                     data += chunk
@@ -1039,27 +1233,78 @@ def serve_daemon(config, idle_seconds=4 * 3600, client_factory=None):
                 if not isinstance(payload, dict):
                     reply(conn, {"error": "bad request"})
                     return
-                last_used[0] = time.time()
                 command = payload.get("command")
                 if command == "status":
-                    reply(conn, {"ok": True, "pid": os.getpid(),
-                                 "session": bool(client.session)})
+                    # Status/stop do not extend idle life: polling
+                    # must not keep an unused daemon alive forever.
+                    reply(conn, {
+                        "ok": True, "pid": os.getpid(),
+                        "version": DAEMON_PROTOCOL_VERSION,
+                        "keepalive": bool(getattr(
+                            client, "keepalive_enabled", False)),
+                        "session": bool(client.session)})
                     return
                 if command == "stop":
-                    reply(conn, {"ok": True, "stopping": True})
+                    reply(conn, {"ok": True, "stopping": True,
+                                 "version": DAEMON_PROTOCOL_VERSION})
                     stopping.set()
+                    return
+                last_used[0] = time.time()
+                if stopping.is_set():
+                    reply(conn, {"error": "daemon stopping; "
+                                          "not executed"})
                     return
                 if not worker_slots.acquire(blocking=False):
                     reply(conn, {"error": "daemon busy: too many "
-                                          "queued requests"})
+                                          "queued requests; "
+                                          "not executed"})
                     return
                 try:
-                    with lock:
-                        reply(conn, execute(payload))
+                    set_state(conn, "queued")
+                    queued_since = time.monotonic()
+                    # Wait for the session without ever starting
+                    # stale work (B1): drop, unexecuted, if the
+                    # daemon stops, the caller disconnects, or the
+                    # queue allowance (the caller's wait budget
+                    # beyond its own tool timeout) expires. Poll
+                    # the lock so each condition is rechecked.
+                    while not lock.acquire(timeout=0.1):
+                        if stopping.is_set():
+                            reply(conn, {"error": "daemon stopping; "
+                                                  "not executed"})
+                            return
+                        if _peer_gone(conn):
+                            return  # abandoned; never execute
+                        if (time.monotonic() - queued_since
+                                > DAEMON_QUEUE_ALLOWANCE):
+                            reply(conn, {
+                                "error": "daemon queue allowance "
+                                         "expired; not executed"})
+                            return
+                    try:
+                        # Recheck under the lock: stop/disconnect
+                        # may have raced the acquire.
+                        if stopping.is_set():
+                            result = {"error": "daemon stopping; "
+                                               "not executed"}
+                        elif _peer_gone(conn):
+                            return
+                        elif (time.monotonic() - queued_since
+                                > DAEMON_QUEUE_ALLOWANCE):
+                            result = {
+                                "error": "daemon queue allowance "
+                                         "expired; not executed"}
+                        else:
+                            set_state(conn, "executing")
+                            result = execute(payload, conn)
+                    finally:
+                        lock.release()
+                    # Reply outside the session lock (B1).
+                    reply(conn, result)
                 finally:
                     worker_slots.release()
 
-        def execute(payload):
+        def execute(payload, conn):
             """One tool/batch/list request; caller holds the lock."""
             command = payload.get("command")
             try:
@@ -1069,7 +1314,10 @@ def serve_daemon(config, idle_seconds=4 * 3600, client_factory=None):
                     if not isinstance(fail_fast, bool):
                         return {"error": "fail_fast must be a boolean"}
                     results, any_error = run_batch(
-                        client, calls, fail_fast=fail_fast)
+                        client, calls, fail_fast=fail_fast,
+                        should_continue=lambda: (
+                            not stopping.is_set()
+                            and not _peer_gone(conn)))
                     return {"results": results,
                             "any_error": any_error}
                 if command == "list-tools":
@@ -1102,21 +1350,49 @@ def serve_daemon(config, idle_seconds=4 * 3600, client_factory=None):
                     continue
                 except OSError:
                     break
+                # Recheck stopping after accept (B2): a connection
+                # accepted in the window after stop must not execute.
+                if stopping.is_set():
+                    conn.close()
+                    break
+                # Thread bound at accept (B2): partial-line
+                # connections count too; excess is closed at once
+                # rather than spawning unbounded threads.
+                if not conn_slots.acquire(blocking=False):
+                    conn.close()
+                    continue
                 def run(conn=conn):
                     try:
                         handle(conn)
                     finally:
                         with workers_lock:
                             workers.discard(threading.current_thread())
+                            conn_states.pop(conn, None)
+                        conn_slots.release()
                 worker = threading.Thread(target=run, daemon=True)
                 with workers_lock:
                     workers.add(worker)
+                    conn_states[conn] = "reading"
                 worker.start()
         finally:
             stopping.set()
             server.close()
-            # Graceful: in-flight/queued workers finish and reply
-            # to their callers before the session closes.
+            # Expire stuck readers (partial lines) so shutdown
+            # cannot hang on them (B2); queued handlers drop their
+            # work unexecuted on seeing stopping, executing work
+            # finishes and replies within its deadlines.
+            with workers_lock:
+                reading = [c for c, s in conn_states.items()
+                           if s == "reading"]
+            for conn in reading:
+                try:
+                    conn.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                try:
+                    conn.close()
+                except OSError:
+                    pass
             while True:
                 with workers_lock:
                     alive = [w for w in workers if w.is_alive()]
@@ -1135,35 +1411,66 @@ def serve_daemon(config, idle_seconds=4 * 3600, client_factory=None):
 
 
 
-def probe_keepalive(config):
+# Idle span the probe must prove reuse across; production eviction
+# (POOL_IDLE_EVICT_SECONDS=20) stays strictly under it, so a pooled
+# socket is never reused after an unproven idle gap (M1).
+PROBE_IDLE_SECONDS = 21
+
+
+def probe_keepalive(config, idle_seconds=PROBE_IDLE_SECONDS):
     """Strict pooled-path probe for the Muse VM :3130 proxy.
 
-    Runs initialize + ping + tools/list over one pooled connection
-    with no urllib fallback. Prints a JSON verdict (statuses and
-    reuse only -- never headers, tokens or session ids). Exit 0
-    only if keep-alive was honored on every request; that is the
-    gate for enabling MCP_KEEPALIVE=1 live.
+    Runs initialize + ping + tools/list + a read-only tools/call,
+    then sleeps idle_seconds and pings again, all over one pooled
+    connection with no urllib fallback: immediate sequential reuse
+    alone does not prove the proxy keeps idle pooled sockets (M1).
+    Prints a JSON verdict (statuses and reuse only -- never
+    headers, tokens or session ids). Exit 0 only if keep-alive was
+    honored on every request including the delayed leg; that is
+    the gate for enabling MCP_KEEPALIVE=1 live.
     """
     client = Client(config, keepalive=True, strict_pool=True)
     error = None
+    safe_tool = next(
+        (name for name in ("device_info", "host_overview")
+         if name in config["tools"]), None)
     try:
+        if safe_tool is None:
+            raise McpError(
+                "no read-only tool in allowlist to probe tools/call")
         client.initialize()
         client.send("ping", {})
         client.list_tools()
+        client.call_tool(safe_tool, {})
+        if idle_seconds > 0:
+            time.sleep(idle_seconds)
+            # Bypass client-side eviction for this leg only: the
+            # point is whether the PROXY kept the idle socket.
+            # Production evicts at POOL_IDLE_EVICT_SECONDS, under
+            # the span proven here.
+            client._pool_last_used = time.monotonic()
+        client.send("ping", {})
     except McpError as exc:
         error = str(exc)
     requests = list(client.pool_stats)
     client.close()
     honored = (
-        error is None and len(requests) >= 3
+        error is None and len(requests) >= 6
         and all(not r["will_close"] for r in requests)
         and all(r["reused"] for r in requests[1:])
         and len({r["connection"] for r in requests}) == 1)
-    verdict = ("keep-alive honored; MCP_KEEPALIVE=1 may be enabled"
-               if honored else
-               "do not enable MCP_KEEPALIVE; keep the urllib path")
+    verdict = (
+        "keep-alive honored incl. delayed idle reuse; to enable: "
+        "run daemon-stop, then make the next call with "
+        "MCP_KEEPALIVE=1 in its environment so the fresh daemon "
+        "inherits it (a running daemon ignores later env changes); "
+        "to disable: daemon-stop, then call without MCP_KEEPALIVE"
+        if honored else
+        "do not enable MCP_KEEPALIVE; keep the urllib path")
     print(json.dumps({
         "ok": honored, "keepalive_honored": honored,
+        "idle_seconds_proven": idle_seconds if honored else 0,
+        "pool_idle_evict_seconds": POOL_IDLE_EVICT_SECONDS,
         "requests": requests, "error": error, "verdict": verdict,
     }, ensure_ascii=False))
     return 0 if honored else 1
@@ -1274,7 +1581,9 @@ def main():
             print(json.dumps(results, ensure_ascii=False))
             return 1 if any_error else 0
         else:
-            result = client.send("tools/call", {"name": args.name, "arguments": arguments})
+            # call_tool, not send: direct path gets the same 404
+            # session-expired re-init replay as daemon/batch paths.
+            result = client.call_tool(args.name, arguments)
     finally:
         client.close()
     shown = present_result(result)

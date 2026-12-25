@@ -107,8 +107,8 @@ SUBHELP = {
     "wait": "wait unit <unit> [-t SEC] | wait port <port> [-t SEC] |\n"
             "  wait file <path> <regex> [-t SEC] |\n"
             "  wait bridge <name> --turn <8hex> [-t SEC]\n"
-            "  Slices wait_for at <=30s (--slice-ms/MCP_WAIT_SLICE_MS,\n"
-            "  max 60000 post-T3). Exit 0 matched, 124 timeout,\n"
+            "  Slices wait_for at <=60s (--slice-ms/MCP_WAIT_SLICE_MS,\n"
+            "  max 120000). Exit 0 matched, 124 timeout,\n"
             "  1 error/worker-died, 2 usage. Default -t 300. -q quiet.\n"
             "  Use instead of sleep-polling.",
     "bridge": "bridge usage [--json] [--fresh]  one factual quota line\n"
@@ -154,9 +154,19 @@ def client_path(host):
 
 
 def _run_client(ctx, argv, payload, timeout=None):
-    proc = subprocess.run(
-        [sys.executable, client_path(ctx.host), *argv],
-        input=payload, capture_output=True, text=True, timeout=timeout)
+    try:
+        proc = subprocess.run(
+            [sys.executable, client_path(ctx.host), *argv],
+            input=payload, capture_output=True, text=True,
+            timeout=timeout)
+    except subprocess.TimeoutExpired:
+        # The subprocess is killed, but the daemon worker may still
+        # be executing (or queued work is dropped unexecuted): the
+        # outcome is unknown and a blind retry could duplicate a
+        # mutation. Say so cleanly instead of a traceback (B1).
+        raise ToolError(
+            f"client timed out after {timeout}s; outcome unknown, "
+            "not replayed -- check state before retrying") from None
     if ctx.raw or os.environ.get("MCP_RAW") == "1":
         sys.stdout.write(proc.stdout)
         sys.stderr.write(proc.stderr)
@@ -439,9 +449,15 @@ def do_patch(ctx, rest):
 
 
 def do_tools(ctx):
-    proc = subprocess.run([sys.executable, client_path(ctx.host),
-                           "list-tools"], capture_output=True, text=True,
-                          timeout=mcp_lib.cli_list_timeout())
+    try:
+        proc = subprocess.run([sys.executable, client_path(ctx.host),
+                               "list-tools"], capture_output=True,
+                              text=True,
+                              timeout=mcp_lib.cli_list_timeout())
+    except subprocess.TimeoutExpired:
+        raise ToolError(
+            "client timed out listing tools; outcome unknown, "
+            "not replayed") from None
     if proc.returncode:
         sys.stderr.write(proc.stderr)
         return proc.returncode
