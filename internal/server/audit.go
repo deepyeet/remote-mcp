@@ -104,6 +104,15 @@ func SummarizeArgs(tool string, raw json.RawMessage) map[string]any {
 				continue
 			}
 		}
+		// file_info's sha256 flag is a bool, not a hash: log it only
+		// for file_info and only as a bool, so a string value (or the
+		// same key on any other tool) stays redacted.
+		if tool == "file_info" && k == "sha256" {
+			if b, ok := v.(bool); ok {
+				out[k] = b
+				continue
+			}
+		}
 		if isLSPTool(tool) {
 			if sum, ok := summarizeLSPArg(tool, k, v); ok {
 				out[k] = sum

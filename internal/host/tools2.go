@@ -535,17 +535,21 @@ func parseBlamePorcelain(data string, cap int) []map[string]any {
 // --- file_info / directory_tree / copy_path / create_directory ---
 
 type FileInfoInput struct {
-	Paths []string `json:"paths"`
-	Cwd   string   `json:"cwd,omitempty"`
+	Paths  []string `json:"paths"`
+	Cwd    string   `json:"cwd,omitempty"`
+	SHA256 bool     `json:"sha256,omitempty"`
 }
 
-func fileInfoEntry(path string) map[string]any {
+// fileInfoEntry returns the metadata entry plus the Lstat it came
+// from (nil, with the error, when the Lstat failed), so the optional
+// hash classifies the same snapshot the metadata describes.
+func fileInfoEntry(path string) (map[string]any, os.FileInfo, error) {
 	entry := map[string]any{"path": path}
 	linfo, err := os.Lstat(path)
 	if err != nil {
 		entry["exists"] = false
 		entry["error"] = err.Error()
-		return entry
+		return entry, nil, err
 	}
 	entry["exists"] = true
 	entry["mode"] = linfo.Mode().String()
@@ -571,21 +575,123 @@ func fileInfoEntry(path string) map[string]any {
 		entry["inode"] = inode
 		entry["hard_links"] = links
 	}
-	return entry
+	return entry, linfo, nil
 }
 
-func (r *Runtime) fileInfo(in FileInfoInput) (protocol.Result, error) {
+// fileInfoHashBudget caps the total bytes hashed by one file_info
+// call. The per-file cap is hashLimit (16 MiB, shared with read).
+const fileInfoHashBudget = 64 << 20
+
+// addFileInfoSHA256 hashes one entry in place when sha256 was
+// requested, returning the remaining per-call budget. Only regular
+// files are hashed, through openRegular + fileSHA256; a symlink, a
+// directory and a special file (FIFO, device, socket) are never
+// opened, so a FIFO cannot block the call. Anything not hashed gets
+// sha256_skipped with the reason: symlink, directory, special, too
+// large (over 16 MiB), budget (over the remaining 64 MiB), missing,
+// or error (with sha256_error carrying the OS error). The budget is
+// spent in path order, so earlier paths win; a file skipped for
+// budget does not spend, and a later smaller file that still fits is
+// hashed. Sizes are taken from the opened descriptor; a file that
+// changes while hashing yields a torn hash of no single version
+// (accepted, as with read: an atomic_edit expected_sha256 mismatch
+// then fails safe), and growth past a cap mid-hash is reported as
+// too large rather than returning a partial hash.
+func addFileInfoSHA256(entry map[string]any, path string, linfo os.FileInfo, lerr error, budget int64) int64 {
+	skip := func(reason string) int64 {
+		entry["sha256_skipped"] = reason
+		return budget
+	}
+	if lerr != nil {
+		if errors.Is(lerr, os.ErrNotExist) {
+			return skip("missing")
+		}
+		entry["sha256_error"] = lerr.Error()
+		return skip("error")
+	}
+	switch {
+	case linfo.Mode()&os.ModeSymlink != 0:
+		return skip("symlink")
+	case linfo.IsDir():
+		return skip("directory")
+	case !linfo.Mode().IsRegular():
+		return skip("special")
+	case linfo.Size() > hashLimit:
+		return skip("too large")
+	case linfo.Size() > budget:
+		return skip("budget")
+	}
+	f, err := openRegular(path, os.O_RDONLY, 0)
+	if err != nil {
+		entry["sha256_error"] = err.Error()
+		return skip("error")
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		entry["sha256_error"] = err.Error()
+		return skip("error")
+	}
+	if !info.Mode().IsRegular() {
+		return skip("special")
+	}
+	// A swap between Lstat and open must not hash a different file
+	// than the metadata describes (in particular, never the target
+	// of a symlink that appeared in between).
+	if ldev, lino, lok := fileIdentityOf(linfo); lok {
+		if dev, ino, ok := fileIdentityOf(info); ok && (ldev != dev || lino != ino) {
+			entry["sha256_error"] = "file changed while opening; retry"
+			return skip("error")
+		}
+	}
+	if info.Size() > hashLimit {
+		return skip("too large")
+	}
+	if info.Size() > budget {
+		return skip("budget")
+	}
+	budget -= info.Size()
+	sum, ok, err := fileSHA256(f)
+	if err != nil {
+		entry["sha256_error"] = err.Error()
+		entry["sha256_skipped"] = "error"
+		return budget
+	}
+	if !ok {
+		entry["sha256_skipped"] = "too large"
+		return budget
+	}
+	entry["sha256"] = sum
+	return budget
+}
+
+func (r *Runtime) fileInfo(ctx context.Context, in FileInfoInput) (protocol.Result, error) {
 	if len(in.Paths) == 0 || len(in.Paths) > 32 {
 		return protocol.Result{}, errors.New("paths must contain between 1 and 32 entries")
 	}
 	entries := []map[string]any{}
+	budget := int64(fileInfoHashBudget)
 	for _, p := range in.Paths {
+		// Cancellation is honoured between paths; one hash is at
+		// most 16 MiB and runs to completion.
+		if err := ctx.Err(); err != nil {
+			return protocol.Result{}, err
+		}
 		path, err := r.path(p, in.Cwd)
 		if err != nil {
-			entries = append(entries, map[string]any{"path": p, "exists": false, "error": err.Error()})
+			entry := map[string]any{"path": p, "exists": false, "error": err.Error()}
+			if in.SHA256 {
+				entry["sha256_skipped"] = "error"
+				entry["sha256_error"] = err.Error()
+			}
+			entries = append(entries, entry)
 			continue
 		}
-		entries = append(entries, fileInfoEntry(path))
+		entry, linfo, lerr := fileInfoEntry(path)
+		if in.SHA256 {
+			budget = addFileInfoSHA256(entry, path, linfo, lerr, budget)
+		}
+		entries = append(entries, entry)
 	}
 	return protocol.JSONResult(map[string]any{"entries": entries}), nil
 }
