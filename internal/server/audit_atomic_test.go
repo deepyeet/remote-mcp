@@ -19,7 +19,7 @@ func TestSummarizeArgsAtomicEditRedactsBodies(t *testing.T) {
 			 "edits": [{"old_string": "x", "new_string": "y"},
 			           {"old_string": "p", "new_string": "q"}]}
 		]}`)
-	out := SummarizeArgs(raw)
+	out := SummarizeArgs("atomic_edit", raw)
 	blob, _ := json.Marshal(out)
 	for _, leaked := range []string{
 		"secret-old-body", "secret-new-body",
@@ -43,5 +43,36 @@ func TestSummarizeArgsAtomicEditRedactsBodies(t *testing.T) {
 	paths, _ := files["paths"].([]string)
 	if len(paths) != 2 || paths[0] != "/home/muse/repo/a.go" {
 		t.Fatalf("files summary paths: %v", files)
+	}
+}
+
+// M2 regression: the files/dry_run special cases must not fire for
+// other tools — a files key there is redacted as a byte count and
+// its path strings never reach the audit record.
+func TestSummarizeArgsFilesGateIsToolScoped(t *testing.T) {
+	raw := json.RawMessage(`{
+		"cmd": "ls", "dry_run": true,
+		"files": [{"path": "/marker/secret-path.txt",
+		           "edits": [{"old_string": "x", "new_string": "y"}]}]}`)
+	for _, tool := range []string{"exec_command", "write_file", ""} {
+		out := SummarizeArgs(tool, raw)
+		blob, _ := json.Marshal(out)
+		if strings.Contains(string(blob), "secret-path") {
+			t.Fatalf("tool %q: audit summary leaked files path: %s", tool, blob)
+		}
+		if _, ok := out["files"].(string); !ok {
+			t.Fatalf("tool %q: files not redacted to byte count: %v", tool, out["files"])
+		}
+		if _, ok := out["dry_run"].(string); !ok {
+			t.Fatalf("tool %q: dry_run not redacted: %v", tool, out["dry_run"])
+		}
+	}
+	// The gated tool still gets the structured summary.
+	out := SummarizeArgs("atomic_edit", raw)
+	if out["dry_run"] != true {
+		t.Fatalf("atomic_edit dry_run not kept: %v", out)
+	}
+	if files, ok := out["files"].(map[string]any); !ok || files["count"] != 1 {
+		t.Fatalf("atomic_edit files summary: %v", out["files"])
 	}
 }

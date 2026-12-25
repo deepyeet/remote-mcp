@@ -65,8 +65,11 @@ func (a *Audit) Event(kind string, fields map[string]any) {
 // SummarizeArgs produces a redacted argument summary for audit.
 // Allowlist-shaped: only named identifying fields are kept (truncated);
 // everything else, including future tool arguments, is recorded as a
-// byte count only.
-func SummarizeArgs(raw json.RawMessage) map[string]any {
+// byte count only. The atomic_edit files/dry_run special cases are
+// gated on the tool name: a files key on any other tool (malformed
+// call today, different semantics tomorrow) is redacted like any
+// other non-allowlisted argument, never path-logged.
+func SummarizeArgs(tool string, raw json.RawMessage) map[string]any {
 	var args map[string]any
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return map[string]any{"_unparsed_bytes": len(raw)}
@@ -86,14 +89,14 @@ func SummarizeArgs(raw json.RawMessage) map[string]any {
 	}
 	out := make(map[string]any, len(args))
 	for k, v := range args {
-		if k == "files" {
+		if tool == "atomic_edit" && k == "files" {
 			// atomic_edit: log only count, paths (capped) and edit
 			// count. Edit bodies and expected hashes never reach
 			// the audit record.
 			out[k] = summarizeAtomicFiles(v)
 			continue
 		}
-		if k == "dry_run" {
+		if tool == "atomic_edit" && k == "dry_run" {
 			if b, ok := v.(bool); ok {
 				out[k] = b
 				continue

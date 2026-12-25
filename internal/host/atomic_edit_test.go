@@ -455,3 +455,438 @@ func TestAtomicEditDisabledTool(t *testing.T) {
 		t.Fatalf("disabled call err = %v", err)
 	}
 }
+
+// assertKeptStagedOriginal checks exactly one .atomic-edit-* temp
+// survives in dir holding wantContent, then removes it.
+func assertKeptStagedOriginal(t *testing.T, dir, wantContent string) {
+	t.Helper()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".atomic-edit-") {
+			found++
+			if got := readFileString(t, filepath.Join(dir, e.Name())); got != wantContent {
+				t.Fatalf("staged original = %q, want %q", got, wantContent)
+			}
+			os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+	if found != 1 {
+		t.Fatalf("staged temps left = %d, want exactly the kept original", found)
+	}
+}
+
+// B1 regression: a concurrent write to an already-committed file
+// must survive rollback. Rollback verifies afterSHA/inode before
+// restoring and reports rollback_conflict instead of clobbering.
+func TestAtomicEditRollbackConflictPreservesConcurrentWrite(t *testing.T) {
+	r, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	dir := t.TempDir()
+	a := writeAtomicFixture(t, dir, "a.txt", "old a\n", 0o644)
+	b := writeAtomicFixture(t, dir, "b.txt", "old b\n", 0o644)
+	origRename := atomicRename
+	defer func() { atomicRename = origRename }()
+	atomicRename = func(from, to string) error {
+		if to == b && strings.Contains(from, "-new-") {
+			return errors.New("injected commit failure")
+		}
+		if err := origRename(from, to); err != nil {
+			return err
+		}
+		if to == a && strings.Contains(from, "-new-") {
+			// Concurrent writer edits the committed file before
+			// the later file fails and rollback runs.
+			return os.WriteFile(a, []byte("concurrent a\n"), 0o644)
+		}
+		return nil
+	}
+	out, res, err := callAtomic(t, r, map[string]any{"files": []map[string]any{
+		atomicFileArg(a, "old a\n"),
+		atomicFileArg(b, "old b\n"),
+	}})
+	if err != nil || res.Error == "" {
+		t.Fatalf("err=%v res.Error=%q", err, res.Error)
+	}
+	if !strings.Contains(res.Error, "1 rollback conflict") {
+		t.Fatalf("res.Error lacks conflict count: %q", res.Error)
+	}
+	if got := atomicStatuses(out); strings.Join(got, ",") != "rollback_conflict,not_attempted" {
+		t.Fatalf("statuses %v", got)
+	}
+	if got := readFileString(t, a); got != "concurrent a\n" {
+		t.Fatalf("concurrent write clobbered by rollback: %q", got)
+	}
+	if got := readFileString(t, b); got != "old b\n" {
+		t.Fatalf("b changed: %q", got)
+	}
+	entry := out["files"].([]any)[0].(map[string]any)
+	if entry["sha256"] != atomicSHA("concurrent a\n") {
+		t.Fatalf("conflict sha256 must be the concurrent content: %v", entry)
+	}
+	msg, _ := entry["error"].(string)
+	if !strings.Contains(msg, "rollback conflict") || !strings.Contains(msg, ".atomic-edit-orig-") {
+		t.Fatalf("conflict error must name staged original: %v", entry)
+	}
+	assertKeptStagedOriginal(t, dir, "old a\n")
+}
+
+// B1 inode arm: swapping the committed file for a different inode
+// with identical content/mode is still a conflict — rollback must
+// not replace a file it did not install.
+func TestAtomicEditRollbackConflictOnInodeSwapSameContent(t *testing.T) {
+	r, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	dir := t.TempDir()
+	a := writeAtomicFixture(t, dir, "a.txt", "old a\n", 0o644)
+	b := writeAtomicFixture(t, dir, "b.txt", "old b\n", 0o644)
+	swap := writeAtomicFixture(t, dir, "swap.txt", "new a\n", 0o644)
+	origRename := atomicRename
+	defer func() { atomicRename = origRename }()
+	atomicRename = func(from, to string) error {
+		if to == b && strings.Contains(from, "-new-") {
+			return errors.New("injected commit failure")
+		}
+		if err := origRename(from, to); err != nil {
+			return err
+		}
+		if to == a && strings.Contains(from, "-new-") {
+			return origRename(swap, a)
+		}
+		return nil
+	}
+	out, res, err := callAtomic(t, r, map[string]any{"files": []map[string]any{
+		atomicFileArg(a, "old a\n"),
+		atomicFileArg(b, "old b\n"),
+	}})
+	if err != nil || res.Error == "" {
+		t.Fatalf("err=%v res.Error=%q", err, res.Error)
+	}
+	if got := atomicStatuses(out); strings.Join(got, ",") != "rollback_conflict,not_attempted" {
+		t.Fatalf("statuses %v", got)
+	}
+	if got := readFileString(t, a); got != "new a\n" {
+		t.Fatalf("swapped file replaced by rollback: %q", got)
+	}
+	entry := out["files"].([]any)[0].(map[string]any)
+	if _, present := entry["sha256"]; present {
+		t.Fatalf("sha256 must be omitted when in-place content is unverified: %v", entry)
+	}
+	assertKeptStagedOriginal(t, dir, "old a\n")
+}
+
+// B1 symlink arm: committed path swapped for a symlink — rollback
+// leaves the link and its target untouched.
+func TestAtomicEditRollbackConflictOnSymlinkSwap(t *testing.T) {
+	r, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	dir := t.TempDir()
+	a := writeAtomicFixture(t, dir, "a.txt", "old a\n", 0o644)
+	b := writeAtomicFixture(t, dir, "b.txt", "old b\n", 0o644)
+	target := writeAtomicFixture(t, dir, "target.txt", "new a\n", 0o644)
+	origRename := atomicRename
+	defer func() { atomicRename = origRename }()
+	atomicRename = func(from, to string) error {
+		if to == b && strings.Contains(from, "-new-") {
+			return errors.New("injected commit failure")
+		}
+		if err := origRename(from, to); err != nil {
+			return err
+		}
+		if to == a && strings.Contains(from, "-new-") {
+			if err := os.Remove(a); err != nil {
+				return err
+			}
+			return os.Symlink(target, a)
+		}
+		return nil
+	}
+	out, res, err := callAtomic(t, r, map[string]any{"files": []map[string]any{
+		atomicFileArg(a, "old a\n"),
+		atomicFileArg(b, "old b\n"),
+	}})
+	if err != nil || res.Error == "" {
+		t.Fatalf("err=%v res.Error=%q", err, res.Error)
+	}
+	if got := atomicStatuses(out); strings.Join(got, ",") != "rollback_conflict,not_attempted" {
+		t.Fatalf("statuses %v", got)
+	}
+	linfo, err := os.Lstat(a)
+	if err != nil || linfo.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("symlink replaced by rollback: mode=%v err=%v", linfo.Mode(), err)
+	}
+	if got := readFileString(t, target); got != "new a\n" {
+		t.Fatalf("symlink target changed: %q", got)
+	}
+	entry := out["files"].([]any)[0].(map[string]any)
+	if _, present := entry["sha256"]; present {
+		t.Fatalf("sha256 must be omitted for symlink conflict: %v", entry)
+	}
+	assertKeptStagedOriginal(t, dir, "old a\n")
+}
+
+// M1 regression: chmod (incl. setuid where it sticks) after
+// validation refuses that file's rename; the drifted mode and the
+// original content are preserved, earlier files roll back.
+func TestAtomicEditModeDriftBeforeRenameRefused(t *testing.T) {
+	r, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	dir := t.TempDir()
+	a := writeAtomicFixture(t, dir, "a.txt", "old a\n", 0o644)
+	b := writeAtomicFixture(t, dir, "b.txt", "old b\n", 0o644)
+	origRename := atomicRename
+	defer func() { atomicRename = origRename }()
+	drifted := os.FileMode(0o600)
+	atomicRename = func(from, to string) error {
+		if err := origRename(from, to); err != nil {
+			return err
+		}
+		if to == a {
+			if err := os.Chmod(b, 0o4755); err == nil {
+				if info, _ := os.Stat(b); info.Mode()&os.ModeSetuid != 0 {
+					drifted = 0o4755
+					return nil
+				}
+			}
+			return os.Chmod(b, drifted)
+		}
+		return nil
+	}
+	out, res, err := callAtomic(t, r, map[string]any{"files": []map[string]any{
+		atomicFileArg(a, "old a\n"),
+		atomicFileArg(b, "old b\n"),
+	}})
+	if err != nil || res.Error == "" {
+		t.Fatalf("err=%v res.Error=%q", err, res.Error)
+	}
+	if got := atomicStatuses(out); strings.Join(got, ",") != "rolled_back,not_attempted" {
+		t.Fatalf("statuses %v", got)
+	}
+	if got := readFileString(t, a); got != "old a\n" {
+		t.Fatalf("a not rolled back: %q", got)
+	}
+	if got := readFileString(t, b); got != "old b\n" {
+		t.Fatalf("b content changed: %q", got)
+	}
+	info, err := os.Stat(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if drifted == 0o4755 {
+		if info.Mode()&os.ModeSetuid == 0 || info.Mode().Perm() != 0o755 {
+			t.Fatalf("setuid drift silently reverted: mode=%v", info.Mode())
+		}
+	} else if info.Mode().Perm() != 0o600 {
+		t.Fatalf("mode drift silently reverted: mode=%v", info.Mode())
+	}
+	entry := out["files"].([]any)[1].(map[string]any)
+	if msg, _ := entry["error"].(string); !strings.Contains(msg, "mode changed") {
+		t.Fatalf("per-path error must name mode drift: %v", entry)
+	}
+	assertNoAtomicTemps(t, dir)
+}
+
+// M1 owner arm, deterministically: a plan whose validated owner
+// differs from the file's actual owner refuses re-verification.
+// (A real chown needs privilege the test process may not have.)
+func TestAtomicEditOwnerAndModeDriftReverifyRefused(t *testing.T) {
+	dir := t.TempDir()
+	a := writeAtomicFixture(t, dir, "a.txt", "old a\n", 0o644)
+	info, err := os.Stat(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	uid, gid, _, _, ownerOK := statFields(info)
+	if !ownerOK {
+		t.Skip("platform exposes no uid/gid")
+	}
+	dev, ino, identityOK := fileIdentityOf(info)
+	base := atomicPlan{
+		path: a, beforeSHA: atomicSHA("old a\n"), shaInPlace: atomicSHA("old a\n"),
+		dev: dev, ino: ino, identityOK: identityOK,
+		validatedMode: 0o644, uid: uid, gid: gid, ownerOK: true,
+	}
+	ownerDrift := base
+	ownerDrift.uid = uid + 1
+	if err := reverifyAtomic(&ownerDrift); err == nil || !strings.Contains(err.Error(), "owner changed") {
+		t.Fatalf("owner drift err = %v", err)
+	}
+	modeDrift := base
+	modeDrift.validatedMode = 0o600
+	if err := reverifyAtomic(&modeDrift); err == nil || !strings.Contains(err.Error(), "mode changed") {
+		t.Fatalf("mode drift err = %v", err)
+	}
+	clean := base
+	if err := reverifyAtomic(&clean); err != nil {
+		t.Fatalf("clean reverify err = %v", err)
+	}
+}
+
+// M3 regression: rollback rename succeeds but directory fsync
+// fails — status rollback_failed, yet sha256 reports the original
+// content actually in place, not afterSHA.
+func TestAtomicEditRollbackFsyncFailureReportsOriginalSHA(t *testing.T) {
+	r, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	dir := t.TempDir()
+	a := writeAtomicFixture(t, dir, "a.txt", "old a\n", 0o644)
+	b := writeAtomicFixture(t, dir, "b.txt", "old b\n", 0o644)
+	origFsync := atomicFsyncDir
+	defer func() { atomicFsyncDir = origFsync }()
+	atomicFsyncDir = func(string) error { return errors.New("injected fsync failure") }
+	out, res, err := callAtomic(t, r, map[string]any{"files": []map[string]any{
+		atomicFileArg(a, "old a\n"),
+		atomicFileArg(b, "old b\n"),
+	}})
+	if err != nil || res.Error == "" {
+		t.Fatalf("err=%v res.Error=%q", err, res.Error)
+	}
+	if got := atomicStatuses(out); strings.Join(got, ",") != "rollback_failed,rollback_failed" {
+		t.Fatalf("statuses %v", got)
+	}
+	if got := readFileString(t, a); got != "old a\n" {
+		t.Fatalf("a = %q, want original restored", got)
+	}
+	if got := readFileString(t, b); got != "old b\n" {
+		t.Fatalf("b = %q, want original restored", got)
+	}
+	files := out["files"].([]any)
+	for i, want := range []string{atomicSHA("old a\n"), atomicSHA("old b\n")} {
+		entry := files[i].(map[string]any)
+		if entry["sha256"] != want {
+			t.Fatalf("entry %d sha256 = %v, want original %s (fsync failure must not claim edited content)", i, entry["sha256"], want)
+		}
+		if msg, _ := entry["error"].(string); !strings.Contains(msg, "restored the original content but directory fsync failed") {
+			t.Fatalf("entry %d error: %v", i, entry)
+		}
+	}
+	assertNoAtomicTemps(t, dir)
+}
+
+// M4 regression: swap to a symlink between reverify's Lstat and its
+// open. The hash read through the link matches, so only the opened
+// descriptor's identity check can refuse — and must.
+func TestAtomicEditReverifyFdIdentityCatchesSymlinkSwap(t *testing.T) {
+	r, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	dir := t.TempDir()
+	a := writeAtomicFixture(t, dir, "a.txt", "old a\n", 0o644)
+	b := writeAtomicFixture(t, dir, "b.txt", "old b\n", 0o644)
+	target := writeAtomicFixture(t, dir, "target.txt", "old b\n", 0o644)
+	origRename, origOpen := atomicRename, atomicOpenRegular
+	defer func() { atomicRename, atomicOpenRegular = origRename, origOpen }()
+	armed := false
+	atomicRename = func(from, to string) error {
+		if err := origRename(from, to); err != nil {
+			return err
+		}
+		if to == a {
+			armed = true
+		}
+		return nil
+	}
+	atomicOpenRegular = func(path string, flags int, mode os.FileMode) (*os.File, error) {
+		if armed && path == b {
+			armed = false
+			if err := os.Remove(b); err != nil {
+				return nil, err
+			}
+			if err := os.Symlink(target, b); err != nil {
+				return nil, err
+			}
+		}
+		return origOpen(path, flags, mode)
+	}
+	out, res, err := callAtomic(t, r, map[string]any{"files": []map[string]any{
+		atomicFileArg(a, "old a\n"),
+		atomicFileArg(b, "old b\n"),
+	}})
+	if err != nil || res.Error == "" {
+		t.Fatalf("err=%v res.Error=%q", err, res.Error)
+	}
+	if got := atomicStatuses(out); strings.Join(got, ",") != "rolled_back,not_attempted" {
+		t.Fatalf("statuses %v", got)
+	}
+	if got := readFileString(t, a); got != "old a\n" {
+		t.Fatalf("a not rolled back: %q", got)
+	}
+	linfo, err := os.Lstat(b)
+	if err != nil || linfo.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("symlink swap was renamed over: mode=%v err=%v", linfo.Mode(), err)
+	}
+	if got := readFileString(t, target); got != "old b\n" {
+		t.Fatalf("symlink target changed: %q", got)
+	}
+	entry := out["files"].([]any)[1].(map[string]any)
+	if msg, _ := entry["error"].(string); !strings.Contains(msg, "replaced") {
+		t.Fatalf("per-path error must name replacement: %v", entry)
+	}
+	assertNoAtomicTemps(t, dir)
+}
+
+// B1 oversize arm: concurrent content past the 4 MiB cap is left in
+// place and sha256 is omitted, never a hash of a truncated read.
+func TestAtomicEditRollbackConflictOversizeOmitsSHA(t *testing.T) {
+	r, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	dir := t.TempDir()
+	a := writeAtomicFixture(t, dir, "a.txt", "old a\n", 0o644)
+	b := writeAtomicFixture(t, dir, "b.txt", "old b\n", 0o644)
+	big := strings.Repeat("x", (4<<20)+1)
+	origRename := atomicRename
+	defer func() { atomicRename = origRename }()
+	atomicRename = func(from, to string) error {
+		if to == b && strings.Contains(from, "-new-") {
+			return errors.New("injected commit failure")
+		}
+		if err := origRename(from, to); err != nil {
+			return err
+		}
+		if to == a && strings.Contains(from, "-new-") {
+			return os.WriteFile(a, []byte(big), 0o644)
+		}
+		return nil
+	}
+	out, res, err := callAtomic(t, r, map[string]any{"files": []map[string]any{
+		atomicFileArg(a, "old a\n"),
+		atomicFileArg(b, "old b\n"),
+	}})
+	if err != nil || res.Error == "" {
+		t.Fatalf("err=%v res.Error=%q", err, res.Error)
+	}
+	if got := atomicStatuses(out); strings.Join(got, ",") != "rollback_conflict,not_attempted" {
+		t.Fatalf("statuses %v", got)
+	}
+	if got := readFileString(t, a); got != big {
+		t.Fatalf("oversize concurrent write clobbered: len=%d", len(got))
+	}
+	entry := out["files"].([]any)[0].(map[string]any)
+	if _, present := entry["sha256"]; present {
+		t.Fatalf("sha256 must be omitted for oversize conflict: %v", entry["sha256"])
+	}
+	assertKeptStagedOriginal(t, dir, "old a\n")
+}

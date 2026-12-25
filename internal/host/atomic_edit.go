@@ -9,11 +9,16 @@ package host
 // before anything is staged; new content and original bytes are staged
 // as same-directory temps and fsynced; hash and identity are
 // re-verified immediately before each rename; directories are fsynced
-// after the renames. A crash or power loss between renames can still
+// after the renames. Rollback likewise re-verifies that a committed
+// file still holds exactly the content/inode/mode/owner this call
+// installed before restoring its original: a concurrent change is
+// left in place and reported rollback_conflict, never clobbered.
+// A crash or power loss between renames can still
 // leave a partial set, and a writer racing the instant between
 // re-verification and rename can still interleave — so results always
 // report atomic_across_files: false plus a per-path status
-// (committed|rolled_back|rollback_failed|not_attempted). Rename
+// (committed|rolled_back|rollback_failed|rollback_conflict|
+// not_attempted). Rename
 // install changes the inode (unlike apply_patch's in-place update);
 // permission bits are preserved, ownership is preserved best-effort,
 // and xattrs/ACLs are not carried over.
@@ -70,20 +75,42 @@ const (
 	maxAtomicDiffBytes = 64 << 10
 )
 
-// atomicRename is a fault-injection seam for tests; production code
-// always uses os.Rename.
-var atomicRename = os.Rename
+// Fault-injection seams for tests; production code always uses the
+// real rename, directory fsync and regular-file open.
+var (
+	atomicRename      = os.Rename
+	atomicFsyncDir    = fsyncDir
+	atomicOpenRegular = openRegular
+)
 
 type atomicPlan struct {
-	path         string // resolved absolute path
-	before       []byte
-	after        []byte
-	beforeSHA    string
-	afterSHA     string
-	mode         os.FileMode // permission bits (+sticky) to preserve
-	info         os.FileInfo // validated identity/owner snapshot
-	dev, ino     uint64
-	identityOK   bool
+	path       string // resolved absolute path
+	before     []byte
+	after      []byte
+	beforeSHA  string
+	afterSHA   string
+	mode       os.FileMode // permission bits (+sticky) to preserve
+	info       os.FileInfo // validated identity/owner snapshot
+	dev, ino   uint64
+	identityOK bool
+	// Validated metadata snapshot for re-verification (M1): full mode
+	// including setuid/setgid/sticky, plus owner where the platform
+	// exposes it. Drift since validation refuses the rename instead
+	// of silently reverting a concurrent chmod/chown.
+	validatedMode     os.FileMode
+	uid, gid          uint32
+	ownerOK           bool
+	installedDev      uint64 // identity of the staged new temp, captured
+	installedIno      uint64 // before its rename so rollback can verify
+	installedIdentity bool   // the file at path is the one installed
+	installedMode     os.FileMode
+	installedUID      uint32
+	installedGID      uint32
+	installedOwnerOK  bool
+	// shaInPlace is the sha256 of the content known to be at path
+	// (would-be content for dry_run); "" when unknown, in which case
+	// the result omits sha256 rather than reporting a false hash.
+	shaInPlace   string
 	replacements int
 	diff         string
 	diffTrunc    bool
@@ -144,6 +171,16 @@ func (r *Runtime) validateAtomicFile(in AtomicEditFile, cwd string) (*atomicPlan
 		f.Close()
 		return nil, err
 	}
+	// Re-check on the opened descriptor: setuid/setgid or a hard link
+	// appearing between Lstat and open must not slip past validation.
+	if info.Mode()&(os.ModeSetuid|os.ModeSetgid) != 0 {
+		f.Close()
+		return nil, fmt.Errorf("%s has setuid/setgid bits; atomic_edit refuses it because rename install cannot preserve them safely", path)
+	}
+	if _, _, _, links, ok := statFields(info); ok && links > 1 {
+		f.Close()
+		return nil, fmt.Errorf("%s has %d hard links; atomic_edit refuses it because rename install would break the link relationship — use apply_patch to edit in place", path, links)
+	}
 	dev, ino, identityOK := fileIdentityOf(info)
 	if ldev, lino, lok := fileIdentityOf(linfo); lok && identityOK && (ldev != dev || lino != ino) {
 		f.Close()
@@ -192,11 +229,15 @@ func (r *Runtime) validateAtomicFile(in AtomicEditFile, cwd string) (*atomicPlan
 		}
 	}
 	diff, trunc := boundedDiff(in.Path, string(data), after)
+	uid, gid, _, _, ownerOK := statFields(info)
 	return &atomicPlan{
 		path: path, before: data, after: []byte(after),
 		beforeSHA: beforeSHA, afterSHA: contentSHA256([]byte(after)),
 		mode: info.Mode() & (os.ModePerm | os.ModeSticky), info: info,
 		dev: dev, ino: ino, identityOK: identityOK,
+		validatedMode: info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky),
+		uid:           uid, gid: gid, ownerOK: ownerOK,
+		shaInPlace:   beforeSHA,
 		replacements: replacements, diff: diff, diffTrunc: trunc,
 		status: "not_attempted",
 	}, nil
@@ -249,37 +290,139 @@ func fsyncDir(dir string) error {
 	return f.Sync()
 }
 
-// reverifyAtomic re-checks identity and content immediately before a
-// rename, so a file changed since validation is never clobbered. The
-// residual race is the instant between this check and the rename.
-func reverifyAtomic(p *atomicPlan) error {
-	linfo, err := os.Lstat(p.path)
-	if err != nil {
-		return fmt.Errorf("%s: %v; not renamed", p.path, err)
+// atomicExpect is the exact state a path must still be in before a
+// rename (commit: the validated original; rollback: the installed
+// edit) for that rename to be safe.
+type atomicExpect struct {
+	sha        string
+	dev, ino   uint64
+	identityOK bool
+	mode       os.FileMode // perm+setuid+setgid+sticky
+	uid, gid   uint32
+	ownerOK    bool
+}
+
+func atomicModeOctal(m os.FileMode) string {
+	v := int(m.Perm())
+	if m&os.ModeSetuid != 0 {
+		v |= 0o4000
 	}
-	if linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() {
-		return fmt.Errorf("%s was replaced by a non-regular file or symlink since validation; not renamed", p.path)
+	if m&os.ModeSetgid != 0 {
+		v |= 0o2000
 	}
-	if p.identityOK {
-		dev, ino, ok := fileIdentityOf(linfo)
-		if !ok || dev != p.dev || ino != p.ino {
-			return fmt.Errorf("%s was replaced since validation; not renamed. Read it again and retry", p.path)
+	if m&os.ModeSticky != 0 {
+		v |= 0o1000
+	}
+	return fmt.Sprintf("%04o", v)
+}
+
+// checkAtomicMetadata verifies one stat snapshot (Lstat or opened
+// descriptor) against exp: regular non-symlink, identity, full mode
+// (perm+setuid+setgid+sticky), owner, and single link. since names
+// the snapshot exp came from ("validation" or "commit").
+func checkAtomicMetadata(p *atomicPlan, info os.FileInfo, exp atomicExpect, since string) error {
+	if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+		return fmt.Errorf("%s was replaced by a non-regular file or symlink since %s", p.path, since)
+	}
+	if exp.identityOK {
+		dev, ino, ok := fileIdentityOf(info)
+		if !ok || dev != exp.dev || ino != exp.ino {
+			return fmt.Errorf("%s was replaced since %s (different inode)", p.path, since)
 		}
 	}
-	if _, _, _, links, ok := statFields(linfo); ok && links > 1 {
-		return fmt.Errorf("%s gained hard links since validation; not renamed", p.path)
+	if got := info.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky); got != exp.mode {
+		return fmt.Errorf("%s mode changed since %s: now %s, was %s", p.path, since, atomicModeOctal(got), atomicModeOctal(exp.mode))
 	}
-	f, err := openRegular(p.path, os.O_RDONLY, 0)
+	if exp.ownerOK {
+		uid, gid, _, _, ok := statFields(info)
+		if !ok || uid != exp.uid || gid != exp.gid {
+			return fmt.Errorf("%s owner changed since %s: now uid=%d gid=%d, was uid=%d gid=%d", p.path, since, uid, gid, exp.uid, exp.gid)
+		}
+	}
+	if _, _, _, links, ok := statFields(info); ok && links > 1 {
+		return fmt.Errorf("%s gained hard links since %s (%d links)", p.path, since, links)
+	}
+	return nil
+}
+
+// verifyAtomicCurrent proves the file at p.path is still exactly exp
+// before a rename replaces it. Metadata is checked on the Lstat, on
+// the opened descriptor (so a symlink/different-file swap between
+// Lstat and open is caught by fd identity, not passed by a matching
+// hash read through the link), and again on a re-Lstat after the
+// content read (swap/chmod during the read). The residual race is
+// only the instant between this returning and the rename.
+// Returns the current content sha256 and whether it is known: known
+// on success and on a pure content mismatch, unknown when the path
+// no longer holds a verifiable regular file.
+func verifyAtomicCurrent(p *atomicPlan, exp atomicExpect, since string) (string, bool, error) {
+	linfo, err := os.Lstat(p.path)
 	if err != nil {
-		return err
+		return "", false, fmt.Errorf("%s: %v", p.path, err)
+	}
+	if err := checkAtomicMetadata(p, linfo, exp, since); err != nil {
+		return "", false, err
+	}
+	f, err := atomicOpenRegular(p.path, os.O_RDONLY, 0)
+	if err != nil {
+		return "", false, err
+	}
+	finfo, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return "", false, err
+	}
+	if err := checkAtomicMetadata(p, finfo, exp, since); err != nil {
+		f.Close()
+		return "", false, err
+	}
+	if ldev, lino, lok := fileIdentityOf(linfo); lok {
+		if fdev, fino, fok := fileIdentityOf(finfo); fok && (ldev != fdev || lino != fino) {
+			f.Close()
+			return "", false, fmt.Errorf("%s was replaced while opening since %s (different inode)", p.path, since)
+		}
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxAtomicFileBytes+1))
 	f.Close()
 	if err != nil {
-		return err
+		return "", false, err
 	}
-	if current := contentSHA256(data); current != p.beforeSHA {
-		return fmt.Errorf("%s has changed since validation: its sha256 is now %s, not %s; not renamed. Read it again and retry", p.path, current, p.beforeSHA)
+	if len(data) > maxAtomicFileBytes {
+		// Hash of a truncated read would be a false sha256; report
+		// the change with the in-place hash unknown instead.
+		return "", false, fmt.Errorf("%s has changed since %s: it now exceeds the 4 MiB atomic_edit per-file limit", p.path, since)
+	}
+	current := contentSHA256(data)
+	if current != exp.sha {
+		return current, true, fmt.Errorf("%s has changed since %s: its sha256 is now %s, not %s", p.path, since, current, exp.sha)
+	}
+	linfo, err = os.Lstat(p.path)
+	if err != nil {
+		return "", false, fmt.Errorf("%s: %v", p.path, err)
+	}
+	if err := checkAtomicMetadata(p, linfo, exp, since); err != nil {
+		return "", false, err
+	}
+	return current, true, nil
+}
+
+// reverifyAtomic re-checks identity, mode, owner and content
+// immediately before the commit rename, so a file changed since
+// validation is never clobbered and a concurrent chmod/chown is
+// never silently reverted by the stale staged mode/owner.
+func reverifyAtomic(p *atomicPlan) error {
+	exp := atomicExpect{
+		sha: p.beforeSHA, dev: p.dev, ino: p.ino, identityOK: p.identityOK,
+		mode: p.validatedMode, uid: p.uid, gid: p.gid, ownerOK: p.ownerOK,
+	}
+	current, known, err := verifyAtomicCurrent(p, exp, "validation")
+	if err != nil {
+		if known {
+			p.shaInPlace = current
+		} else {
+			p.shaInPlace = ""
+		}
+		return fmt.Errorf("%v; not renamed. Read it again and retry", err)
 	}
 	return nil
 }
@@ -296,27 +439,55 @@ func (p *atomicPlan) cleanupTemps() {
 }
 
 // rollbackAtomic restores already-committed plans from their staged
-// originals, newest first. A plan whose restore rename or directory
-// fsync fails keeps its new content and is marked rollback_failed.
+// originals, newest first. Before each restore rename it verifies
+// the path still holds exactly what this call installed (afterSHA,
+// installed inode, mode, owner): a concurrent change is never
+// clobbered — the file is left as-is, marked rollback_conflict, and
+// the staged original is kept and named. A restore rename failure
+// keeps the edited content (rollback_failed, sha256=afterSHA); a
+// directory fsync failure after a successful restore rename is also
+// rollback_failed but the original content is in place, so sha256
+// reports beforeSHA — status and hash each tell their own truth.
 func rollbackAtomic(plans []*atomicPlan, committed []int) {
 	dirs := map[string]bool{}
 	for i := len(committed) - 1; i >= 0; i-- {
 		p := plans[committed[i]]
+		exp := atomicExpect{
+			sha: p.afterSHA, dev: p.installedDev, ino: p.installedIno,
+			identityOK: p.installedIdentity, mode: p.installedMode,
+			uid: p.installedUID, gid: p.installedGID, ownerOK: p.installedOwnerOK,
+		}
+		current, known, err := verifyAtomicCurrent(p, exp, "commit")
+		if err != nil {
+			p.status = "rollback_conflict"
+			if known {
+				p.shaInPlace = current
+			} else {
+				p.shaInPlace = ""
+			}
+			p.errText = fmt.Sprintf("rollback conflict: %v; concurrent change left in place, staged original kept at %s", err, p.origTmp)
+			continue
+		}
 		if err := atomicRename(p.origTmp, p.path); err != nil {
 			p.status = "rollback_failed"
+			p.shaInPlace = p.afterSHA
 			p.errText = fmt.Sprintf("rollback rename failed: %v; the edited content remains in place, staged original kept at %s", err, p.origTmp)
 			continue
 		}
 		p.origTmp = ""
 		p.status = "rolled_back"
+		p.shaInPlace = p.beforeSHA
 		dirs[nativeDir(p.path)] = true
 	}
 	for dir := range dirs {
-		if err := fsyncDir(dir); err != nil {
+		if err := atomicFsyncDir(dir); err != nil {
 			for _, i := range committed {
 				p := plans[i]
 				if p.status == "rolled_back" && nativeDir(p.path) == dir {
 					p.status = "rollback_failed"
+					// Content truth stays beforeSHA; only
+					// durability failed.
+					p.shaInPlace = p.beforeSHA
 					p.errText = fmt.Sprintf("rollback restored the original content but directory fsync failed: %v", err)
 				}
 			}
@@ -328,18 +499,19 @@ func atomicResult(in AtomicEditInput, plans []*atomicPlan) map[string]any {
 	files := make([]map[string]any, 0, len(plans))
 	diffBudget := maxAtomicDiffBytes
 	for _, p := range plans {
-		// sha256 reports the content now in place (or, for dry_run,
-		// the would-be content): new for committed/would_commit and
-		// for rollback_failed (edit still in place), original else.
-		sha := p.beforeSHA
-		if p.status == "committed" || p.status == "would_commit" || p.status == "rollback_failed" {
-			sha = p.afterSHA
-		}
+		// sha256 reports the content known to be in place (or, for
+		// dry_run, the would-be content), tracked per plan as
+		// shaInPlace through commit/rollback/conflict. It is omitted
+		// when unknown (e.g. path swapped for a symlink) rather than
+		// reporting a hash that is not in place.
 		entry := map[string]any{
 			"path": p.path, "status": p.status,
-			"previous_sha256": p.beforeSHA, "sha256": sha,
-			"replacements": p.replacements,
-			"bytes_before": len(p.before), "bytes_after": len(p.after),
+			"previous_sha256": p.beforeSHA,
+			"replacements":    p.replacements,
+			"bytes_before":    len(p.before), "bytes_after": len(p.after),
+		}
+		if p.shaInPlace != "" {
+			entry["sha256"] = p.shaInPlace
 		}
 		if p.errText != "" {
 			entry["error"] = p.errText
@@ -404,6 +576,7 @@ func (r *Runtime) atomicEdit(in AtomicEditInput) (protocol.Result, error) {
 	if in.DryRun {
 		for _, p := range plans {
 			p.status = "would_commit"
+			p.shaInPlace = p.afterSHA
 		}
 		return protocol.JSONResult(atomicResult(in, plans)), nil
 	}
@@ -413,10 +586,10 @@ func (r *Runtime) atomicEdit(in AtomicEditInput) (protocol.Result, error) {
 	// that may have changed.
 	defer func() {
 		for _, p := range plans {
-			// A rollback_failed plan keeps its staged original on
-			// disk and names it in the result; everything else is
-			// removed so no temps leak.
-			if p.status != "rollback_failed" {
+			// A rollback_failed/rollback_conflict plan keeps its
+			// staged original on disk and names it in the result;
+			// everything else is removed so no temps leak.
+			if p.status != "rollback_failed" && p.status != "rollback_conflict" {
 				p.cleanupTemps()
 			} else if p.newTmp != "" {
 				os.Remove(p.newTmp)
@@ -444,18 +617,31 @@ func (r *Runtime) atomicEdit(in AtomicEditInput) (protocol.Result, error) {
 			commitErr, failedAt = err, i
 			break
 		}
+		// Capture the staged temp's identity/mode/owner before the
+		// rename: that is exactly what will be installed, and
+		// rollback verifies against it (never a post-rename stat,
+		// which a racing swap could poison).
+		tmpInfo, err := os.Lstat(p.newTmp)
+		if err != nil {
+			commitErr, failedAt = fmt.Errorf("staging for %s vanished before rename: %w", p.path, err), i
+			break
+		}
+		p.installedDev, p.installedIno, p.installedIdentity = fileIdentityOf(tmpInfo)
+		p.installedMode = tmpInfo.Mode() & (os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky)
+		p.installedUID, p.installedGID, _, _, p.installedOwnerOK = statFields(tmpInfo)
 		if err := atomicRename(p.newTmp, p.path); err != nil {
 			commitErr, failedAt = fmt.Errorf("rename onto %s failed: %w", p.path, err), i
 			break
 		}
 		p.newTmp = ""
 		p.status = "committed"
+		p.shaInPlace = p.afterSHA
 		committed = append(committed, i)
 		dirs[nativeDir(p.path)] = true
 	}
 	if commitErr == nil {
 		for dir := range dirs {
-			if err := fsyncDir(dir); err != nil {
+			if err := atomicFsyncDir(dir); err != nil {
 				commitErr = fmt.Errorf("directory fsync failed for %s: %w", dir, err)
 				break
 			}
@@ -467,16 +653,18 @@ func (r *Runtime) atomicEdit(in AtomicEditInput) (protocol.Result, error) {
 		}
 		rollbackAtomic(plans, committed)
 		out := protocol.JSONResult(atomicResult(in, plans))
-		rolled, failed := 0, 0
+		rolled, failed, conflicts := 0, 0, 0
 		for _, p := range plans {
 			switch p.status {
 			case "rolled_back":
 				rolled++
 			case "rollback_failed":
 				failed++
+			case "rollback_conflict":
+				conflicts++
 			}
 		}
-		out.Error = fmt.Sprintf("atomic_edit commit failed: %v. %d file(s) rolled back, %d rollback failure(s); see per-path status. The multi-file edit is not a filesystem transaction (atomic_across_files: false)", commitErr, rolled, failed)
+		out.Error = fmt.Sprintf("atomic_edit commit failed: %v. %d file(s) rolled back, %d rollback failure(s), %d rollback conflict(s) (concurrent change left in place); see per-path status. The multi-file edit is not a filesystem transaction (atomic_across_files: false)", commitErr, rolled, failed, conflicts)
 		return out, nil
 	}
 	return protocol.JSONResult(atomicResult(in, plans)), nil
