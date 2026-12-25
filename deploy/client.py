@@ -38,6 +38,10 @@ ALL_TOOLS: set[str] = {
     "read",
     "search",
     "code_search",
+    "lsp_status",
+    "lsp_diagnostics",
+    "lsp_navigate",
+    "lsp_rename",
     "write_file",
     "move_path",
     "apply_patch",
@@ -88,6 +92,9 @@ TOOL_TIMEOUTS = {
     "write_stdin": 55,      # 30s yield + 5s stdin wait + 15, floor 45
     "search": 45,           # 20s search budget + margin, floor 45
     "code_search": 45,      # 20s index build budget + margin, floor 45
+    "lsp_diagnostics": 75,  # 30s cold start + 20s diag budget + margin
+    "lsp_navigate": 75,     # 30s cold start + 30s request budget + margin
+    "lsp_rename": 75,       # 30s cold start + 30s request budget + margin
     "http_probe": 45,       # 30s timeout_ms cap + 15, floor 45
 }
 # Daemon layer: a caller may queue behind in-flight calls when
@@ -156,6 +163,7 @@ LONG_CALL_SECONDS = 10
 PARALLEL_SAFE_TOOLS = frozenset({
     "read", "read_multiple_files", "tail_file", "file_info",
     "directory_tree", "search", "code_search",
+    "lsp_status", "lsp_diagnostics", "lsp_navigate",
     "git_status", "git_diff", "git_log", "git_show", "git_blame",
     "device_info", "host_overview", "gpu_status", "list_processes",
     "unit_status", "unit_logs", "journal_search",

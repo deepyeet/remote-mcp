@@ -135,6 +135,9 @@ func TestToolAllowlistConsistency(t *testing.T) {
 	if !strings.Contains(cli, `"atomic-edit"`) || !strings.Contains(cli, "do_atomic_edit") {
 		t.Error("CLI full-word atomic-edit subcommand not wired")
 	}
+	if !strings.Contains(cli, `"lsp"`) || !strings.Contains(cli, "do_lsp") {
+		t.Error("CLI lsp subcommand not wired")
+	}
 }
 
 // TestEveryToolDispatches catches a Tools() entry with no Runtime.Call

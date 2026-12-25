@@ -3,7 +3,7 @@
 
 Usage: install_client.py --dest DIR --provider custom.<name>
        --endpoint https://<node>.tail1d4696.ts.net/mcp
-       [--tools tool,tool,...]   (default: all 38)
+       [--tools tool,tool,...]   (default: all 42)
        [--dry-run]
 
 Writes DIR/bin/client.py (0755) and DIR/connector.json (0644),

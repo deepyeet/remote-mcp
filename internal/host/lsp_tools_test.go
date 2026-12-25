@@ -48,17 +48,54 @@ func TestLSPToolsDisabledByDefault(t *testing.T) {
 	}
 	defer rt.Close()
 
-	if _, err := rt.lspStatus(context.Background()); err == nil || !strings.Contains(err.Error(), "lsp.enabled") {
-		t.Fatalf("lspStatus when disabled = %v, want lsp.enabled error", err)
+	// Not advertised in Runtime.Tools() when disabled.
+	for _, tool := range rt.Tools() {
+		if strings.HasPrefix(tool.Name, "lsp_") {
+			t.Fatalf("disabled LSP tool %q advertised in Runtime.Tools()", tool.Name)
+		}
 	}
-	if _, err := rt.lspDiagnostics(context.Background(), LSPDiagnosticsInput{}); err == nil || !strings.Contains(err.Error(), "lsp.enabled") {
-		t.Fatalf("lspDiagnostics when disabled = %v, want lsp.enabled error", err)
+
+	// Direct Call returns error naming lsp.enabled.
+	for _, tc := range []struct {
+		name string
+		args string
+	}{
+		{"lsp_status", `{}`},
+		{"lsp_diagnostics", `{}`},
+		{"lsp_navigate", `{"action":"hover"}`},
+		{"lsp_rename", `{"path":"a.go","line":1,"symbol":"x","new_name":"y"}`},
+	} {
+		_, err := rt.Call(context.Background(), "test", tc.name, json.RawMessage(tc.args))
+		if err == nil || !strings.Contains(err.Error(), "lsp.enabled") {
+			t.Fatalf("Call(%s) when disabled = %v, want lsp.enabled error", tc.name, err)
+		}
 	}
-	if _, err := rt.lspNavigate(context.Background(), LSPNavigateInput{Action: "hover"}); err == nil || !strings.Contains(err.Error(), "lsp.enabled") {
-		t.Fatalf("lspNavigate when disabled = %v, want lsp.enabled error", err)
+
+	// Enabled advertises all 4; disabled_tools still wins over Features.LSP.
+	root := t.TempDir()
+	rt.SetFeatures(Features{
+		LSP:       true,
+		LSPConfig: lsp.Config{Roots: []string{root}},
+	})
+	if err := rt.SetDisabledTools([]string{"lsp_rename"}); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := rt.lspRename(context.Background(), LSPRenameInput{Path: "a.go", Line: 1, Symbol: "x", NewName: "y"}); err == nil || !strings.Contains(err.Error(), "lsp.enabled") {
-		t.Fatalf("lspRename when disabled = %v, want lsp.enabled error", err)
+	advertised := map[string]bool{}
+	for _, tool := range rt.Tools() {
+		advertised[tool.Name] = true
+	}
+	for _, want := range []string{"lsp_status", "lsp_diagnostics", "lsp_navigate"} {
+		if !advertised[want] {
+			t.Errorf("%s not advertised when LSP enabled", want)
+		}
+	}
+	if advertised["lsp_rename"] {
+		t.Error("disabled_tools must win over Features.LSP for lsp_rename")
+	}
+	_, err = rt.Call(context.Background(), "test", "lsp_rename",
+		json.RawMessage(`{"path":"a.go","line":1,"symbol":"x","new_name":"y"}`))
+	if err == nil || !strings.Contains(err.Error(), "disabled on this instance") {
+		t.Fatalf("disabled_tools Call(lsp_rename) = %v, want disabled error", err)
 	}
 }
 

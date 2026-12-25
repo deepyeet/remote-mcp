@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/deepyeet/remote-mcp/internal/host"
+	"github.com/deepyeet/remote-mcp/internal/lsp"
 )
 
 // TestAuditWithholdsContentErrors drives the real tools whose errors
@@ -242,6 +243,8 @@ func TestAuditErrorProseCoversKnownTools(t *testing.T) {
 		"atomic_edit": true, "git_status": true, "git_diff": true,
 		"git_log": true, "git_show": true, "git_blame": true,
 		"journal_search": true, "wait_for": true, "code_search": true,
+		"lsp_status": true, "lsp_diagnostics": true,
+		"lsp_navigate": true, "lsp_rename": true,
 	}
 	for _, tool := range host.Tools() {
 		prose, hold := auditErrorProse[tool.Name], withheld[tool.Name]
@@ -346,5 +349,165 @@ func TestAuditRedactsQuery(t *testing.T) {
 	}
 	if line := record(args, err); strings.Contains(line, sentinel) {
 		t.Fatalf("sentinel in audit record (failure): %s", line)
+	}
+}
+
+// TestAuditRedactsLSPTools is the U4 sentinel test (PLAN2-OPUS 4.3):
+// a marker in query, symbol, new_name, repo file content, and
+// diagnostic text must never appear in any audit record (success or
+// failure) for lsp_status, lsp_diagnostics, lsp_navigate, lsp_rename.
+func TestAuditRedactsLSPTools(t *testing.T) {
+	const sentinel = "U4_SENTINEL_c7e2a1"
+	rt, err := host.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+
+	dir := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	run := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	run("config", "user.email", "t@example.com")
+	run("config", "user.name", "T")
+	if err := os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/aud\n\ngo 1.22\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// File holds sentinel in identifier and in a type error / diagnostic.
+	src := "package aud\n\nfunc " + sentinel + "() int { return \"broken_" + sentinel + "\" }\n"
+	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", ".")
+	run("commit", "-q", "-m", "init")
+
+	record := func(tool string, args json.RawMessage, callErr error) string {
+		fields := map[string]any{
+			"principal": "test", "tool": tool,
+			"args": SummarizeArgs(tool, args),
+			"ok":   callErr == nil,
+		}
+		if callErr != nil {
+			fields["error"] = callErr.Error()
+		}
+		line, err := json.Marshal(sanitizeToolCallFields("tool_call", fields))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(line)
+	}
+
+	home, _ := os.UserHomeDir()
+	goplsBin := filepath.Join(home, ".local", "bin", "gopls")
+	_, goplsErr := os.Stat(goplsBin)
+	servers := map[string]string{}
+	if goplsErr == nil {
+		servers["go"] = goplsBin
+	}
+	rt.SetFeatures(host.Features{
+		LSP: true,
+		LSPConfig: lsp.Config{
+			Roots:   []string{dir},
+			Servers: servers,
+		},
+	})
+
+	// 1. lsp_status success + error (unknown arg with sentinel value).
+	for _, raw := range []json.RawMessage{
+		json.RawMessage(`{}`),
+		json.RawMessage(`{"unexpected":"` + sentinel + `"}`),
+	} {
+		_, err := rt.Call(context.Background(), "test", "lsp_status", raw)
+		if line := record("lsp_status", raw, err); strings.Contains(line, sentinel) {
+			t.Fatalf("lsp_status leaked sentinel: %s", line)
+		}
+	}
+
+	// 2. Failure cases for diagnostics/navigate/rename carrying sentinel in every sensitive arg.
+	failCases := []struct {
+		tool string
+		args map[string]any
+	}{
+		{"lsp_diagnostics", map[string]any{"cwd": dir, "language": "go", "severity": "bad"}},
+		{"lsp_navigate", map[string]any{"action": "workspace_symbols", "cwd": dir, "language": "go", "query": sentinel, "max_results": 9999}},
+		{"lsp_navigate", map[string]any{"action": "hover", "path": "main.go", "cwd": dir, "line": 3, "symbol": sentinel, "max_results": 9999}},
+		{"lsp_rename", map[string]any{"path": "main.go", "cwd": dir, "line": 3, "symbol": sentinel, "new_name": sentinel + " bad/name", "dry_run": true}},
+	}
+	for _, tc := range failCases {
+		raw, _ := json.Marshal(tc.args)
+		_, err := rt.Call(context.Background(), "test", tc.tool, raw)
+		if err == nil {
+			t.Fatalf("%s failure case unexpectedly succeeded", tc.tool)
+		}
+		line := record(tc.tool, raw, err)
+		if strings.Contains(line, sentinel) {
+			t.Fatalf("%s failure leaked sentinel in audit record: %s", tc.tool, line)
+		}
+		if strings.Contains(line, `"error":`) {
+			t.Fatalf("%s must withhold error prose: %s", tc.tool, line)
+		}
+	}
+
+	// 3. Success cases against real gopls when installed (proves content
+	//    returns to caller while audit record stays sentinel-free).
+	if goplsErr == nil {
+		// lsp_diagnostics: diagnostic message quotes sentinel; audit must not.
+		rawDiag, _ := json.Marshal(map[string]any{"cwd": dir, "language": "go"})
+		res, err := rt.Call(context.Background(), "test", "lsp_diagnostics", rawDiag)
+		if err != nil {
+			t.Fatalf("lsp_diagnostics failed: %v", err)
+		}
+		if !strings.Contains(string(res.Data), sentinel) {
+			t.Fatalf("expected diagnostic response to include sentinel for caller: %s", res.Data)
+		}
+		if line := record("lsp_diagnostics", rawDiag, nil); strings.Contains(line, sentinel) {
+			t.Fatalf("lsp_diagnostics success leaked sentinel: %s", line)
+		}
+
+		// lsp_navigate hover + workspace_symbols with sentinel in symbol/query.
+		for _, args := range []map[string]any{
+			{"action": "hover", "path": "main.go", "cwd": dir, "line": 3, "symbol": sentinel},
+			{"action": "workspace_symbols", "cwd": dir, "language": "go", "query": sentinel},
+		} {
+			raw, _ := json.Marshal(args)
+			res, err := rt.Call(context.Background(), "test", "lsp_navigate", raw)
+			if err != nil {
+				t.Fatalf("lsp_navigate %v failed: %v", args["action"], err)
+			}
+			if !strings.Contains(string(res.Data), sentinel) {
+				t.Fatalf("expected navigate response to include sentinel for caller: %s", res.Data)
+			}
+			line := record("lsp_navigate", raw, nil)
+			if strings.Contains(line, sentinel) {
+				t.Fatalf("lsp_navigate success leaked sentinel: %s", line)
+			}
+		}
+
+		// lsp_rename dry_run with sentinel in symbol and new_name.
+		rawRen, _ := json.Marshal(map[string]any{
+			"path": "main.go", "cwd": dir, "line": 3,
+			"symbol": sentinel, "new_name": "Renamed_" + sentinel, "dry_run": true,
+		})
+		res, err = rt.Call(context.Background(), "test", "lsp_rename", rawRen)
+		if err != nil {
+			t.Fatalf("lsp_rename dry_run failed: %v", err)
+		}
+		if !strings.Contains(string(res.Data), sentinel) {
+			t.Fatalf("expected rename diff to include sentinel for caller: %s", res.Data)
+		}
+		line := record("lsp_rename", rawRen, nil)
+		if strings.Contains(line, sentinel) {
+			t.Fatalf("lsp_rename success leaked sentinel: %s", line)
+		}
+		if !strings.Contains(line, `"dry_run":true`) {
+			t.Fatalf("lsp_rename audit should keep dry_run bool: %s", line)
+		}
 	}
 }
