@@ -50,8 +50,9 @@ def sleep_warn(ctx, cmd):
 # --- --cap spill ----------------------------------------------------------
 # Explicit --cap/MCP_MAX_CHARS caps exec, git diff, batch and generic
 # tool output. Batch text and generic tool output also get a default
-# cap (F3c), unless an error is present (B3: the default cap must
-# never hide an error; an explicit cap still caps, with spill).
+# cap (F3c), unless a must-show line is present (B3/B2: the default
+# cap must never hide an error, a resume handle, or a loss
+# indicator; an explicit cap still caps, with spill).
 
 DEFAULT_CAP = 32768
 
@@ -97,6 +98,21 @@ class Capper:
     omitted-chars marker, 75% tail (newline-snapped), and the spill
     pointer as the last line, so a notice is never buried mid-output.
 
+    Spilling starts past min(cap, WIRE_CAP), so an explicit cap
+    above the wire cap does not buffer without bound; if the total
+    still fits that cap, head holds the whole output (it keeps the
+    first cap chars) and finish() prints it and removes the spill
+    file -- printing the by-then-cleared chunks printed nothing
+    (B1). A spill failure after construction (dir swapped for a
+    symlink, ENOSPC on write/close) never aborts streaming and
+    never masks the command's own error or exit status: feed()
+    records it in spill_error, head/tail keep updating, and
+    finish() prints them with an explicit spill-failed /
+    middle-lost line instead of a pointer (never a None path, and
+    a partial spill file is named as partial, not as the full
+    output). cap_text holds the full text, so it checks
+    spill_error and reprints in full instead (M8).
+
     The spill dir is checked/created here. For exec that is before
     the command runs, so a symlink spill dir is refused before a
     mutation (M8); cap_text only builds a Capper once the text is
@@ -115,9 +131,24 @@ class Capper:
         self.head = ""
         self.tail = ""
         self.spill_path = None
+        self.spill_error = None
         self._fh = None
         self._tail_noted = False
+        self._finished = False
         _spill_dir()  # refuse symlink dir before the command runs
+
+    def _fail_spill(self, err):
+        if self.spill_error is None:
+            self.spill_error = err
+        if self._fh is not None:
+            try:
+                self._fh.close()
+            except OSError:
+                pass
+            self._fh = None
+        # Head/tail (cap chars each) are the retained display; the
+        # buffered middle is gone once spilling has failed.
+        self.chunks = []
 
     def _open_spill(self):
         directory = _spill_dir()
@@ -132,7 +163,11 @@ class Capper:
             except FileExistsError:
                 continue
             self.spill_path = path
-            self._fh = os.fdopen(fd, "w", encoding="utf-8")
+            try:
+                self._fh = os.fdopen(fd, "w", encoding="utf-8")
+            except OSError:
+                os.close(fd)
+                raise
             for chunk in self.chunks:
                 self._fh.write(chunk)
             self.chunks = []
@@ -146,25 +181,59 @@ class Capper:
         if len(self.head) < self.cap:
             self.head = (self.head + text)[:self.cap]
         self.tail = (self.tail + text)[-self.cap:]
-        if self._fh is not None:
-            self._fh.write(text)
+        if self.spill_error is not None:
             return
-        self.chunks.append(text)
-        if self.total > self.cap or self.total > WIRE_CAP:
-            self._open_spill()
+        try:
+            if self._fh is not None:
+                self._fh.write(text)
+                return
+            self.chunks.append(text)
+            if self.total > self.cap or self.total > WIRE_CAP:
+                self._open_spill()
+        except (CliError, OSError) as err:
+            self._fail_spill(err)
 
     def note_tail_switch(self):
         if self._fh is not None and not self._tail_noted:
-            self._fh.write("\n[mcp: output_mode=tail past wire cap; "
-                           "middle bytes discarded server-side]\n")
+            try:
+                self._fh.write("\n[mcp: output_mode=tail past wire cap; "
+                               "middle bytes discarded server-side]\n")
+            except OSError as err:
+                self._fail_spill(err)
+                return
             self._tail_noted = True
 
+    def close_spill(self):
+        """Close the spill file, recording a close failure (e.g.
+        ENOSPC on flush) in spill_error instead of raising it, so
+        finish() in a finally cannot mask the original error and
+        cap_text can still choose to reprint the full text."""
+        if self._fh is None:
+            return
+        fh, self._fh = self._fh, None
+        try:
+            fh.close()
+        except OSError as err:
+            if self.spill_error is None:
+                self.spill_error = err
+            self.chunks = []
+
     def finish(self):
-        if self._fh is not None:
-            self._fh.close()
-            self._fh = None
+        if self._finished:
+            return
+        self._finished = True
+        self.close_spill()
         if self.total <= self.cap:
-            sys.stdout.write("".join(self.chunks))
+            # head is the first cap chars, so it is the whole
+            # output here even if spilling past WIRE_CAP cleared
+            # chunks, or spilling failed outright.
+            sys.stdout.write(self.head)
+            if self.spill_path:
+                try:
+                    os.unlink(self.spill_path)
+                except OSError:
+                    pass
+                self.spill_path = None
             return
         head_n = self.cap // 4
         tail_n = self.cap - head_n
@@ -184,6 +253,15 @@ class Capper:
         if tail and not tail.endswith("\n"):
             print()
         suffix = " (--cap 0 for all)" if self.is_default else ""
+        if self.spill_error is not None or not self.spill_path:
+            partial = (f"; partial spill: {self.spill_path}"
+                       if self.spill_path else "")
+            print(f"[{self.ctx.label}] output capped at {self.cap} "
+                  f"chars; spill failed "
+                  f"({self.spill_error or 'no spill file'}); "
+                  f"middle lost ({self.total} chars total)"
+                  f"{partial}{suffix}")
+            return
         print(f"[{self.ctx.label}] output capped at {self.cap} chars; "
               f"full output ({self.total} chars): {self.spill_path}"
               f"{suffix}")
@@ -193,8 +271,9 @@ def resolve_cap(ctx, use_default=False, exempt=False):
     """(cap_or_None, is_default). ctx.cap is None when neither --cap
     nor MCP_MAX_CHARS was given, 0 for an explicit no-cap, else the
     explicit cap. The default applies only where use_default is set
-    (batch text, generic tool output) and never when exempt (an
-    error is present, B3). An explicit cap is never exempted."""
+    (batch text, generic tool output) and never when exempt (a
+    must-show line is present, B3/B2). An explicit cap is never
+    exempted."""
     if ctx.cap is not None:
         return (ctx.cap or None), False
     if use_default and not exempt:
@@ -204,29 +283,78 @@ def resolve_cap(ctx, use_default=False, exempt=False):
 
 _ERROR_STATUSES = {"rolled_back", "rollback_failed",
                    "rollback_conflict", "not_attempted"}
+# Must-show booleans: true means a resume handle, queued input, or
+# an altered/partial result sits in the output (B2).
+_MUST_SHOW_TRUE = {"isError", "running", "has_more_output",
+                   "timed_out", "stdin_pending", "partial",
+                   "contents_skipped", "invalid_utf8_replaced"}
+# Must-show booleans: false means the thing asked about failed or
+# is incomplete. complete:false (diagnostics did not check every
+# file) is a loss indicator, so it exempts; a bare numeric status
+# (http_probe 500) is requested data, not a tool error, and does
+# not -- the probe result is the answer, capped like other data.
+_MUST_SHOW_FALSE = {"available", "exists", "ok", "complete"}
+# Loss counters: a positive count means bytes were dropped/skipped.
+_LOSS_COUNT_KEYS = {"dropped_bytes", "dropped_bytes_total",
+                    "skipped_bytes"}
+
+
+def _positive(item):
+    return (isinstance(item, (int, float))
+            and not isinstance(item, bool) and item > 0)
+
+
+def _has_content(item):
+    """Non-empty errors/skipped shape: a positive count
+    (totals.errors, skipped.binary), a non-empty string/list, or
+    a dict with any such value (host_overview errors, search
+    skipped). All-zero/empty shapes do not exempt."""
+    if isinstance(item, bool):
+        return item
+    if isinstance(item, (int, float)):
+        return item > 0
+    if isinstance(item, str):
+        return bool(item)
+    if isinstance(item, (list, tuple)):
+        return any(_has_content(v) for v in item)
+    if isinstance(item, dict):
+        return any(_has_content(v) for v in item.values())
+    return bool(item)
 
 
 def has_error(value):
-    """True when a result carries an error the default cap must not
-    hide (B3): a tool/entry error, available:false, a nonzero exit,
-    a signal/timeout/wait error, or an atomic_edit rollback status.
-    Only dict structure is scanned, never output/content text."""
+    """True when a result carries a must-show line the default cap
+    must not hide (B3/B2): a tool/entry error or non-empty errors,
+    ok/available/exists/complete false, a nonzero exit, a
+    signal/timeout/wait error, an atomic_edit rollback status, a
+    running/has-more resume handle, queued stdin, or a loss
+    indicator (truncated / *_truncated / truncated_reason,
+    dropped/skipped bytes, search skipped counts/dirs, partial or
+    altered content). False/zero/empty forms never exempt. Only
+    dict structure is scanned, never output/content text."""
     if isinstance(value, dict):
         for key, item in value.items():
             if key == "error" and item:
                 return True
-            if key == "isError" and item is True:
+            if key in ("errors", "skipped",
+                       "skipped_dependency_dirs") \
+                    and _has_content(item):
                 return True
-            if key == "available" and item is False:
+            if key in _MUST_SHOW_TRUE and item is True:
                 return True
-            if key == "exists" and item is False:
+            if key in _MUST_SHOW_FALSE and item is False:
+                return True
+            if (key == "truncated" or key.endswith("_truncated")) \
+                    and item is True:
+                return True
+            if key == "truncated_reason" and item:
+                return True
+            if key in _LOSS_COUNT_KEYS and _positive(item):
                 return True
             if key == "exit_code" and isinstance(item, (int, float)) \
                     and not isinstance(item, bool) and item != 0:
                 return True
-            if key in ("signal", "wait_error") and item:
-                return True
-            if key == "timed_out" and item is True:
+            if key in ("signal", "wait_error", "stdin_note") and item:
                 return True
             if key == "status" and item in _ERROR_STATUSES:
                 return True
@@ -260,6 +388,12 @@ def cap_text(ctx, text, use_default=False, exempt=False):
     try:
         capper = Capper(ctx, cap, is_default)
         capper.feed(text)
+        capper.close_spill()
+        if capper.spill_error is not None:
+            # feed/close record spill failures instead of raising
+            # (streaming must continue); here the full text is in
+            # hand, so fall through to printing it (M8/B1).
+            raise capper.spill_error
         capper.finish()
     except (CliError, OSError) as err:
         # The command has already run and the text is in hand; a
@@ -1355,9 +1489,10 @@ def do_batch(ctx, rest, batch_fn):
                      f"({'ERR' if is_err else 'ok'}) ===")
         if body:
             lines.append(body.rstrip("\n"))
-    # B3: any error in the batch (isError, exit!=0, rollback,
-    # available:false, per-entry error) exempts the whole text
-    # output from the default cap, wherever the error sits.
+    # B3/B2: any must-show line in the batch (error, exit!=0,
+    # rollback, running/resume, truncated/dropped/skipped, ...)
+    # exempts the whole text output from the default cap,
+    # wherever it sits.
     exempt = any(has_error(entry) for entry in results)
     cap_text(ctx, "\n".join(lines) + "\n",
              use_default=not ctx.raw, exempt=exempt)

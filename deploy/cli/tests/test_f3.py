@@ -5,11 +5,14 @@ Payloads use the real server shapes (internal/host/files.go,
 process.go, search.go, extra.go, tools2.go, atomic_edit.go), with
 the fields the slim formats drop still present.
 """
+import io
 import json
 import os
 import subprocess
 import sys
+import types
 import unittest
+from contextlib import redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -310,8 +313,11 @@ class TestBatchSlim(F3Base):
 
 
 class TestCaps(F3Base):
-    def big_batch(self, middle):
-        big = "x" * 20000 + "\n"
+    def big_batch(self, middle, lined=False):
+        # lined: many-line blocks, so the head/tail newline snap
+        # cannot shrink the display past the middle entry -- a
+        # middle omission is actually observable (B2).
+        big = ("x" * 99 + "\n") * 300 if lined else "x" * 20000 + "\n"
         entries = [
             {"name": "read", "result": fake_result(
                 {"entries": [read_entry("/x/a", big)]})},
@@ -319,8 +325,13 @@ class TestCaps(F3Base):
             {"name": "read", "result": fake_result(
                 {"entries": [read_entry("/x/c", big)]})},
         ]
-        stdin = "read {}\nexec_command {}\nread {}\n"
+        stdin = f"read {{}}\n{middle['name']} {{}}\nread {{}}\n"
         return entries, stdin
+
+    def capper(self, cap):
+        ctx = types.SimpleNamespace(cap=cap, host="vm",
+                                    label="juju-vm")
+        return mcp_shortcuts.Capper(ctx)
 
     def test_default_cap_batch_and_pointer_last(self):
         entries, stdin = self.big_batch(
@@ -467,6 +478,240 @@ class TestCaps(F3Base):
             {"files": [{"status": "rollback_conflict"}]}))
         self.assertTrue(mcp_shortcuts.has_error(
             {"entries": [{"exists": False, "error": "missing"}]}))
+
+    def test_must_show_in_lined_middle_exempts_default_cap(self):
+        # B2: resume handles and loss indicators in the omitted
+        # middle must exempt the whole batch, like B3 errors.
+        # Lined blocks make the omission observable: the control
+        # below (all false/zero) is capped and loses its needle.
+        entries, stdin = self.big_batch(
+            {"name": "exec_command", "result": fake_result(
+                exec_sc("middle-needle\n"))}, lined=True)
+        code, out, err, _ = self.run_batch(entries, stdin)
+        self.assertIn("output capped at 32768 chars", out)
+        self.assertNotIn("middle-needle", out)
+        self.assertEqual(len(os.listdir(self.spill)), 1)
+        os.unlink(os.path.join(self.spill,
+                               os.listdir(self.spill)[0]))
+        resume = f"vm attach {'b' * 32}"
+        cases = [
+            ("exec_command", exec_sc("part\n", running=True),
+             f"[running; resume: {resume}]"),
+            ("exec_command", exec_sc("part\n", has_more_output=True),
+             f"[has_more_output; resume: {resume}]"),
+            ("exec_command", exec_sc("x\n", dropped_bytes=12),
+             "[dropped_bytes=12]"),
+            ("exec_command", exec_sc("x\n", dropped_bytes_total=34),
+             "[dropped_bytes=34]"),
+            ("exec_command", exec_sc("x\n", skipped_bytes=56),
+             "[skipped_bytes=56]"),
+            ("exec_command", exec_sc("x\n", stdin_pending=True),
+             "[stdin_pending]"),
+            ("read", {"entries": [read_entry(
+                "/x/big", "partial\n", truncated=True, size=999)]},
+             "[truncated size=999]"),
+            ("search", search_sc(truncated=True,
+                                 truncated_reason="max_results"),
+             "[truncated: max_results]"),
+            ("search", search_sc(skipped={
+                "binary": 2, "too_large": 0, "unreadable": 0,
+                "symlinks": 0, "dependency_dirs": 0}),
+             "[skipped binary=2]"),
+            ("search", search_sc(
+                skipped_dependency_dirs=["node_modules"]),
+             "[skipped_dependency_dirs: node_modules]"),
+            ("git_diff", {"available": True, "path": "/r",
+                          "staged": False, "stat": "a.go | 2 +-",
+                          "diff": "+x\n", "diff_truncated": True},
+             "[diff truncated by server]"),
+            ("git_status", git_status_sc(files_truncated=True),
+             "[files truncated]"),
+            ("device_info", {"hostname": "juju-vm", "errors": {
+                "failed_user_units": "boom-needle"}}, "boom-needle"),
+            ("device_info", {"totals": {"errors": 3},
+                             "complete": True}, '"errors": 3'),
+            ("device_info", {"ok": False, "action": "start"},
+             '"ok": false'),
+            ("device_info", {"complete": False,
+                             "totals": {"errors": 0}},
+             '"complete": false'),
+        ]
+        for name, sc, needle in cases:
+            with self.subTest(name=name, needle=needle):
+                entries, stdin = self.big_batch(
+                    {"name": name, "result": fake_result(sc)},
+                    lined=True)
+                code, out, err, _ = self.run_batch(entries, stdin)
+                self.assertIn(needle, out)
+                self.assertNotIn("output capped", out)
+                self.assertNotIn("chars omitted", out)
+                self.assertEqual(os.listdir(self.spill), [])
+        # Generic output shares the predicate: a running exec
+        # result is never default-capped away from its handle.
+        sc = exec_sc(("y" * 99 + "\n") * 400, running=True)
+        code, out, err, _ = self.run_generic(
+            ["vm", "exec_command", '{"cmd":"x"}'], [fake_result(sc)])
+        self.assertIn('"running": true', out)
+        self.assertIn("b" * 32, out)
+        self.assertNotIn("output capped", out)
+
+    def test_must_show_predicate_falsey_and_extra_shapes(self):
+        falsey = [
+            {"running": False, "has_more_output": False,
+             "truncated": False, "diff_truncated": False,
+             "files_truncated": False, "command_truncated": False,
+             "dropped_bytes": 0, "dropped_bytes_total": 0,
+             "skipped_bytes": 0, "stdin_pending": False,
+             "ok": True, "complete": True, "partial": False,
+             "contents_skipped": False,
+             "invalid_utf8_replaced": False, "errors": {},
+             "skipped": {"binary": 0, "unreadable": 0},
+             "skipped_dependency_dirs": [], "truncated_reason": ""},
+            {"errors": []}, {"errors": 0}, {"errors": ""},
+            {"totals": {"errors": 0, "warnings": 5}},
+            {"status": 500},  # http_probe data, not a tool error
+        ]
+        for value in falsey:
+            self.assertFalse(mcp_shortcuts.has_error(value), value)
+        truthy = [
+            {"command_truncated": True},
+            {"listening_tcp_truncated": True},
+            {"contents_skipped": True}, {"partial": True},
+            {"invalid_utf8_replaced": True},
+            {"errors": ["boom"]}, {"errors": "boom"},
+            {"skipped": {"binary": 1}},
+            {"stdin_note": "input still queued"},
+        ]
+        for value in truthy:
+            self.assertTrue(mcp_shortcuts.has_error(value), value)
+
+    def test_cap_above_wire_cap_prints_everything(self):
+        # B1: explicit cap > WIRE_CAP, total in (WIRE_CAP, cap]
+        # spilled early and then printed the cleared chunks: 0.
+        pattern = "0123456789abcdef\n" * 300000
+        for cap, total in ((5000000, 4500001),
+                           (mcp_shortcuts.WIRE_CAP + 10,
+                            mcp_shortcuts.WIRE_CAP + 10)):
+            with self.subTest(cap=cap, total=total):
+                text = pattern[:total]
+                capper = self.capper(cap)
+                capper.feed(text[:2000000])
+                capper.feed(text[2000000:4000000])
+                capper.feed(text[4000000:])
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    capper.finish()
+                self.assertEqual(out.getvalue(), text)
+                # Printed in full: no orphan spill file or pointer.
+                self.assertEqual(os.listdir(self.spill), [])
+
+    def test_spill_failure_after_construction_head_tail(self):
+        # B1: spill dir swapped for a symlink after the pre-run
+        # check. Streaming continues, head/tail print, and the
+        # final line says spill failed / middle lost -- no None
+        # pointer, no exception masking the command's outcome.
+        capper = self.capper(1000)
+        real = os.path.join(self.tmp.name, "real-spill")
+        os.makedirs(real)
+        os.rmdir(self.spill)
+        os.symlink(real, self.spill)
+        capper.feed("HEAD-NEEDLE\n" + ("h" * 99 + "\n") * 20)
+        capper.feed(("m" * 99 + "\n") * 40)
+        capper.feed(("t" * 99 + "\n") * 20 + "TAIL-NEEDLE\n")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            capper.finish()
+            capper.finish()  # idempotent, no double print
+        text = out.getvalue()
+        self.assertIn("HEAD-NEEDLE", text)
+        self.assertIn("TAIL-NEEDLE", text)
+        self.assertNotIn("m" * 99, text)
+        self.assertIn("spill failed", text)
+        self.assertIn("middle lost", text)
+        self.assertNotIn("None", text)
+        self.assertNotIn("full output", text)
+        # Same failure under a cap above the wire cap, with the
+        # total fitting the cap: head is the whole output, so it
+        # prints in full despite the failed spill.
+        os.unlink(self.spill)
+        capper = self.capper(5000000)
+        os.rmdir(self.spill)
+        os.symlink(real, self.spill)
+        text = ("0123456789abcdef\n" * 300000)[:4500001]
+        capper.feed(text)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            capper.finish()
+        self.assertEqual(out.getvalue(), text)
+
+    def test_spill_write_and_close_failure_head_tail(self):
+        # B1: ENOSPC on write, then on close, after spilling has
+        # started. Neither raises out of feed/finish; the partial
+        # spill file is named as partial, never as full output.
+        for mode in ("write", "close"):
+            with self.subTest(mode=mode):
+                capper = self.capper(1000)
+                capper.feed("HEAD-NEEDLE\n" + ("h" * 99 + "\n") * 30)
+                self.assertIsNotNone(capper.spill_path)
+                capper._fh.close()
+                fh = mock.Mock()
+                err = OSError("No space left on device")
+                if mode == "write":
+                    fh.write.side_effect = err
+                else:
+                    fh.close.side_effect = err
+                capper._fh = fh
+                if mode == "write":
+                    capper.note_tail_switch()  # same failure path
+                capper.feed(("t" * 99 + "\n") * 30 + "TAIL-NEEDLE\n")
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    capper.finish()
+                text = out.getvalue()
+                self.assertIn("HEAD-NEEDLE", text)
+                self.assertIn("TAIL-NEEDLE", text)
+                self.assertIn("spill failed", text)
+                self.assertIn("middle lost", text)
+                self.assertIn("partial spill:", text)
+                self.assertNotIn("full output", text)
+                self.assertNotIn("None", text)
+
+    def test_cap_text_spill_failure_after_construction_full(self):
+        # B1/M8: cap_text holds the full text, so a spill failure
+        # at feed time (after the constructor check passed) still
+        # prints everything, not just head/tail.
+        os.makedirs(self.spill)
+        boom = mcp_shortcuts.CliError(
+            "--cap: spill dir is a symlink; refused")
+        entries = [{"name": "device_info", "result": fake_result(
+            {"blob": "x" * 1000})}]
+        with mock.patch.object(
+                mcp_shortcuts, "_spill_dir",
+                side_effect=[self.spill, boom]):
+            code, out, err, _ = self.run_batch(
+                entries, "device_info\n", prefix=("--cap", "100"))
+        self.assertEqual(code, 0)
+        self.assertIn("x" * 1000, out)
+        self.assertIn("cap spill failed", err)
+        self.assertIn("printing full output", err)
+
+    def test_drain_failure_still_prints_capped_output(self):
+        # B1: a failed poll in the no-offsets drain loop must not
+        # lose the buffered capped output, nor be masked by it.
+        ctx = types.SimpleNamespace(cap=1000, host="vm",
+                                    label="juju-vm", raw_ansi=False)
+        capper = mcp_shortcuts.Capper(ctx)
+        sc = {"session_id": "b" * 32, "running": True,
+              "output": "HEAD-NEEDLE\n" + ("h" * 99 + "\n") * 30}
+        out = io.StringIO()
+        with mock.patch.object(
+                mcp, "call",
+                side_effect=mcp.ToolError("poll boom")), \
+                redirect_stdout(out):
+            with self.assertRaises(mcp.ToolError):
+                mcp.drain_without_offsets(ctx, sc, capper)
+        self.assertIn("HEAD-NEEDLE", out.getvalue())
+        self.assertIn("output capped at 1000 chars", out.getvalue())
 
 
 class TestCodeSearchWindow(F3Base):
