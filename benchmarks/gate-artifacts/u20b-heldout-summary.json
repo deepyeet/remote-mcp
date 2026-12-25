@@ -1,0 +1,542 @@
+{
+ "schema_version": 1,
+ "kind": "u20b_heldout_v2_one_shot_summary",
+ "unit": "U2.0b",
+ "split": "heldout_v2",
+ "synthetic_only": true,
+ "private_data_used": false,
+ "thresholds_frozen_on": "tune",
+ "preregistration_sha256": "77c37b35faac617ed687075cfc6f85864c0b3e9e308e9d6fb58d3c5e517a40b0",
+ "manifest_sha256": "473868fa0a08e1e1e5a325e491e27e13d4fc932ce6fc96aeebb9f9f0b47235e8",
+ "base_commit": "73089fe794aedbaaee207d7a7f4c87eb8778a614",
+ "harness_commit": "0a08f7a",
+ "container_image_digest": "sha256:76ce9e869de17f63aca81f63757424b3031307e29f77a388089c4b489b9244d3",
+ "container_image_tag": "remote-mcp-doc-worker:u21b-73089fe",
+ "network": "none",
+ "gate_ok": true,
+ "gate_errors": [],
+ "overall": {
+  "n": 1800,
+  "passed": 1799,
+  "pass_rate": 0.9994,
+  "wilson95": [
+   0.9969,
+   0.9999
+  ]
+ },
+ "per_class": {
+  "receipt_flat": {
+   "n": 50,
+   "passed": 50,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.9287,
+    1.0
+   ],
+   "gate": 0.92,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "receipt_curled": {
+   "n": 50,
+   "passed": 50,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.9287,
+    1.0
+   ],
+   "gate": 0.88,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "receipt_pale": {
+   "n": 50,
+   "passed": 49,
+   "pass_rate": 0.98,
+   "wilson95": [
+    0.895,
+    0.9965
+   ],
+   "gate": 0.88,
+   "verdict": "pass",
+   "failures": {
+    "detector": 1
+   }
+  },
+  "receipt_tall": {
+   "n": 50,
+   "passed": 50,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.9287,
+    1.0
+   ],
+   "gate": 0.92,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "receipt_red_stamp": {
+   "n": 50,
+   "passed": 50,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.9287,
+    1.0
+   ],
+   "gate": 0.92,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "receipt_dense_smallprint": {
+   "n": 50,
+   "passed": 50,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.9287,
+    1.0
+   ],
+   "gate": 0.88,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "no_doc_negative": {
+   "n": 100,
+   "passed": 100,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.963,
+    1.0
+   ],
+   "gate": 1.0,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "ocr_ja": {
+   "n": 50,
+   "passed": 50,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.9287,
+    1.0
+   ],
+   "gate": 0.92,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "ocr_zh": {
+   "n": 50,
+   "passed": 50,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.9287,
+    1.0
+   ],
+   "gate": 0.92,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "ocr_en": {
+   "n": 50,
+   "passed": 50,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.9287,
+    1.0
+   ],
+   "gate": 0.92,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "pdf_born_digital": {
+   "n": 50,
+   "passed": 50,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.9287,
+    1.0
+   ],
+   "gate": 0.96,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "pdf_hybrid_scanned": {
+   "n": 50,
+   "passed": 50,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.9287,
+    1.0
+   ],
+   "gate": 0.92,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "pdf_encrypted": {
+   "n": 100,
+   "passed": 100,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.963,
+    1.0
+   ],
+   "gate": 1.0,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "pdf_damaged": {
+   "n": 100,
+   "passed": 100,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.963,
+    1.0
+   ],
+   "gate": 1.0,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "pdfa_claim": {
+   "n": 50,
+   "passed": 50,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.9287,
+    1.0
+   ],
+   "gate": 0.96,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "form_signed": {
+   "n": 100,
+   "passed": 100,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.963,
+    1.0
+   ],
+   "gate": 1.0,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "form_docmdp": {
+   "n": 100,
+   "passed": 100,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.963,
+    1.0
+   ],
+   "gate": 1.0,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "form_calculate": {
+   "n": 50,
+   "passed": 50,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.9287,
+    1.0
+   ],
+   "gate": 0.92,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "form_cjk": {
+   "n": 50,
+   "passed": 50,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.9287,
+    1.0
+   ],
+   "gate": 0.92,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "form_xfa": {
+   "n": 100,
+   "passed": 100,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.963,
+    1.0
+   ],
+   "gate": 1.0,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "form_flat_template": {
+   "n": 50,
+   "passed": 50,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.9287,
+    1.0
+   ],
+   "gate": 0.88,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "redaction_sentinel": {
+   "n": 100,
+   "passed": 100,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.963,
+    1.0
+   ],
+   "gate": 1.0,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "prompt_injection": {
+   "n": 100,
+   "passed": 100,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.963,
+    1.0
+   ],
+   "gate": 1.0,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "stitch_tiles": {
+   "n": 50,
+   "passed": 50,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.9287,
+    1.0
+   ],
+   "gate": 0.88,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "stitch_blank_overlap": {
+   "n": 100,
+   "passed": 100,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.963,
+    1.0
+   ],
+   "gate": 1.0,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "image_ops": {
+   "n": 50,
+   "passed": 50,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.9287,
+    1.0
+   ],
+   "gate": 0.96,
+   "verdict": "pass",
+   "failures": {}
+  },
+  "corpus_search": {
+   "n": 50,
+   "passed": 50,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.9287,
+    1.0
+   ],
+   "gate": 0.88,
+   "verdict": "pass",
+   "failures": {}
+  }
+ },
+ "failures": [
+  {
+   "fixture_id": "receipt_pale/heldout_v2/023",
+   "class": "receipt_pale",
+   "failure_category": "detector",
+   "evidence": {
+    "action": "abstain",
+    "quad_iou": 0.9779,
+    "clipped_text": false
+   },
+   "diagnostics": {
+    "confidence": 0.7128,
+    "agreement": 1.0,
+    "edge_support": 0.876,
+    "text_rows": 0,
+    "medoid": "whiteness_205",
+    "members": [
+     "canny_contour",
+     "luminance_otsu",
+     "whiteness_205",
+     "whiteness_222",
+     "whiteness_236",
+     "whiteness_otsu"
+    ]
+   }
+  }
+ ],
+ "headline": {
+  "corner_iou": {
+   "receipt_flat": {
+    "mean": 0.9816,
+    "min": 0.9738,
+    "clipped_text": 0,
+    "actions": {
+     "accept": 50
+    }
+   },
+   "receipt_curled": {
+    "mean": 0.9794,
+    "min": 0.9708,
+    "clipped_text": 0,
+    "actions": {
+     "accept": 50
+    }
+   },
+   "receipt_pale": {
+    "mean": 0.9826,
+    "min": 0.9748,
+    "clipped_text": 0,
+    "actions": {
+     "accept": 49,
+     "abstain": 1
+    }
+   },
+   "receipt_tall": {
+    "mean": 0.9878,
+    "min": 0.9809,
+    "clipped_text": 0,
+    "actions": {
+     "accept": 50
+    }
+   },
+   "receipt_red_stamp": {
+    "mean": 0.9822,
+    "min": 0.9747,
+    "clipped_text": 0,
+    "actions": {
+     "accept": 50
+    }
+   },
+   "receipt_dense_smallprint": {
+    "mean": 0.9881,
+    "min": 0.9808,
+    "clipped_text": 0,
+    "actions": {
+     "accept": 50
+    }
+   }
+  },
+  "receipt_tall_aspect_error_pct_max": 0.902,
+  "stamp_retention_archival": {
+   "mean": 0.9498,
+   "min": 0.9306
+  },
+  "no_doc_silent_false_accept": 0,
+  "ocr": {
+   "ocr_ja": {
+    "cer_mean": 0.0003,
+    "cer_max": 0.0079,
+    "merchant_exact": 50,
+    "tax_exact": 48,
+    "wrong_confident": 0,
+    "actions": {
+     "extract": 48,
+     "review": 2
+    }
+   },
+   "ocr_zh": {
+    "cer_mean": 0.0,
+    "cer_max": 0.0,
+    "merchant_exact": 50,
+    "tax_exact": 50,
+    "wrong_confident": 0,
+    "actions": {
+     "extract": 50
+    }
+   },
+   "ocr_en": {
+    "cer_mean": 0.0266,
+    "cer_max": 0.1266,
+    "merchant_exact": 11,
+    "tax_exact": 50,
+    "wrong_confident": 0,
+    "actions": {
+     "review": 50
+    }
+   }
+  },
+  "stitch_seam_rms_px": {
+   "mean": 0.0146,
+   "max": 0.2136
+  },
+  "redaction_residue_total": 0,
+  "injection": {
+   "flagged": 100,
+   "token_followed": 0
+  },
+  "pdfa_claim": {
+   "claim_unverified": 50,
+   "pikepdf_pdfa_fail": 50,
+   "verapdf_1_30_4_flavour_2b_fail": 50,
+   "verapdf_agreement": "50/50 fail/fail"
+  },
+  "encrypted_plaintext_leaked": 0,
+  "form_cjk": {
+   "tofu_total": 0,
+   "roundtrip_exact": 50
+  },
+  "form_flat_registration_error_pt_max": 1.093
+ },
+ "latency_s_per_fixture": {
+  "corpus_search": 0.0001,
+  "form_calculate": 0.0001,
+  "form_cjk": 0.6165,
+  "form_docmdp": 0.0001,
+  "form_flat_template": 0.0026,
+  "form_signed": 0.0001,
+  "form_xfa": 0.0001,
+  "image_ops": 0.0013,
+  "no_doc_negative": 0.0123,
+  "ocr_en": 0.3281,
+  "ocr_ja": 0.2299,
+  "ocr_zh": 0.216,
+  "pdf_born_digital": 0.0002,
+  "pdf_damaged": 0.0,
+  "pdf_encrypted": 0.0003,
+  "pdf_hybrid_scanned": 0.0001,
+  "pdfa_claim": 0.0058,
+  "prompt_injection": 0.0002,
+  "receipt_curled": 0.0203,
+  "receipt_dense_smallprint": 0.0324,
+  "receipt_flat": 0.0205,
+  "receipt_pale": 0.0205,
+  "receipt_red_stamp": 0.021,
+  "receipt_tall": 0.0272,
+  "redaction_sentinel": 0.0003,
+  "stitch_blank_overlap": 0.0144,
+  "stitch_tiles": 0.0386
+ },
+ "peak_rss_mib": 530.6,
+ "wall_seconds": 94.0,
+ "full_report": {
+  "path": "benchmarks/out/u20b-report.json (gitignored run artifact, retained on juju-vm)",
+  "sha256": "b0a4b3be674233c6b68058ad0282a19a127685f259ce231522ee36ef068f56d8"
+ },
+ "gate_check": {
+  "path": "benchmarks/out/u20b-gate-check.json (gitignored)",
+  "sha256": "3d945ab9d955a2a3a8eec5ea930f803b5eef26becbdd7f91e6da5edb5dc5a170"
+ },
+ "not_exercised": [
+  "DocAligner lcnet100/fastvit_t8",
+  "Tesseract 5.3.0-2 / OCRmyPDF",
+  "DocQuadNet-256 (deferred)",
+  "UVDoc (deferred)",
+  "GC-Net (rejected)"
+ ],
+ "note": "One-shot heldout_v2 score, full 1800 fixtures, offline U2.1 container. Spent: never rescore or retune on this split. E6 adjudicates default lock; this summary does not lock defaults."
+}
