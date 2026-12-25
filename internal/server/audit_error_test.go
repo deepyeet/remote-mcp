@@ -1,0 +1,261 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	"github.com/deepyeet/remote-mcp/internal/host"
+)
+
+// TestAuditWithholdsContentErrors drives the real tools whose errors
+// echo caller content, then records the failure the way main.go does.
+// The sentinel must reach the caller in the tool error and must not
+// reach the audit record in either the error prose or the arg summary.
+func TestAuditWithholdsContentErrors(t *testing.T) {
+	const sentinel = "S0-SENTINEL-7f3a9c"
+	rt, err := host.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte("one\ntwo\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	auditPath := filepath.Join(t.TempDir(), "audit.jsonl")
+	audit, err := OpenAudit(auditPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		tool      string
+		args      map[string]any
+		wantClass string
+	}{
+		{"apply_patch", map[string]any{
+			"cwd": dir,
+			"patch": "*** Begin Patch\n*** Update File: f.txt\n@@ " + sentinel +
+				"\n-one\n+uno\n*** End Patch",
+		}, "not_found"},
+		{"search", map[string]any{"path": dir, "pattern": "(" + sentinel}, "invalid_arguments"},
+	}
+	if runtime.GOOS != "windows" {
+		// journal_search returns available=false before compiling the
+		// pattern on Windows, so the sentinel never reaches its error.
+		cases = append(cases, struct {
+			tool      string
+			args      map[string]any
+			wantClass string
+		}{"journal_search", map[string]any{"pattern": "(" + sentinel}, "invalid_arguments"})
+	}
+	for _, tc := range cases {
+		raw, _ := json.Marshal(tc.args)
+		_, callErr := rt.Call(context.Background(), "test", tc.tool, raw)
+		if callErr == nil {
+			t.Fatalf("%s: expected an error", tc.tool)
+		}
+		if !strings.Contains(callErr.Error(), sentinel) {
+			t.Fatalf("%s: sentinel not in caller-visible error %q; test would prove nothing",
+				tc.tool, callErr)
+		}
+		audit.Event("tool_call", map[string]any{
+			"principal": "test", "tool": tc.tool,
+			"args": SummarizeArgs(tc.tool, raw), "ok": false,
+			"error": callErr.Error(),
+		})
+	}
+	if err := audit.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(auditPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), sentinel) {
+		t.Fatalf("sentinel leaked into audit record:\n%s", data)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != len(cases) {
+		t.Fatalf("audit lines = %d, want %d:\n%s", len(lines), len(cases), data)
+	}
+	for i, line := range lines {
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("line %d not JSON: %v", i, err)
+		}
+		if _, ok := rec["error"]; ok {
+			t.Errorf("%s: error prose kept: %v", cases[i].tool, rec)
+		}
+		if rec["error_class"] != cases[i].wantClass {
+			t.Errorf("%s: error_class = %v, want %q", cases[i].tool, rec["error_class"], cases[i].wantClass)
+		}
+		if _, ok := rec["error_bytes"].(float64); !ok {
+			t.Errorf("%s: error_bytes missing: %v", cases[i].tool, rec)
+		}
+	}
+}
+
+func TestAuditUnknownToolWithheld(t *testing.T) {
+	for name, fields := range map[string]map[string]any{
+		"future tool":     {"tool": "code_search", "error": "pattern S0SECRET not found"},
+		"missing tool":    {"error": "pattern S0SECRET not found"},
+		"non-string tool": {"tool": 42, "error": "pattern S0SECRET not found"},
+		"empty tool":      {"tool": "", "error": "pattern S0SECRET not found"},
+	} {
+		out := sanitizeToolCallFields("tool_call", fields)
+		blob, _ := json.Marshal(out)
+		if strings.Contains(string(blob), "S0SECRET") {
+			t.Errorf("%s: prose leaked: %s", name, blob)
+		}
+		if _, ok := out["error"]; ok {
+			t.Errorf("%s: error key kept: %v", name, out)
+		}
+		if out["error_bytes"] != len("pattern S0SECRET not found") {
+			t.Errorf("%s: error_bytes = %v", name, out["error_bytes"])
+		}
+	}
+	// No error, non-string error, and non-tool_call records pass through.
+	for name, tc := range map[string]struct {
+		kind   string
+		fields map[string]any
+	}{
+		"error absent":     {"tool_call", map[string]any{"tool": "search", "ok": true}},
+		"error non-string": {"tool_call", map[string]any{"tool": "search", "error": 7}},
+		"other kind":       {"startup", map[string]any{"error": "verbatim"}},
+	} {
+		out := sanitizeToolCallFields(tc.kind, tc.fields)
+		if len(out) != len(tc.fields) {
+			t.Errorf("%s: fields changed: %v -> %v", name, tc.fields, out)
+		}
+		for k, v := range tc.fields {
+			if out[k] != v {
+				t.Errorf("%s: field %q changed: %v -> %v", name, k, v, out[k])
+			}
+		}
+	}
+}
+
+func TestAuditProseSingleLineAndBounded(t *testing.T) {
+	kept := func(msg string) string {
+		out := sanitizeToolCallFields("tool_call",
+			map[string]any{"tool": "exec_command", "error": msg})
+		s, _ := out["error"].(string)
+		return s
+	}
+	if got := kept("first line\nsecond S0SECRET"); got != "first line" {
+		t.Errorf("multi-line prose = %q", got)
+	}
+	if got := kept("first line\r\nsecond"); got != "first line" {
+		t.Errorf("CRLF prose = %q", got)
+	}
+	if got := kept(`open C:\Users\someone\file.txt: Access is denied.`); !strings.Contains(got, `C:\Users`) {
+		t.Errorf("windows path prose = %q", got)
+	}
+	// 200 two-byte runes: cut at exactly 300 bytes / 150 runes.
+	got := kept(strings.Repeat("é", 200))
+	if len(got) != 300 || !utf8.ValidString(got) {
+		t.Errorf("multibyte cut = %d bytes, valid=%v", len(got), utf8.ValidString(got))
+	}
+	// A rune straddling byte 300 is dropped whole, not split.
+	got = kept(strings.Repeat("a", 299) + "é" + strings.Repeat("b", 50))
+	if len(got) != 299 || !utf8.ValidString(got) {
+		t.Errorf("straddling rune cut = %d bytes %q", len(got), got)
+	}
+	if got := kept(strings.Repeat("x", 1000)); len(got) != 300 {
+		t.Errorf("long prose = %d bytes", len(got))
+	}
+}
+
+func TestAuditDoesNotMutateFields(t *testing.T) {
+	fields := map[string]any{
+		"tool": "search", "ok": false,
+		"error": "invalid pattern: S0SECRET",
+	}
+	out := sanitizeToolCallFields("tool_call", fields)
+	if fields["error"] != "invalid pattern: S0SECRET" {
+		t.Fatalf("caller map mutated: %v", fields)
+	}
+	if _, ok := fields["error_class"]; ok {
+		t.Fatalf("caller map gained error_class: %v", fields)
+	}
+	if _, ok := out["error"]; ok {
+		t.Fatalf("withheld prose kept: %v", out)
+	}
+	prose := map[string]any{"tool": "read", "error": "line one\nline two"}
+	sanitizeToolCallFields("tool_call", prose)
+	if prose["error"] != "line one\nline two" {
+		t.Fatalf("prose caller map mutated: %v", prose)
+	}
+}
+
+// TestAuditErrorClassPrefixes pins the class table, including that
+// caller text inside an error cannot steer the class: only fixed
+// prefixes of our own messages (and two whole templates) classify.
+func TestAuditErrorClassPrefixes(t *testing.T) {
+	cases := []struct{ tool, msg, want string }{
+		{"search", "invalid pattern: error parsing regexp: timeout permission disabled", "invalid_arguments"},
+		{"journal_search", "pattern is not a valid RE2 regexp: missing closing )", "invalid_arguments"},
+		{"wait_for", "file_pattern is not a valid RE2 regexp: (", "invalid_arguments"},
+		{"git_show", "invalid git ref \"--upload-pack=x\"", "invalid_arguments"},
+		{"git_diff", "max_bytes must be between 1024 and 262144", "invalid_arguments"},
+		{"apply_patch", `anchor "some caller anchor" not found after the previous hunk`, "not_found"},
+		{"apply_patch", `anchor "x\" not found after the previous hunk" not found after the previous hunk`, "not_found"},
+		{"apply_patch", `anchor "unterminated not found after the previous hunk`, "other"},
+		{"apply_patch", `/tmp/x/f.txt: anchor "caller anchor" not found after the previous hunk`, "not_found"},
+		{"apply_patch", `/tmp/x/f.txt: anchor "a" b" not found after the previous hunk`, "other"},
+		{"search", `tool "search" is disabled on this instance`, "disabled"},
+		{"search", `tool "other" is disabled on this instance`, "other"},
+		{"code_search", "not enabled on this instance; set code_index.enabled in config.json", "disabled"},
+		{"search", "context deadline exceeded", "timeout"},
+		{"search", "context canceled", "cancelled"},
+		{"search", "device is busy; maximum concurrent tool calls reached", "busy"},
+		{"search", "search limit reached", "busy"},
+		{"unit_control", "refusing to stop remote-mcp.service: protected session/self unit", "permission"},
+		{"search", "a nonempty authenticated principal is required", "permission"},
+		// Path-first and raw OS errors are not classified by suffix,
+		// even when the suffix is a recognizable OS phrase.
+		{"apply_patch", "/home/x/S0SECRET: no such file or directory", "other"},
+		{"search", "/home/x/timeout: permission denied", "other"},
+		{"edit_block", "old_string occurs 0 time(s) in /x, expected 1", "other"},
+	}
+	for _, tc := range cases {
+		if got := auditErrorClass(tc.tool, tc.msg); got != tc.want {
+			t.Errorf("auditErrorClass(%q, %q) = %q, want %q", tc.tool, tc.msg, got, tc.want)
+		}
+	}
+}
+
+// TestAuditErrorProseCoversKnownTools forces an explicit prose/withheld
+// decision for every advertised tool: a new tool fails here until it is
+// added to auditErrorProse or to the withheld list below.
+func TestAuditErrorProseCoversKnownTools(t *testing.T) {
+	withheld := map[string]bool{
+		"apply_patch": true, "search": true, "edit_block": true,
+		"atomic_edit": true, "git_status": true, "git_diff": true,
+		"git_log": true, "git_show": true, "git_blame": true,
+		"journal_search": true, "wait_for": true,
+	}
+	for _, tool := range host.Tools() {
+		prose, hold := auditErrorProse[tool.Name], withheld[tool.Name]
+		if prose == hold {
+			t.Errorf("tool %q: prose=%v withheld=%v; record exactly one decision in audit_error.go",
+				tool.Name, prose, hold)
+		}
+	}
+	for name := range auditErrorProse {
+		found := false
+		for _, tool := range host.Tools() {
+			found = found || tool.Name == name
+		}
+		if !found {
+			t.Errorf("auditErrorProse lists unknown tool %q", name)
+		}
+	}
+}

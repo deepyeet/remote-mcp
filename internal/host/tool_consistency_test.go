@@ -7,6 +7,7 @@ package host
 // test is the guard the next-wave review found missing.
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -133,5 +134,29 @@ func TestToolAllowlistConsistency(t *testing.T) {
 	cli := readRepoFile(t, "deploy/cli/mcp")
 	if !strings.Contains(cli, `"atomic-edit"`) || !strings.Contains(cli, "do_atomic_edit") {
 		t.Error("CLI full-word atomic-edit subcommand not wired")
+	}
+}
+
+// TestEveryToolDispatches catches a Tools() entry with no Runtime.Call
+// case: every handler decodes strictly before acting, so probing with
+// an unknown field is safe even for mutating tools and must fail with
+// an unknown-field error, never "unknown device tool".
+func TestEveryToolDispatches(t *testing.T) {
+	r, err := New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	for _, tool := range Tools() {
+		_, err := r.Call(context.Background(), "test", tool.Name,
+			json.RawMessage(`{"__probe":1}`))
+		if err == nil {
+			t.Errorf("%s: probe call succeeded; handler did not decode strictly", tool.Name)
+			continue
+		}
+		if !strings.Contains(err.Error(), `unknown field "__probe"`) {
+			t.Errorf("%s: probe error = %q, want unknown field (missing Call case?)",
+				tool.Name, err)
+		}
 	}
 }

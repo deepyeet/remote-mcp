@@ -428,14 +428,14 @@ func (r *Runtime) gitShow(ctx context.Context, in GitShowInput) (protocol.Result
 	if err != nil {
 		return protocol.Result{}, err
 	}
-	stat, stderr, err := runGit(ctx, dir, "show", "--no-color", "--stat", "--format=%H%n%an%n%aI%n%s%n%b", in.Ref)
+	stat, stderr, err := runGit(ctx, dir, "show", "--no-color", "--no-ext-diff", "--no-textconv", "--stat", "--format=%H%n%an%n%aI%n%s%n%b", in.Ref)
 	if err != nil {
 		return protocol.JSONResult(map[string]any{
 			"available": false, "path": dir,
 			"error": truncate(firstNonEmpty(stderr, err.Error()), 500),
 		}), nil
 	}
-	diff, _, diffCapped, err := runGitCap(ctx, dir, maxBytes+65536, "show", "--no-color", "--format=", in.Ref)
+	diff, _, diffCapped, err := runGitCap(ctx, dir, maxBytes+65536, "show", "--no-color", "--no-ext-diff", "--no-textconv", "--format=", in.Ref)
 	if err != nil {
 		diff = ""
 	}
@@ -478,7 +478,7 @@ func (r *Runtime) gitBlame(ctx context.Context, in GitBlameInput) (protocol.Resu
 	if err != nil {
 		return protocol.Result{}, err
 	}
-	args := []string{"blame", "--line-porcelain",
+	args := []string{"blame", "--no-textconv", "--line-porcelain",
 		"-L", fmt.Sprintf("%d,%d", start, end), "--", in.File}
 	stdout, stderr, blameCapped, err := runGitCap(ctx, dir, 4<<20, args...)
 	if err != nil {
