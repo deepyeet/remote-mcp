@@ -208,6 +208,9 @@ def _socket_live(path, timeout=0.2):
 def enoent_hint(ctx, path, err_text, call_fn):
     if not path:
         return None
+    local = mcp_lib.local_path_hint(path)
+    if local:
+        return f"[{ctx.label}] hint: {local}"
     if err_text and not re.search(
             r"no such|does not exist|not found|ENOENT", err_text, re.I):
         return None
@@ -492,6 +495,8 @@ def do_search(ctx, rest, call_fn):
         if sc.get("truncated"):
             print("[truncated]", file=sys.stderr)
             return 3
+        if not paths:
+            _no_match_note(ctx, pattern, root, call_fn)
         return 0 if paths else 1
     matches = sc.get("matches", [])
     if count_only:
@@ -527,7 +532,16 @@ def do_search(ctx, rest, call_fn):
     if sc.get("truncated"):
         print("[truncated]", file=sys.stderr)
         return 3
+    if not matches:
+        _no_match_note(ctx, pattern, root, call_fn)
     return 0 if matches else 1
+
+
+def _no_match_note(ctx, pattern, root, call_fn):
+    where = root or ctx.target.cwd or mcp_lib.HOST_HOME
+    print(f"no matches for {pattern!r} in {where}", file=sys.stderr)
+    if root and mcp_lib.local_path_hint(root):
+        _hint(ctx, root, "", call_fn)
 
 
 def _looks_like_flag(tok):

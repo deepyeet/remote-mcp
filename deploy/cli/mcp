@@ -15,7 +15,7 @@
                           Output prints as it arrives; a command running
                           past the first wait prints a `vm attach` resume
                           line. A lost connection never re-runs it.
-  vm attach <session> [--from N]
+  vm attach <32-hex session> [--from N]
                           output of a running or finished (30 min) command
                           from byte N, then its exit code.
   vm read [-t N] [-n] [-C N] <path[:a-b|a-|-b|line]...>  content only.
@@ -23,10 +23,11 @@
   vm search [-C N] [-i] [-F] [-g GLOB] [-x GLOB] [-H] [--deps] [-d N]
         [-n N] [-l] [-c] [--files] <pattern> [path]
                           RE2 search; exit 1 no matches, 3 truncated.
-  vm code-search <words...> [-g GLOB] [-n N]
+  vm code-search <words...> [-g GLOB] [-n N] [--lines N]
                           ranked code lookup in the cwd/@repo git
                           repository (code_search; opt-in per
-                          instance); exit 1 no hits.
+                          instance); --lines N truncates each hit
+                          body to N lines; exit 1 no hits.
   vm lsp status|diagnostics [--warnings]|definition|references|hover
          <path:line> <symbol>|symbols <path>|find <query>|
          rename <path:line> <old> <new> [--dry-run]
@@ -46,10 +47,13 @@
       {"files":[{path,expected_sha256,edits:[{old_string,new_string}]}]}
       or a bare files array. Hash-guarded, existing text files only.
   vm image <remote-path> view_image; prints local /tmp path, never base64.
-  vm wait unit|port|file|bridge ... [-t SEC] [-q]
+  vm wait unit <name> [-t SEC] [-q]
+  vm wait port <int> [-t SEC] [-q]     (bare port number, no host:)
+  vm wait file <path> <regex> [-t SEC] [-q]
+                          (both args required; regex, not path-only)
+  vm wait bridge <name> --turn <8hex> [-t SEC] [-q]
                           wait_for in <=60s slices; exit 0 matched,
                           124 timeout, 1 error/worker-died, 2 usage.
-                          bridge needs --turn <8hex> (per-turn ledger).
   vm bridge usage [--json] [--fresh] | bridge status [name] [--turn ID]
   vm bridge run <name> <cwd> [--model M] [--bg]
         --prompt-file F|--prompt-stdin   new bridge session; prompt
@@ -62,6 +66,7 @@ Relative paths resolve on the remote host (default cwd /home/muse).
 Empty stdin for write/overwrite/append is refused.
   vm read|search '{json}' still calls the remote read/search tool. MCP_RAW=1 = --raw.
 """
+import difflib
 import json
 import os
 import re
@@ -129,8 +134,9 @@ SUBHELP = {
          "  back-compat: r path a-b. Multiple ranged specs use one batch.",
     "s": "search [-C N] [-i] [-F] [-g GLOB] [-x GLOB]... [-H] [--deps] "
          "[-d N] [-n N] [-l] [-c] [--files] <pattern> [path]",
-    "attach": "attach <session> [--from N]  print a session's retained and new\n"
-              "  output from byte offset N (default 0) and exit with the\n"
+    "attach": "attach <32-hex session> [--from N]  print a session's\n"
+              "  retained and new output from byte offset N (default 0)\n"
+              "  and exit with the\n"
               "  command's exit code. Sessions expire 30 minutes after exit.",
     "g": "git [status] | git log [N] [ref] [-f FILE] | git diff [-S|--staged] [--stat] "
          "[ref] [-- FILE] | git show <ref> [--stat] | git blame <file[:a-b]>",
@@ -147,10 +153,11 @@ SUBHELP = {
                    "new_string,expected_replacements?}]}]} or bare "
                    "files array; hash-guarded multi-file edit, "
                    "existing text files only",
-    "code-search": "code-search <words...> [-g GLOB] [-n N]  ranked "
+    "code-search": "code-search <words...> [-g GLOB] [-n N] [--lines N]  ranked "
                    "multi-word lookup (code_search) in the git "
                    "repository at the cwd/@repo; words are ranked, "
-                   "not a pattern; exit 1 no hits",
+                   "not a pattern; --lines N truncates each hit body "
+                   "to N lines (marker shows the rest); exit 1 no hits",
     "lsp": "lsp status\n"
            "  lsp diagnostics [--warnings|--info|--hint] [--lang LANG] "
            "[-n N] [paths...]\n"
@@ -166,9 +173,11 @@ SUBHELP = {
     "repos": "repos list | repos sync [path...] | repos add <name> <path> "
              "[--env K=V]... [--env-script PATH]",
     "tools": "tools  list remote tool names",
-    "wait": "wait unit <unit> [-t SEC] | wait port <port> [-t SEC] |\n"
+    "wait": "wait unit <name> [-t SEC] | wait port <int> [-t SEC] |\n"
             "  wait file <path> <regex> [-t SEC] |\n"
             "  wait bridge <name> --turn <8hex> [-t SEC]\n"
+            "  port is a bare integer (no host:port); file needs "
+            "both\n  the path and a regex to match in it.\n"
             "  Slices wait_for at <=60s (--slice-ms/MCP_WAIT_SLICE_MS,\n"
             "  max 120000). Exit 0 matched, 124 timeout,\n"
             "  1 error/worker-died, 2 usage. Default -t 300. -q quiet.\n"
@@ -240,6 +249,45 @@ def _run_client(ctx, argv, payload, timeout=None, what="client"):
     return proc
 
 
+SUBCOMMANDS = ("exec", "read", "search", "git", "batch", "edit",
+               "write", "overwrite", "append", "patch", "image",
+               "tools", "repos", "wait", "bridge", "atomic-edit",
+               "attach", "code-search", "lsp")
+
+
+def _allowed_tools(host):
+    """Tool allowlist from connector.json beside client.py, or None."""
+    try:
+        path = os.path.join(os.path.dirname(
+            os.path.dirname(client_path(host))), "connector.json")
+        with open(path, encoding="utf-8") as fh:
+            tools = json.load(fh).get("tools")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if isinstance(tools, list) and tools and all(
+            isinstance(x, str) for x in tools):
+        return tools
+    return None
+
+
+def _unknown_tool_msg(host, cmd, tools=None):
+    candidates = list(SUBCOMMANDS) + list(ALIASES.values()) + list(
+        tools or sorted(CWD_TOOLS))
+    close = difflib.get_close_matches(cmd, candidates, n=3, cutoff=0.6)
+    msg = f"unknown tool/subcommand {cmd!r}"
+    if close:
+        msg += f"; closest: {', '.join(close)}"
+    return (msg + f"; run `{host} tools` for tool names, "
+            f"`{host} --help` for subcommands")
+
+
+def _maybe_local_cwd_hint(ctx):
+    hint = mcp_lib.local_path_hint(ctx.target.cwd or "")
+    if hint and not getattr(ctx, "_local_hint_shown", False):
+        ctx._local_hint_shown = True
+        print(f"[{ctx.label}] hint: {hint}", file=sys.stderr)
+
+
 def call(ctx, tool, args, timeout=None):
     """Return (structuredContent, content); ToolError on isError."""
     args = dict(args)
@@ -247,9 +295,18 @@ def call(ctx, tool, args, timeout=None):
         args["cwd"] = ctx.target.cwd
     if timeout is None:
         timeout = mcp_lib.cli_call_timeout(tool, args)
-    proc = _run_client(ctx, ["call-tool", "--name", tool,
-                             "--arguments-stdin"], json.dumps(args),
-                       timeout=timeout, what=tool)
+    try:
+        proc = _run_client(ctx, ["call-tool", "--name", tool,
+                                 "--arguments-stdin"], json.dumps(args),
+                           timeout=timeout, what=tool)
+    except TransportError as err:
+        # client.py's argparse dump for a non-allowlisted tool is
+        # noise; replace it with the friendly unknown-tool error.
+        if "ALLOWED_TOOLS" in err.text:
+            raise CliError(_unknown_tool_msg(
+                ctx.host, tool, _allowed_tools(ctx.host))) from None
+        _maybe_local_cwd_hint(ctx)
+        raise
     try:
         result = json.loads(proc.stdout)
     except ValueError:
@@ -260,6 +317,7 @@ def call(ctx, tool, args, timeout=None):
     if result.get("isError"):
         texts = [c.get("text", "") for c in result.get("content", [])
                  if isinstance(c, dict) and c.get("type") == "text"]
+        _maybe_local_cwd_hint(ctx)
         raise ToolError("\n".join(t for t in texts if t)
                         or f"{tool} error",
                         result.get("structuredContent"))
@@ -282,9 +340,13 @@ def batch_call(ctx, calls, fail_fast=False):
     argv = ["batch", "--calls-stdin"]
     if fail_fast:
         argv.append("--fail-fast")
-    proc = _run_client(ctx, argv, json.dumps(prepared),
-                       timeout=mcp_lib.cli_batch_timeout(prepared),
-                       what="batch")
+    try:
+        proc = _run_client(ctx, argv, json.dumps(prepared),
+                           timeout=mcp_lib.cli_batch_timeout(prepared),
+                           what="batch")
+    except TransportError:
+        _maybe_local_cwd_hint(ctx)
+        raise
     try:
         results = json.loads(proc.stdout)
     except ValueError:
@@ -553,9 +615,13 @@ def do_attach(ctx, rest):
         elif session_id is None and not tok.startswith("-"):
             session_id = tok
         else:
-            die("attach: <session> [--from N]")
+            die("attach: <32-hex session> [--from N]")
     if session_id is None:
-        die("attach: <session> [--from N]")
+        die("attach: <32-hex session> [--from N]")
+    if not re.fullmatch(r"[0-9a-fA-F]{32}", session_id):
+        die(f"attach: malformed session id {session_id!r}: expected "
+            "32 hex chars (the id from the exec resume line); this "
+            "is a format error, not an expired/unknown session")
     return read_to_end(ctx, Position(session_id, offset), new_capper(ctx))
 
 
@@ -744,10 +810,18 @@ def do_atomic_edit(ctx, rest):
 def do_code_search(ctx, rest):
     words = []
     args = {}
+    lines = None
     i = 0
     while i < len(rest):
         tok = rest[i]
-        if tok in ("-g", "--glob", "-n"):
+        if tok == "--lines" or tok.startswith("--lines="):
+            value = tok[8:] if "=" in tok else (
+                rest[i + 1] if i + 1 < len(rest) else None)
+            if value is None:
+                die("code-search: --lines needs a value")
+            lines = _int_flag("code-search --lines", value)
+            i += 1 if "=" in tok else 2
+        elif tok in ("-g", "--glob", "-n"):
             if i + 1 >= len(rest):
                 die(f"code-search: {tok} needs a value")
             if tok == "-n":
@@ -763,12 +837,13 @@ def do_code_search(ctx, rest):
             break
         elif tok.startswith("-") and tok != "-":
             die(f"code-search: unknown flag {tok!r} "
-                "([-g GLOB] [-n N]; -- before words starting with -)")
+                "([-g GLOB] [-n N] [--lines N]; -- before words "
+                "starting with -)")
         else:
             words.append(tok)
             i += 1
     if not words:
-        die("code-search: <words...> [-g GLOB] [-n N]")
+        die("code-search: <words...> [-g GLOB] [-n N] [--lines N]")
     args["query"] = " ".join(words)
     sc, _ = call(ctx, "code_search", args)
     results = sc.get("results") or []
@@ -781,9 +856,20 @@ def do_code_search(ctx, rest):
             head += f" {hit['symbol']}"
         print(head)
         if hit.get("snippet"):
-            print(hit["snippet"])
+            snippet = hit["snippet"]
+            if lines is not None:
+                body = snippet.splitlines()
+                if len(body) > lines:
+                    snippet = "\n".join(body[:lines]) + (
+                        f"\n[... {len(body) - lines} more lines; "
+                        f"--lines {len(body)} to show all]")
+            print(snippet)
         print()
     if not results:
+        where = ctx.target.cwd or mcp_lib.HOST_HOME
+        print(f"no matches for {args['query']!r} in {where}",
+              file=sys.stderr)
+        _maybe_local_cwd_hint(ctx)
         if sc.get("hint"):
             print(f"code-search: {sc['hint']}", file=sys.stderr)
         return 1
@@ -946,7 +1032,17 @@ def do_lsp(ctx, rest):
             args["symbol"] = pos[1]
         elif "column" not in args:
             die(f"lsp {sub}: <path:line> <symbol> (or pass --col N / path:line:col)")
-        sc, _ = call(ctx, "lsp_navigate", args)
+        try:
+            sc, _ = call(ctx, "lsp_navigate", args)
+        except ToolError as err:
+            if "language server rejected" in err.text:
+                raise ToolError(
+                    err.text + "\nhint: check the symbol is on that "
+                    "line (the definition line, not a comment or a "
+                    f"call site above/below); use `{ctx.host} lsp "
+                    "find <query>` to locate it first",
+                    err.sc) from None
+            raise
         if sub == "hover":
             if sc.get("hover"):
                 print(sc["hover"])
@@ -1356,6 +1452,9 @@ def main(argv):
         if rest:
             die("tools: no args")
         return do_tools(ctx)
+    tools = _allowed_tools(host)
+    if tools is not None and cmd not in tools:
+        die(_unknown_tool_msg(host, cmd, tools))
     if len(rest) > 1:
         die(f"{cmd}: one JSON argument (or - for stdin)")
     raw = sys.stdin.read() if rest == ["-"] else (rest[0] if rest else "{}")

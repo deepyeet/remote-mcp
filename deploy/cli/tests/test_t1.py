@@ -223,14 +223,19 @@ class TestWaitBridge(T0aBase):
 
 class TestBridgeUsageStatusRun(T0aBase):
     def test_usage_oneline_single_tagged_line(self):
+        # CLI always asks --json (so it can re-parse raw on failure)
+        # and renders the one-liner itself.
+        payload = json.dumps({"parse_ok": True, "groups": [{
+            "name": "Gemini Models", "buckets": [{
+                "window": "5h", "label": "Five Hour Limit Remaining",
+                "remaining_pct": 92, "reset_time": None}]}]})
         code, out, err, fake = self.run_main(
-            ["vm", "bridge", "usage"],
-            [exec_result("agy usage: Gemini 5h 92% left\n")])
+            ["vm", "bridge", "usage"], [exec_result(payload + "\n")])
         self.assertEqual(code, 0)
         self.assertEqual(
-            out, "[juju-vm] agy usage: Gemini 5h 92% left\n")
+            out, "[juju-vm] agy usage: Gemini 5h 92%\n")
         cmd = json.loads(fake.calls[0]["input"])["cmd"]
-        self.assertTrue(cmd.endswith("agy_bridge.py usage --oneline"),
+        self.assertTrue(cmd.endswith("agy_bridge.py usage --json"),
                         cmd)
 
     def test_usage_json_and_fresh_passthrough(self):
@@ -306,7 +311,10 @@ class TestBridgeUsageStatusRun(T0aBase):
     def test_help_lists_wait_and_bridge(self):
         code, out, err, fake = self.run_main(["vm", "--help"])
         self.assertEqual(code, 0)
-        self.assertIn("wait unit|port|file|bridge", out)
+        self.assertIn("wait unit <name>", out)
+        self.assertIn("wait port <int>", out)
+        self.assertIn("wait file <path> <regex>", out)
+        self.assertIn("wait bridge <name> --turn <8hex>", out)
         self.assertIn("bridge usage", out)
         code, out, err, fake = self.run_main(["vm", "wait", "--help"])
         self.assertEqual(code, 0)

@@ -56,6 +56,8 @@ class TestCodeSearchCli(T0aBase):
         code, out, err, fake = self.run_main(
             ["vm", "code-search", "zzzz"], [fake_result(empty)])
         self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertIn("no matches for 'zzzz' in /home/muse", err)
         self.assertIn("use search", err)
 
     def test_usage_errors_never_call_client(self):

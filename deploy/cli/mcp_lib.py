@@ -16,6 +16,23 @@ from dataclasses import dataclass, field
 HOSTS = {"vm": "custom.juju_vm_mcp", "pi": "custom.pi_muse"}
 HOST_LABEL = {"vm": "juju-vm", "pi": "pi"}
 HOST_HOME = "/home/muse"
+# The Muse VM's home. A /home/hatch/... path reaching the CLI almost
+# always means ~ expanded locally before the CLI saw it; it does not
+# exist on the remote host (remote home is HOST_HOME).
+LOCAL_HOME = "/home/hatch"
+
+
+def local_path_hint(path):
+    """Hint detail if path is under the local home, else None."""
+    if path and (path == LOCAL_HOME
+                 or path.startswith(LOCAL_HOME + "/")):
+        return (f"{path} is under the local home {LOCAL_HOME} "
+                f"(~ expanded locally); paths resolve on the remote "
+                f"host (remote home {HOST_HOME}) -- use @repo or "
+                f"{HOST_HOME}/...")
+    return None
+
+
 # Exact server tools accepting cwd (internal/host/runtime.go).
 CWD_TOOLS = frozenset({
     "exec_command", "read", "write_file", "apply_patch", "move_path",

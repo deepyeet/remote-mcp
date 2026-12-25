@@ -396,7 +396,7 @@ class TestExecStream(StreamBase):
 class TestAttach(StreamBase):
     def test_attach_exit_code(self):
         code, out, err, server = self.run_cli(
-            ["vm", "attach", "sid"], script(
+            ["vm", "attach", "0123456789abcdef0123456789abcdef"], script(
                 result("a", running=True), result("b", 1, exit_code=7)))
         self.assertEqual((code, out), (7, "ab"))
         self.assertIn("[exit 7]", err)
@@ -404,15 +404,15 @@ class TestAttach(StreamBase):
             [p["since_offset"] for p in server.of("write_stdin")], [0, 1])
         self.assertEqual(server.of("write_stdin")[0]["coalesce_ms"], 2000)
 
-        for argv in (["vm", "attach", "sid", "--from", "5"],
-                     ["vm", "attach", "--from=5", "sid"]):
+        for argv in (["vm", "attach", "0123456789abcdef0123456789abcdef", "--from", "5"],
+                     ["vm", "attach", "--from=5", "0123456789abcdef0123456789abcdef"]):
             code, out, _, server = self.run_cli(
                 argv, script(result("tail", 5)))
             self.assertEqual((code, out), (0, "tail"))
             self.assertEqual(server.of("write_stdin")[0]["since_offset"], 5)
 
         code, _, _, _ = self.run_cli(
-            ["vm", "attach", "sid"], script(result("", exit_code=-1)))
+            ["vm", "attach", "0123456789abcdef0123456789abcdef"], script(result("", exit_code=-1)))
         self.assertEqual(code, 1)
 
     def test_attach_unknown_session(self):
@@ -420,16 +420,16 @@ class TestAttach(StreamBase):
             "type": "text", "text": "unknown session for this principal"}],
             is_error=True)
         code, _, err, _ = self.run_cli(
-            ["vm", "attach", "gone"], script(unknown))
+            ["vm", "attach", "f"*32], script(unknown))
         self.assertEqual(code, 1)
-        self.assertIn("unknown session gone on juju-vm: it expired "
+        self.assertIn("unknown session " + "f"*32 + " on juju-vm: it expired "
                       "(30 minutes after exit) or the server restarted", err)
 
     def test_attach_lost_connection_and_usage(self):
         code, _, err, _ = self.run_cli(
-            ["vm", "attach", "sid", "--from", "9"], script(*[DEAD] * 5))
+            ["vm", "attach", "0123456789abcdef0123456789abcdef", "--from", "9"], script(*[DEAD] * 5))
         self.assertEqual(code, 1)
-        self.assertIn("resume: vm attach sid --from 9]", err)
+        self.assertIn("resume: vm attach 0123456789abcdef0123456789abcdef --from 9]", err)
         for argv in (["vm", "attach"], ["vm", "attach", "a", "b"],
                      ["vm", "attach", "a", "--from", "-1"]):
             with self.assertRaises(mcp.CliError):
