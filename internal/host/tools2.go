@@ -584,19 +584,27 @@ const fileInfoHashBudget = 64 << 20
 
 // addFileInfoSHA256 hashes one entry in place when sha256 was
 // requested, returning the remaining per-call budget. Only regular
-// files are hashed, through openRegular + fileSHA256; a symlink, a
-// directory and a special file (FIFO, device, socket) are never
+// files are hashed, through openRegular + fileSHA256Limit; a symlink,
+// a directory and a special file (FIFO, device, socket) are never
 // opened, so a FIFO cannot block the call. Anything not hashed gets
 // sha256_skipped with the reason: symlink, directory, special, too
 // large (over 16 MiB), budget (over the remaining 64 MiB), missing,
 // or error (with sha256_error carrying the OS error). The budget is
-// spent in path order, so earlier paths win; a file skipped for
-// budget does not spend, and a later smaller file that still fits is
-// hashed. Sizes are taken from the opened descriptor; a file that
-// changes while hashing yields a torn hash of no single version
-// (accepted, as with read: an atomic_edit expected_sha256 mismatch
-// then fails safe), and growth past a cap mid-hash is reported as
-// too large rather than returning a partial hash.
+// spent in path order, so earlier paths win. Stat sizes are only a
+// fast-path pre-check: a file they already rule out is skipped
+// without spending, so a later smaller file that still fits is
+// hashed. The charge itself is the bytes actually read, and the
+// reader is limited to min(hashLimit, remaining budget)+1, so a file
+// that grows between stat and hash — or a size-0 proc-style regular
+// file that yields content — cannot read past the per-call bound
+// while charged ~0 (REVIEW-F2 M-1). Such an attempted hash spends
+// the budget it consumed (capped at what remained), including on
+// overflow or error. A file that changes while hashing yields a
+// torn hash of no single version (accepted, as with read: an
+// atomic_edit expected_sha256 mismatch then fails safe), and growth
+// past a cap mid-hash is reported as too large, or as budget when
+// the remaining budget is the tighter cap, rather than returning a
+// partial hash.
 func addFileInfoSHA256(entry map[string]any, path string, linfo os.FileInfo, lerr error, budget int64) int64 {
 	skip := func(reason string) int64 {
 		entry["sha256_skipped"] = reason
@@ -650,15 +658,32 @@ func addFileInfoSHA256(entry map[string]any, path string, linfo os.FileInfo, ler
 	if info.Size() > budget {
 		return skip("budget")
 	}
-	budget -= info.Size()
-	sum, ok, err := fileSHA256(f)
+	// Charge bytes actually read, not info.Size(): the stat size can
+	// understate the content (growth after stat, size-0 proc files),
+	// so the reader itself is capped at the remaining budget.
+	limit := budget
+	if limit > hashLimit {
+		limit = hashLimit
+	}
+	sum, n, ok, err := fileSHA256Limit(f, limit)
+	if n > budget {
+		n = budget // the +1 overflow probe is not charged past empty
+	}
+	budget -= n
 	if err != nil {
 		entry["sha256_error"] = err.Error()
 		entry["sha256_skipped"] = "error"
 		return budget
 	}
 	if !ok {
-		entry["sha256_skipped"] = "too large"
+		// Overflow of the tighter cap: budget when it is below the
+		// per-file limit, too large otherwise (per-file precedence,
+		// as in the stat pre-checks above).
+		if limit < hashLimit {
+			entry["sha256_skipped"] = "budget"
+		} else {
+			entry["sha256_skipped"] = "too large"
+		}
 		return budget
 	}
 	entry["sha256"] = sum

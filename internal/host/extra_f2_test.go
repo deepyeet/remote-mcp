@@ -543,3 +543,86 @@ func TestFileInfoSHA256LimitsAndBudget(t *testing.T) {
 		t.Fatalf("later fitting file not hashed: %v", entries[5])
 	}
 }
+
+// REVIEW-F2 M-1: the per-call hash budget is charged bytes actually
+// read, with the reader limited to the remaining budget — not the
+// stat size, which a growing file or a size-0 proc-style file can
+// understate to ~0 while yielding up to the 16 MiB per-file cap.
+func TestFileInfoSHA256BudgetChargesBytesRead(t *testing.T) {
+	dir := t.TempDir()
+
+	// Growing: the stat snapshot says 5 bytes, the file holds 100 by
+	// the time the hash reader runs. A 10-byte remaining budget must
+	// stop the read at 11 (budget + overflow probe), report not-ok
+	// with no partial hash, and an exact-fit limit must hash all 100.
+	growing := filepath.Join(dir, "growing")
+	if err := os.WriteFile(growing, []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Open(growing)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil || info.Size() != 5 {
+		t.Fatalf("pre-growth stat: size=%v err=%v", info, err)
+	}
+	content := []byte(strings.Repeat("x", 100))
+	if err := os.WriteFile(growing, content, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sum, n, ok, err := fileSHA256Limit(f, 10)
+	if err != nil || ok || sum != "" || n != 11 {
+		t.Fatalf("growing over budget: sum=%q n=%d ok=%v err=%v, want n=11 not-ok", sum, n, ok, err)
+	}
+	sum, n, ok, err = fileSHA256Limit(f, 100)
+	want := sha256.Sum256(content)
+	if err != nil || !ok || n != 100 || sum != hex.EncodeToString(want[:]) {
+		t.Fatalf("growing exact fit: sum=%q n=%d ok=%v err=%v", sum, n, ok, err)
+	}
+
+	// Size-0: /proc/version stats as a 0-byte regular file but yields
+	// content. Charged by stat it would cost 0 and hash regardless of
+	// budget; charged by bytes read, a budget one short skips as
+	// "budget" having spent what it consumed, and a fitting budget
+	// is debited the full content length.
+	proc := "/proc/version"
+	linfo, err := os.Lstat(proc)
+	if err != nil || !linfo.Mode().IsRegular() || linfo.Size() != 0 {
+		t.Skipf("no size-0 proc file here: linfo=%v err=%v", linfo, err)
+	}
+	procContent, err := os.ReadFile(proc)
+	if err != nil || len(procContent) < 2 {
+		t.Skipf("proc content unusable: len=%d err=%v", len(procContent), err)
+	}
+	entry := map[string]any{}
+	remaining := addFileInfoSHA256(entry, proc, linfo, nil, int64(len(procContent)-1))
+	if entry["sha256_skipped"] != "budget" || remaining != 0 {
+		t.Fatalf("size-0 over budget: entry=%v remaining=%d, want budget/0", entry, remaining)
+	}
+	if _, hashed := entry["sha256"]; hashed {
+		t.Fatalf("size-0 over budget hashed anyway: %v", entry)
+	}
+	entry = map[string]any{}
+	remaining = addFileInfoSHA256(entry, proc, linfo, nil, int64(len(procContent)+7))
+	procSum := sha256.Sum256(procContent)
+	if entry["sha256"] != hex.EncodeToString(procSum[:]) || remaining != 7 {
+		t.Fatalf("size-0 charged by bytes: entry=%v remaining=%d, want hash/7", entry, remaining)
+	}
+
+	// An empty file still hashes on a zero budget and spends nothing.
+	empty := filepath.Join(dir, "empty")
+	if err := os.WriteFile(empty, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	linfo, err = os.Lstat(empty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry = map[string]any{}
+	remaining = addFileInfoSHA256(entry, empty, linfo, nil, 0)
+	emptySum := sha256.Sum256(nil)
+	if entry["sha256"] != hex.EncodeToString(emptySum[:]) || remaining != 0 {
+		t.Fatalf("empty on zero budget: entry=%v remaining=%d", entry, remaining)
+	}
+}
