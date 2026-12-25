@@ -460,6 +460,43 @@ class TestExecStream(StreamBase):
         self.assertEqual(err, "[running; resume: vm attach sid]\n"
                               "[running; resume: vm attach sid --from 3]\n")
 
+    def test_interrupt_in_first_chunk_resumes_at_its_start(self):
+        """The resume line may repeat output but must not skip any."""
+        first = result("abc", 7, running=True, dropped_bytes=7)
+        for argv, printer in (
+                (["vm", "x", "make"], "mcp.print_output"),
+                (["vm", "--cap", "50", "x", "make"],
+                 "mcp_shortcuts.Capper.feed")):
+            owner, name = printer.rsplit(".", 1)
+            owner = mcp if owner == "mcp" else mcp_shortcuts.Capper
+            with self.subTest(argv), mock.patch.object(
+                    owner, name, side_effect=mcp.Terminated):
+                code, _, err, server = self.run_cli(argv, script(first))
+            self.assertEqual(code, 143)
+            self.assertIn("resume: vm attach sid --from 7]", err)
+            self.assertEqual(len(server.calls), 1)
+
+    def test_sigterm_while_the_first_chunk_is_blocked(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            stub = Path(tmp) / "client.py"
+            stub.write_text(
+                "import json, sys\n"
+                "json.load(sys.stdin)\n"
+                "print(json.dumps(" + repr(result("x" * 250000, running=True))
+                + "))\n")
+            proc = subprocess.Popen(
+                [sys.executable, mcp.__file__, "vm", "x", "make"],
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                env={**os.environ, "MCP_CLI_CLIENT_PY": str(stub)})
+            self.addCleanup(proc.kill)
+            # More than a pipe holds, so the print blocks until we read on.
+            self.assertEqual(os.read(proc.stdout.fileno(), 3), b"xxx")
+            proc.send_signal(signal.SIGTERM)
+            _, err = proc.communicate(timeout=20)
+        self.assertEqual(proc.returncode, 143)
+        self.assertTrue(err.endswith("resume: vm attach sid --from 0]\n"),
+                        err)
+
     def test_no_duplicate_or_missing_output(self):
         for seed in range(200):
             rng = random.Random(seed)

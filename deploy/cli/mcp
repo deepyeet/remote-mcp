@@ -441,7 +441,7 @@ def do_exec(ctx, rest):
         return interrupt_status(err)
     if "next_offset" not in sc:  # server without output offsets
         return drain_without_offsets(ctx, sc, capper)
-    pos = Position(sc["session_id"], sc["next_offset"])
+    pos = Position(sc["session_id"], sc["offset"])
     if sc.get("running"):
         resume_line(ctx, pos.session_id)
     return read_to_end(ctx, pos, capper, sc)
@@ -530,6 +530,15 @@ def print_output(sc, capper):
     else:
         sys.stdout.write(out)
         sys.stdout.flush()
+
+
+def show_result(sc, pos, capper):
+    """Print one result, then move pos past it. In that order, an interrupt
+    in between makes the resume line repeat output, never skip it."""
+    print_output(sc, capper)
+    if sc.get("dropped_bytes"):
+        print(f"[dropped_bytes={sc['dropped_bytes']}]", file=sys.stderr)
+    pos.offset = sc.get("next_offset", pos.offset)
 
 
 def exit_status(sc):
@@ -636,10 +645,7 @@ def follow(ctx, pos, capper):
                   f"{HOST_LABEL[ctx.host]}: it expired (30 minutes after "
                   "exit) or the server restarted", file=sys.stderr)
             return None
-        print_output(sc, capper)
-        if sc.get("dropped_bytes"):
-            print(f"[dropped_bytes={sc['dropped_bytes']}]", file=sys.stderr)
-        pos.offset = sc.get("next_offset", pos.offset)
+        show_result(sc, pos, capper)
         if not sc.get("running") and not sc.get("has_more_output"):
             return sc
         if capper is None and sc.get("output"):
@@ -653,10 +659,7 @@ def read_to_end(ctx, pos, capper, first=None):
     exit status. Ctrl-C leaves the remote command running."""
     try:
         if first is not None:
-            print_output(first, capper)
-            if first.get("dropped_bytes"):
-                print(f"[dropped_bytes={first['dropped_bytes']}]",
-                      file=sys.stderr)
+            show_result(first, pos, capper)
         if (first is None or first.get("running")
                 or first.get("has_more_output")):
             first = follow(ctx, pos, capper)
