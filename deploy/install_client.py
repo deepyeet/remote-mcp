@@ -10,6 +10,11 @@ Writes DIR/bin/client.py (0755) and DIR/connector.json (0644),
 atomically, showing a diff first. Symlinked destinations refused.
 The same client serves every instance; connector.json carries the
 per-instance provider, endpoint and tool allowlist (R2).
+Before replacing either file, the previous pair is copied to
+bin/client.py.prev and connector.json.prev (whenever anything
+changes and the old file exists), so rollback restores both files
+together: an old client.py with a new connector.json, or the
+reverse, can disable the whole connector.
 
 Upgrade/rollback: a running daemon holds the old client code,
 allowlist and MCP_KEEPALIVE setting in memory, so install stops it
@@ -126,6 +131,20 @@ def install(dest, provider, endpoint, tools=None, dry_run=False,
             fromfile=str(path), tofile=f"{path} (new)"))
     if changed:
         _stop_daemon(provider, dry_run=dry_run, out=out)
+        # Snapshot the previous pair BEFORE replacing either file,
+        # including an unchanged member: rollback must restore
+        # client.py and connector.json together, never one new
+        # file beside one old file. A .prev write failure aborts
+        # the install with both live files untouched.
+        for path, _data, mode in plan:
+            if not path.exists():
+                continue
+            prev = path.with_name(path.name + ".prev")
+            _refuse_symlink(prev)
+            print(f"{'would keep' if dry_run else 'keep'} "
+                  f"{prev}", file=out)
+            if not dry_run:
+                _atomic_write(prev, path.read_bytes(), mode)
     if not dry_run:
         for path, data, mode in plan:
             if path in changed:

@@ -20,6 +20,8 @@
          [-- FILE]|show <ref> [--stat]|blame <file[:a-b]>]
                           structured git (aliases: g s|l|d).
   vm batch [--json] [--fail-fast]   via client.py (stdin DSL/JSON).
+  Concurrent vm commands may overlap (daemon lanes); their order is
+  not guaranteed. Use one batch when order matters.
   vm edit path 'old' 'new' [n] | edit path [n] with OLD/NEW stdin markers
   vm write|overwrite path [mode] <<'MCP_EOF'   write create-only / overwrite
   vm append path <<'MCP_EOF'            append (blind retry duplicates)
@@ -98,7 +100,9 @@ SUBHELP = {
          "[ref] [-- FILE] | git show <ref> [--stat] | git blame <file[:a-b]>",
     "b": "batch [--json] [--fail-fast] < stdin\n"
          "  DSL: one `tool {json}` per line (# comments), or a JSON array\n"
-         "  of {\"name\":...,\"arguments\":{...}}. Runs via client.py batch.",
+         "  of {\"name\":...,\"arguments\":{...}}. Runs via client.py batch.\n"
+         "  Concurrent vm commands may overlap; order between separate\n"
+         "  calls is not guaranteed -- use one batch when it matters.",
     "e": "edit path 'old' 'new' [n] | e path [n] with @@@OLD@@@/@@@NEW@@@ stdin",
     "w": "write path [mode] < stdin (create-only); overwrite/append likewise",
     "p": "patch [cwd] < patch (*** Begin Patch ...)",
