@@ -573,7 +573,7 @@ def _fake_image_root(tmp_path: Path) -> Path:
     for lang in registry.TRAINEDDATA_LANGS:
         (tessdata / f"{lang}.traineddata").write_bytes(b"x")
     (root / "usr/bin").mkdir(parents=True)
-    for binary in ("tesseract", "qpdf", "pdftotext", "pngquant", "unpaper"):
+    for binary in ("tesseract", "qpdf", "pdftotext", "pngquant"):
         path = root / "usr/bin" / binary
         path.write_text("#!/bin/sh\n")
         path.chmod(0o755)

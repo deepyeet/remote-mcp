@@ -49,7 +49,9 @@ COPY deploy/doc-worker/models/MANIFEST.sha256 \
      deploy/doc-worker/models/fetch_models.py \
      /opt/remote-mcp/deploy/doc-worker/models/
 
-# Native packages: exact bookworm versions. Tesseract + traineddata
+# Native packages: exact bookworm versions. unpaper is omitted:
+# Debian unpaper depends on libavcodec59, which pulls GPL
+# libx264/libx265 encoders (no-x265 rule, U2.1b SBOM audit). Tesseract + traineddata
 # come from manifest-verified .debs (hash-to-file binding), not apt
 # resolution, so the traineddata copyright gate has a pinned input.
 RUN set -eux; \

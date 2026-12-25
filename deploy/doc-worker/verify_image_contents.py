@@ -185,7 +185,7 @@ def verify(
     # non-executable file would advertise an engine that cannot run;
     # registry.probe_capabilities additionally version-checks them at
     # runtime and gates ocrmypdf on ghostscript actually running).
-    for binary in ("tesseract", "qpdf", "pdftotext", "pngquant", "unpaper"):
+    for binary in ("tesseract", "qpdf", "pdftotext", "pngquant"):
         path = root / "usr/bin" / binary
         if not path.is_file() or not os.access(path, os.X_OK):
             problems.append(f"{binary} binary missing or not executable")
@@ -211,6 +211,14 @@ def verify(
     packages = root / "usr/share/doc/remote-mcp-doc-worker/packages.txt"
     if not packages.is_file() or packages.stat().st_size == 0:
         problems.append("dpkg package inventory missing")
+    else:
+        # SBOM audit (U2.1b): no GPL video encoders, no ImageMagick.
+        for line in packages.read_text().splitlines():
+            name = line.split(" ", 1)[0]
+            if name.startswith(("libx264", "libx265")) or name in (
+                "imagemagick", "imagemagick-6.q16", "libmagickcore-6.q16-6",
+            ):
+                problems.append(f"forbidden dpkg package ships: {name}")
 
     return problems
 
