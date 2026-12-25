@@ -38,7 +38,7 @@ from dataclasses import dataclass
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mcp_lib
-from mcp_lib import CliError, CWD_TOOLS, HOSTS, HOST_LABEL
+from mcp_lib import CliError, CWD_TOOLS, HOSTS, HOST_LABEL, ToolError
 
 try:
     import mcp_shortcuts
@@ -73,12 +73,6 @@ SUBHELP = {
     "tools": "tools  list remote tool names",
 }
 
-
-class ToolError(Exception):
-    def __init__(self, text, sc=None):
-        super().__init__(text)
-        self.text = text
-        self.sc = sc or {}
 
 
 @dataclass
@@ -214,9 +208,9 @@ def do_exec(ctx, rest):
         args["env"] = ctx.target.env
     if ctx.timeout:
         args["timeout_seconds"] = ctx.timeout
-    sc, _ = call(ctx, "exec_command", args)
     capper = (mcp_shortcuts.Capper(ctx) if ctx.cap and mcp_shortcuts
               else None)
+    sc, _ = call(ctx, "exec_command", args)
     wire_cap = mcp_shortcuts.WIRE_CAP if mcp_shortcuts else 0
     while True:
         out = sc.get("output", "")
@@ -246,21 +240,6 @@ def do_exec(ctx, rest):
     return code if 0 < code < 256 else (1 if code else 0)
 
 
-def do_read_baseline(ctx, rest):
-    if not rest:
-        die("r: path required")
-    args = {"paths": rest}
-    if len(rest) == 2 and re.fullmatch(r"\d+-\d*|\d*-\d+", rest[1]):
-        a, _, b = rest[1].partition("-")
-        args = {"paths": [rest[0]]}
-        if a:
-            args["start_line"] = int(a)
-        if b:
-            args["end_line"] = int(b)
-    sc, _ = call(ctx, "read", args)
-    return render_read_entries(ctx, sc.get("entries", []),
-                               start=args.get("start_line", 1))
-
 
 def render_read_entries(ctx, entries, start=1, line_numbers=False,
                         headers=None):
@@ -279,6 +258,8 @@ def render_read_entries(ctx, entries, start=1, line_numbers=False,
             content = e["content"]
             if line_numbers:
                 first = e.get("start_line") or start
+                if not first:
+                    first = None
                 lines = content.split("\n")
                 if lines and lines[-1] == "":
                     lines.pop()
@@ -299,21 +280,6 @@ def render_read_entries(ctx, entries, start=1, line_numbers=False,
             status = status or 3
     return status
 
-
-def do_search_baseline(ctx, rest):
-    if not rest or len(rest) > 2:
-        die("s: pattern [path]")
-    args = {"pattern": rest[0]}
-    if len(rest) > 1:
-        args["path"] = rest[1]
-    sc, _ = call(ctx, "search", args)
-    matches = sc.get("matches", [])
-    for m in matches:
-        print(f"{m.get('path')}:{m.get('line')}:{m.get('text', '')}")
-    if sc.get("truncated"):
-        print("[truncated]", file=sys.stderr)
-        return 3
-    return 0 if matches else 1
 
 
 def parse_count(s):
@@ -623,22 +589,16 @@ def main(argv):
     ctx = Ctx(target=target, data=data, **opts)
     if cmd == "x":
         return do_exec(ctx, rest)
+    if cmd in ("r", "s", "g", "b") and mcp_shortcuts is None:
+        die(f"{cmd}: mcp_shortcuts.py not installed beside mcp")
     if cmd == "r":
-        if mcp_shortcuts is not None:
-            return mcp_shortcuts.do_read(ctx, rest, call, batch_call,
-                                         render_read_entries)
-        return do_read_baseline(ctx, rest)
+        return mcp_shortcuts.do_read(ctx, rest, call, batch_call,
+                                     render_read_entries)
     if cmd == "s":
-        if mcp_shortcuts is not None:
-            return mcp_shortcuts.do_search(ctx, rest, call)
-        return do_search_baseline(ctx, rest)
+        return mcp_shortcuts.do_search(ctx, rest, call)
     if cmd == "g":
-        if mcp_shortcuts is None:
-            die("g: mcp_shortcuts.py not installed beside mcp")
         return mcp_shortcuts.do_git(ctx, rest, call)
     if cmd == "b":
-        if mcp_shortcuts is None:
-            die("b: mcp_shortcuts.py not installed beside mcp")
         return mcp_shortcuts.do_batch(ctx, rest, batch_call)
     if cmd == "e":
         return do_edit(ctx, rest)
