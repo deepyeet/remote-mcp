@@ -87,6 +87,13 @@ class TestWaitKinds(T0aBase):
         self.assertEqual(code, 0)
         self.assertEqual(wait_args(fake)["file_pattern"], "-error-")
 
+    def test_global_timeout_honored_by_wait(self):
+        code, out, err, fake = self.run_main(
+            ["vm", "--timeout", "12", "wait", "port", "8080"],
+            [fake_result({"matched": True, "elapsed_ms": 5})])
+        self.assertEqual(code, 0)
+        self.assertEqual(wait_args(fake)["timeout_ms"], 12000)
+
     def test_quiet_suppresses_matched_line(self):
         code, out, err, fake = self.run_main(
             ["vm", "-q", "wait", "port", "22"],
@@ -158,6 +165,37 @@ class TestWaitBridge(T0aBase):
         self.assertEqual(code, 0)
         self.assertIn("turn 0123abcd: done", out)
         self.assertEqual(len(fake.calls), 1)
+
+    def test_bridge_error_and_timeout_return_nonzero(self):
+        code, out, err, fake = self.run_main(
+            ["vm", "wait", "bridge", "s", "--turn", "0123abcd"],
+            [status_result("error")])
+        self.assertEqual(code, 1)
+        self.assertIn(": error", err)
+        code, out, err, fake = self.run_main(
+            ["vm", "wait", "bridge", "s", "--turn", "0123abcd"],
+            [status_result("timeout")])
+        self.assertEqual(code, 124)
+        self.assertIn(": timeout", err)
+        # Also when wait_for itself matches a terminal error/timeout line:
+        err_line = json.dumps({"turn_id": "0123abcd", "event": "error"},
+                              separators=(",", ":"))
+        code, out, err, fake = self.run_main(
+            ["vm", "wait", "bridge", "s", "--turn", "0123abcd"],
+            [status_result("running"),
+             fake_result({"matched": True, "line": err_line,
+                          "elapsed_ms": 5})])
+        self.assertEqual(code, 1)
+        self.assertIn(": error", err)
+        to_line = json.dumps({"turn_id": "0123abcd", "event": "timeout"},
+                             separators=(",", ":"))
+        code, out, err, fake = self.run_main(
+            ["vm", "wait", "bridge", "s", "--turn", "0123abcd"],
+            [status_result("running"),
+             fake_result({"matched": True, "line": to_line,
+                          "elapsed_ms": 5})])
+        self.assertEqual(code, 124)
+        self.assertIn(": timeout", err)
 
     def test_worker_dies_between_slices(self):
         code, out, err, fake = self.run_main(

@@ -282,14 +282,17 @@ def render_read_entries(ctx, entries, start=1, line_numbers=False,
         if "content" in e:
             content = e["content"]
             if line_numbers:
-                first = e.get("start_line") or start
-                if not first:
-                    first = None
+                first = e.get("start_line")
+                if first is None:
+                    first = start
                 lines = content.split("\n")
                 if lines and lines[-1] == "":
                     lines.pop()
                 for off, line in enumerate(lines):
-                    print(f"{first + off}\t{line}")
+                    if first is None:
+                        print(line)
+                    else:
+                        print(f"{first + off}\t{line}")
             else:
                 sys.stdout.write(content)
                 if content and not content.endswith("\n"):
@@ -509,9 +512,11 @@ def do_repos(ctx, rest):
                           file=sys.stderr)
                     continue
                 for sub in entry.get("entries", []):
+                    if sub.get("directory") is False:
+                        continue
                     name = sub.get("name") or os.path.basename(
                         sub.get("path", ""))
-                    if name:
+                    if name and not name.startswith("."):
                         paths.append(f"{entry['path']}/{name}")
         merged, added, skipped = mcp_lib.sync_entries(repos, paths)
         hentry["repos"] = merged
@@ -605,8 +610,10 @@ def parse_global(argv):
 
 def main(argv):
     host, at_repo, cwd_arg, opts, cmd, rest = parse_global(argv)
-    if cmd in KNOWN and len(rest) == 1 and rest[0] in (
-            "-h", "--help", "help"):
+    if cmd in KNOWN and (
+            (len(rest) == 1 and rest[0] in ("-h", "--help", "help"))
+            or (cmd != "x" and rest and "--" not in rest
+                and rest[-1] in ("-h", "--help"))):
         print(SUBHELP.get(cmd) or __doc__)
         return 0
     data = mcp_lib.load_repos()

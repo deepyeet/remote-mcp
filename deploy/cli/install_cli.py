@@ -7,13 +7,17 @@ not run during Wave A). Refuses symlink dest/targets and read-only
 dest dirs before touching anything; installs via temp+rename.
 """
 import argparse
+import difflib
 import hashlib
 import os
+import re
+import secrets
 import sys
 
 SRC = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_DESKGW = ("$HOME/workspace/custom-connectors/"
                   "custom.deskgw/bin/deskgw.py")
+_UNSAFE_SHELL = re.compile(r'[\x00\r\n`"\';|&<>]|\$\(')
 
 
 def shim(host, mcp_name):
@@ -23,9 +27,12 @@ def shim(host, mcp_name):
 
 
 def desk_shim(deskgw_py):
+    if not deskgw_py or _UNSAFE_SHELL.search(deskgw_py):
+        raise SystemExit(
+            f"install_cli: unsafe characters in --deskgw-py: {deskgw_py!r}")
     return ("#!/bin/sh\n"
             "# desk wraps deskgw.py. Override with $DESKGW_PY.\n"
-            f'DESKGW_PY=${{DESKGW_PY:-"{deskgw_py}"}}\n'
+            f'DESKGW_PY="${{DESKGW_PY:-{deskgw_py}}}"\n'
             'if [ ! -f "$DESKGW_PY" ]; then\n'
             '  echo "desk: deskgw.py not found at $DESKGW_PY '
             '(set DESKGW_PY)" >&2\n'
@@ -87,10 +94,15 @@ def check_dest(dest, items, dry_run):
         if os.path.islink(target):
             raise SystemExit(
                 f"install_cli: target {target} is a symlink; refused")
+        prev = f"{target}.prev"
+        if os.path.islink(prev):
+            raise SystemExit(
+                f"install_cli: backup target {prev} is a symlink; refused")
 
 
 def describe(dest, items):
     lines = []
+    diffs = []
     for name, content, mode in items:
         target = os.path.join(dest, name)
         digest = hashlib.sha256(content).hexdigest()[:12]
@@ -98,11 +110,18 @@ def describe(dest, items):
             state = "new"
         else:
             with open(target, "rb") as fh:
-                state = ("unchanged" if fh.read() == content
-                         else "changed")
+                old = fh.read()
+            state = "unchanged" if old == content else "changed"
+            if state == "changed":
+                diff = list(difflib.unified_diff(
+                    old.decode(errors="replace").splitlines(keepends=True),
+                    content.decode(errors="replace").splitlines(keepends=True),
+                    fromfile=target, tofile=f"{target} (new)"))
+                if diff:
+                    diffs.append("".join(diff))
         lines.append(f"{state:9s} {target} ({len(content)} bytes, "
                      f"mode {oct(mode)}, sha256:{digest})")
-    return lines
+    return lines, diffs
 
 
 def install(dest, items, backup):
@@ -112,13 +131,20 @@ def install(dest, items, backup):
             with open(target, "rb") as fh:
                 old = fh.read()
             if old != content:
-                tmp = f"{target}.prev.tmp{os.getpid()}"
+                tmp = f"{target}.prev.tmp.{os.getpid()}.{secrets.token_hex(4)}"
                 fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
                              0o755)
-                with os.fdopen(fd, "wb") as fh:
-                    fh.write(old)
-                os.replace(tmp, f"{target}.prev")
-        tmp = f"{target}.tmp{os.getpid()}"
+                try:
+                    with os.fdopen(fd, "wb") as fh:
+                        fh.write(old)
+                    os.replace(tmp, f"{target}.prev")
+                except BaseException:
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
+                    raise
+        tmp = f"{target}.tmp.{os.getpid()}.{secrets.token_hex(4)}"
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
         try:
             with os.fdopen(fd, "wb") as fh:
@@ -147,8 +173,11 @@ def main(argv=None):
     check_dest(dest, items, args.dry_run)
     verb = "would install" if args.dry_run else "installing"
     print(f"install_cli: {verb} mode={args.mode} dest={dest}")
-    for line in describe(dest, items):
+    lines, diffs = describe(dest, items)
+    for line in lines:
         print(f"  {line}")
+    for diff in diffs:
+        sys.stdout.write(diff)
     if args.mode == "opt-in":
         print("  live mcp/vm/pi untouched")
     if not args.dry_run:

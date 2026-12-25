@@ -54,7 +54,7 @@ def git(repo, *args, stdin=None):
     """Read-only git in repo (or cwd if repo is None). (code, out, err)."""
     argv = ["git", "--no-optional-locks",
             "-c", "core.fsmonitor=", "-c", "core.untrackedCache=false",
-            "-c", "safe.directory=*"]
+            "-c", "core.hooksPath=/dev/null", "-c", "safe.directory=*"]
     if repo:
         argv += ["-C", repo]
     argv += list(args)
@@ -87,19 +87,21 @@ def _canonical_state(canonical):
 
 
 def _present_in_canonical(canonical, shas):
-    """Subset of shas present as objects in the canonical repo."""
+    """(present_set, ok) for shas in the canonical repo."""
     if not shas:
-        return set()
+        return set(), True
     code, out, _ = git(os.path.expanduser(canonical),
                        "cat-file", "--batch-check=%(objectname) "
                        "%(objecttype)",
                        stdin="\n".join(sorted(shas)) + "\n")
+    if code != 0:
+        return set(), False
     present = set()
     for line in out.splitlines():
         parts = line.split()
         if len(parts) == 2 and parts[1] != "missing":
             present.add(parts[0])
-    return present
+    return present, True
 
 
 def audit_mirror(path, remote_map):
@@ -117,20 +119,40 @@ def audit_mirror(path, remote_map):
                               + err.strip().splitlines()[-1]
                               if err.strip() else "not a git repository"])
         return entry
-    code, status, _ = git(path, "status", "--porcelain")
+    code, status, err = git(path, "status", "--porcelain=v1", "-uall")
+    if code != 0:
+        entry["reasons"].append(
+            "git status failed: "
+            + (err.strip().splitlines()[-1] if err.strip()
+               else f"exit {code}"))
     dirty = [ln for ln in status.splitlines() if ln.strip()]
     entry["dirty_entries"] = dirty[:MAX_LISTED]
     entry["dirty_count"] = len(dirty)
     if dirty:
         entry["reasons"].append(
             f"uncommitted/untracked changes ({len(dirty)} entries)")
-    code, stash, _ = git(path, "stash", "list")
+    code, stash, err = git(path, "stash", "list")
+    if code != 0:
+        entry["reasons"].append(
+            "git stash list failed: "
+            + (err.strip().splitlines()[-1] if err.strip()
+               else f"exit {code}"))
     stashes = [ln for ln in stash.splitlines() if ln.strip()]
     entry["stash_entries"] = stashes[:MAX_LISTED]
     if stashes:
         entry["reasons"].append(f"unpushed stash ({len(stashes)})")
-    code, revs, _ = git(path, "rev-list", "--all")
-    all_commits = set(revs.split()) if code == 0 else set()
+    head_ok = git(path, "rev-parse", "--verify", "HEAD")[0] == 0
+    rev_args = ("rev-list", "--all", "HEAD") if head_ok else (
+        "rev-list", "--all")
+    code, revs, err = git(path, *rev_args)
+    if code != 0:
+        entry["reasons"].append(
+            "git rev-list failed: "
+            + (err.strip().splitlines()[-1] if err.strip()
+               else f"exit {code}"))
+        all_commits = set()
+    else:
+        all_commits = set(revs.split())
     entry["commit_count"] = len(all_commits)
     code, origin_revs, _ = git(path, "rev-list", "--remotes=origin")
     origin_reachable = set(origin_revs.split()) if code == 0 else set()
@@ -139,7 +161,11 @@ def audit_mirror(path, remote_map):
     entry["canonical_locally_accessible"] = accessible
     canonical_present = set()
     if canonical and accessible and canonical_is_repo:
-        canonical_present = _present_in_canonical(canonical, all_commits)
+        canonical_present, cat_ok = _present_in_canonical(
+            canonical, all_commits)
+        if not cat_ok:
+            entry["reasons"].append(
+                "canonical git cat-file verification failed")
     entry["canonical_verified_count"] = len(
         all_commits & canonical_present)
     unique = all_commits - origin_reachable - canonical_present
@@ -208,17 +234,29 @@ def audit_bundle(path, remote_map):
                      + (f": {detail[-1]}" if detail else "")])
         return entry
     if canonical and accessible and canonical_is_repo:
-        present = _present_in_canonical(canonical, set(refs.values()))
-        missing = sorted(set(refs.values()) - present)
-        entry["refs_missing_from_canonical"] = missing
-        if missing:
+        present, cat_ok = _present_in_canonical(
+            canonical, set(refs.values()))
+        if not cat_ok:
             entry["reasons"].append(
-                f"{len(missing)} bundle ref(s) absent from canonical: "
-                "bundle holds unique data")
+                "canonical git cat-file verification failed")
+        else:
+            missing = sorted(set(refs.values()) - present)
+            entry["refs_missing_from_canonical"] = missing
+            if missing:
+                entry["reasons"].append(
+                    f"{len(missing)} bundle ref(s) absent from canonical: "
+                    "bundle holds unique data")
     elif canonical and not accessible:
         entry["reasons"].append(
             "canonical not locally accessible; bundle refs unverified "
             "against it")
+    elif canonical and not canonical_is_repo:
+        entry["reasons"].append(
+            "mapped canonical path exists locally but is not a git repo")
+    else:
+        entry["reasons"].append(
+            "no canonical repo mapped (--remote-map); bundle refs "
+            "unverified")
     entry["classification"] = BLOCKED_DATA if entry["reasons"] else CLEAN
     return entry
 

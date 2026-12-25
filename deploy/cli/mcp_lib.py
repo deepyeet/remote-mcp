@@ -8,6 +8,7 @@ import copy
 import json
 import os
 import re
+import secrets
 import shlex
 import struct
 from dataclasses import dataclass, field
@@ -124,10 +125,12 @@ def load_repos(path=None):
 
 def save_repos(data, path=None):
     path = path or repos_path()
+    if os.path.islink(path):
+        raise CliError(f"repos.json: refusing symlink target {path}")
     directory = os.path.dirname(path)
     os.makedirs(directory, mode=0o700, exist_ok=True)
-    tmp = f"{path}.tmp{os.getpid()}"
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    tmp = f"{path}.tmp.{os.getpid()}.{secrets.token_hex(4)}"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             json.dump(data, fh, indent=2, sort_keys=True)
@@ -188,9 +191,9 @@ def resolve_target(host, at_repo, cwd_arg, data, environ=None):
     spec = at_repo
     plain_cwd = None
     if cwd_arg is not None:
+        if spec:
+            raise CliError("@repo and --cwd both given; pick one")
         if cwd_arg.startswith("@"):
-            if spec:
-                raise CliError("@repo and --cwd @repo both given; pick one")
             spec = cwd_arg[1:]
         else:
             plain_cwd = cwd_arg
@@ -222,7 +225,7 @@ def wrap_env_script(script, argv):
     expanded against the remote $HOME inside the wrapper.
     """
     wrapper = ('s="$1"; case "$s" in "~/"*) s="$HOME/${s#~/}";; esac; '
-               'set -a; . "$s" >/dev/null 2>&1 || exit $?; set +a; '
+               'set -a; . "$s" >/dev/null || exit $?; set +a; '
                'shift; exec "$@"')
     return shlex.join(["bash", "-c", wrapper, "_", script, *argv])
 

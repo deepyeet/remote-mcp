@@ -8,6 +8,8 @@ import json
 import os
 import re
 import secrets
+import socket
+import stat
 import subprocess
 import sys
 import time
@@ -54,20 +56,31 @@ def _spill_dir():
     if os.path.exists(path) and not os.path.isdir(path):
         die(f"--cap: spill dir {path} is not a directory")
     os.makedirs(path, mode=0o700, exist_ok=True)
-    if os.path.islink(path):
-        die(f"--cap: spill dir {path} is a symlink; refused")
+    st = os.lstat(path)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+        die(f"--cap: spill dir {path} is a symlink or non-dir; refused")
+    if st.st_uid != os.getuid():
+        die(f"--cap: spill dir {path} owned by uid {st.st_uid}, "
+            f"expected {os.getuid()}; refused")
     try:
         os.chmod(path, 0o700)
     except OSError:
         pass
     cutoff = time.time() - 86400
     try:
-        for name in os.listdir(path):
-            full = os.path.join(path, name)
-            if name.endswith(".log") and os.path.getmtime(full) < cutoff:
-                os.unlink(full)
+        names = os.listdir(path)
     except OSError:
-        pass
+        names = []
+    for name in names:
+        if not name.endswith(".log"):
+            continue
+        full = os.path.join(path, name)
+        try:
+            fst = os.lstat(full)
+            if stat.S_ISREG(fst.st_mode) and fst.st_mtime < cutoff:
+                os.unlink(full)
+        except OSError:
+            pass
     return path
 
 
@@ -143,8 +156,9 @@ class Capper:
         if "\n" in head:
             head = head[:head.rfind("\n") + 1]
         tail = self.tail[-tail_n:]
-        if "\n" in tail:
-            tail = tail[tail.find("\n") + 1:]
+        nl = tail.find("\n")
+        if 0 <= nl < len(tail) - 1:
+            tail = tail[nl + 1:]
         sys.stdout.write(head)
         if head and not head.endswith("\n"):
             print()
@@ -175,6 +189,22 @@ def _sibling_sock(host):
     return os.path.join(directory, f".{short}-mcp.sock")
 
 
+def _socket_live(path, timeout=0.2):
+    """True only when a live daemon answers status on path; never spawns."""
+    if not os.path.exists(path):
+        return False
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(timeout)
+            sock.connect(path)
+            sock.sendall(b'{"command":"status"}\n')
+            data = sock.recv(4096)
+        reply = json.loads(data.split(b"\n")[0])
+        return bool(isinstance(reply, dict) and reply.get("ok"))
+    except (OSError, ValueError):
+        return False
+
+
 def enoent_hint(ctx, path, err_text, call_fn):
     if not path:
         return None
@@ -195,6 +225,8 @@ def enoent_hint(ctx, path, err_text, call_fn):
     sib_repos = ((ctx.data["hosts"].get(sibling) or {}).get("repos")
                  or {})
     norm = mcp_lib.expand_remote(path)
+    if not os.path.isabs(norm) and ctx.target.cwd:
+        norm = f"{ctx.target.cwd.rstrip('/')}/{norm}"
     for name, entry in sib_repos.items():
         base = mcp_lib.expand_remote(entry["path"].rstrip("/"))
         if norm == base or norm.startswith(base + "/"):
@@ -205,17 +237,18 @@ def enoent_hint(ctx, path, err_text, call_fn):
         if ctx.target.repo and ctx.target.repo in sib_repos:
             hints.append(f"@{ctx.target.repo} also exists on "
                          f"{sib_label}; try the {sibling}2 shim")
-    # Remote probe only via an already-running sibling daemon; never
-    # cold-start one (client.py would spawn it).
-    if os.path.exists(_sibling_sock(sibling)):
+    # Remote probe ONLY when the sibling daemon socket is verified live
+    # (a stale socket file must never cold-start a daemon via client.py).
+    if _socket_live(_sibling_sock(sibling)):
         sib_ctx = copy.copy(ctx)
+        sib_ctx.raw = False
         sib_ctx.target = mcp_lib.Target(sibling)
         try:
-            sc, _ = call_fn(sib_ctx, "file_info", {"paths": [path]},
+            sc, _ = call_fn(sib_ctx, "file_info", {"paths": [norm]},
                             timeout=0.5)
             entries = sc.get("entries") or []
             if entries and entries[0].get("exists"):
-                hints.append(f"exists on {sib_label}: {path}")
+                hints.append(f"exists on {sib_label}: {norm}")
         except Exception:
             pass
     if not hints:
@@ -267,17 +300,13 @@ def do_read(ctx, rest, call_fn, batch_fn, render):
         if tok in ("-t", "--tail", "-C"):
             if i + 1 >= len(rest):
                 die(f"r: {tok} needs a value")
-            try:
-                val = int(rest[i + 1])
-            except ValueError:
-                die(f"r: {tok} needs an integer")
             if tok == "-C":
-                context = val
+                context = _int("r -C", rest[i + 1], lo=0)
             else:
-                tail = val
+                tail = _int(f"r {tok}", rest[i + 1], lo=1)
             i += 2
         elif tok.startswith("--tail="):
-            tail = int(tok[7:])
+            tail = _int("r --tail", tok[7:], lo=1)
             i += 1
         elif tok in ("-n", "--line-numbers"):
             line_numbers = True
@@ -292,8 +321,8 @@ def do_read(ctx, rest, call_fn, batch_fn, render):
             i += 1
     if not specs:
         die("r: path required")
-    if tail is not None and tail < 1:
-        die("r: --tail must be >= 1")
+    if tail is not None and line_numbers:
+        die("r: -n cannot combine with --tail (no starting line number)")
     # Back-compat: r path a-b
     if (len(specs) == 2 and re.fullmatch(r"\d+-\d*|\d*-\d+", specs[1])
             and not RANGE_RE.match(specs[0])):
@@ -378,15 +407,15 @@ def do_search(ctx, rest, call_fn):
                 die(f"s: {tok} needs a value")
             val = rest[i + 1]
             if tok == "-C":
-                args["context_lines"] = _int("s -C", val)
+                args["context_lines"] = _int("s -C", val, lo=0, hi=10)
             elif tok == "-g":
                 args["glob"] = val
             elif tok == "-x":
                 excludes.append(val)
             elif tok == "-d":
-                args["max_depth"] = _int("s -d", val)
+                args["max_depth"] = _int("s -d", val, lo=1, hi=64)
             else:
-                args["max_results"] = _int("s -n", val)
+                args["max_results"] = _int("s -n", val, lo=1, hi=2000)
             i += 2
         elif tok == "-i":
             args["case_insensitive"] = True
@@ -505,11 +534,15 @@ def _looks_like_flag(tok):
     return bool(re.fullmatch(r"-[A-Za-z]+|--[a-z-]+", tok))
 
 
-def _int(name, val):
+def _int(name, val, lo=None, hi=None):
     try:
-        return int(val)
+        n = int(val)
     except ValueError:
         die(f"{name}: needs an integer, got {val!r}")
+    if (lo is not None and n < lo) or (hi is not None and n > hi):
+        bounds = f"{lo}..{hi}" if hi is not None else f">= {lo}"
+        die(f"{name}: must be {bounds}, got {n}")
+    return n
 
 
 # --- g ---------------------------------------------------------------------
@@ -756,12 +789,18 @@ def do_batch(ctx, rest, batch_fn):
     results = []
     if fail_fast:
         for item in calls:
-            entry = batch_fn(ctx, [item])[0]
+            got = batch_fn(ctx, [item])
+            if not got:
+                raise ToolError("batch: empty response from client")
+            entry = got[0]
             results.append(entry)
             if _batch_body(entry)[1]:
                 break
     else:
         results = batch_fn(ctx, calls)
+        if len(results) != len(calls):
+            raise ToolError(f"batch: expected {len(calls)} results, "
+                            f"got {len(results)}")
     any_error = any(_batch_body(e)[1] for e in results)
     if as_json:
         cap_text(ctx, json.dumps(results, ensure_ascii=False) + "\n")
