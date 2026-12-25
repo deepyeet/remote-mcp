@@ -4,7 +4,7 @@ Last updated: 2026-12-25 CST, after owner approved all gates and autonomous comp
 
 ## Current step
 
-E6 adjudicated all 46 findings from Spark's independent design review (`docs/document-processing-design-review.md`): **40 accepted, 6 modified, 0 rejected**. Plan updated to **v2** (`docs/document-processing-e6-plan.md`). **Owner approved all gates and autonomous completion of all items on 2026-12-25.** Execute Phases 0-4 in E6 sequence with design/implement/independent-review/test loops and E6 adjudication. Park only on owner-only decision with no safe default, destructive/irreversible step outside grant, quota exhaustion on all pools, or spec contradiction E6 cannot resolve.
+Execution in progress on juju-vm. Docs baseline `10d15a7`, VM-rollout clarification `a7bb178`. U0.1 implemented, independently reviewed, fixed, merged to main as `905c501` + merge `c048b68` (50 ledger tests passed). U0.2 implemented at `14dae50`; Neon High review found 5 blocking/4 major, fix loop running. U0.3 implemented by Neon High at `a49db60`; Spark review found 6 blocking schema gaps, fix delta running, E6 schema freeze still required before U1.3/Phase 2. Gemini quota after U0.3/U0.2 review: weekly 90-91% remaining, five-hour 67-69% remaining; agy Claude/GPT preserved at 5% weekly. VM-first: edit remote files only through `~/workspace/bin/vm` low-token CLI, never local mirror. Final acceptance includes live juju-vm v1.0/v1.1 rollout plus Pi v1.2.
 
 ## Owner approvals and scope (Owner-Only Gates)
 
