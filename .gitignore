@@ -28,3 +28,7 @@ release/
 hub.json
 agent.json
 *.json.lock
+
+# U0.4 prototype run outputs and transient model cache
+benchmarks/out/
+benchmarks/prototypes/.model-cache/
