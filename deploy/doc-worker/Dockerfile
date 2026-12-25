@@ -72,7 +72,6 @@ RUN set -eux; \
         "libglib2.0-0=2.74.6-2+deb12u9" \
         "libgomp1=12.2.0-14+deb12u1" \
         "pngquant=2.17.0-1" \
-        "unpaper=7.0.0-0.1" \
         ${GS_PKG}; \
     rm -rf /tmp/debs /var/lib/apt/lists/*
 
