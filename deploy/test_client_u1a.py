@@ -904,7 +904,19 @@ class TestDaemon(DaemonBase):
         self.assertFalse(client._daemon_status_current(
             {"error": "boom"}))
         self.assertTrue(client._daemon_status_current(
-            {"ok": True, "version": client.DAEMON_PROTOCOL_VERSION}))
+            {"ok": True, "version": client.DAEMON_PROTOCOL_VERSION,
+             "daemon_protocol": client.DAEMON_PROTOCOL_VERSION}))
+        # v4 tools handshake: allowlist must match exactly.
+        self.assertFalse(client._daemon_status_current(
+            {"ok": True, "version": client.DAEMON_PROTOCOL_VERSION,
+             "daemon_protocol": client.DAEMON_PROTOCOL_VERSION,
+             "tools": ["device_info"]},
+            {"device_info", "document_ocr"}))
+        self.assertTrue(client._daemon_status_current(
+            {"ok": True, "version": client.DAEMON_PROTOCOL_VERSION,
+             "daemon_protocol": client.DAEMON_PROTOCOL_VERSION,
+             "tools": ["device_info", "document_ocr"]},
+            {"device_info", "document_ocr"}))
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         server.bind(str(self.sock))
         server.listen(8)

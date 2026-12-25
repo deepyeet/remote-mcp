@@ -13,6 +13,7 @@ import (
 
 	"github.com/deepyeet/remote-mcp/internal/host"
 	"github.com/deepyeet/remote-mcp/internal/lsp"
+	"github.com/deepyeet/remote-mcp/internal/pack"
 )
 
 // TestAuditWithholdsContentErrors drives the real tools whose errors
@@ -251,6 +252,14 @@ func TestAuditErrorProseCoversKnownTools(t *testing.T) {
 		if prose == hold {
 			t.Errorf("tool %q: prose=%v withheld=%v; record exactly one decision in audit_error.go",
 				tool.Name, prose, hold)
+		}
+	}
+	// Document/job tools: main.go logs only structured error_code
+	// for them (C-A2), never error prose, so every pack tool is
+	// withheld by construction; none may enter auditErrorProse.
+	for _, name := range pack.Names() {
+		if auditErrorProse[name] {
+			t.Errorf("document tool %q must not log error prose", name)
 		}
 	}
 	for name := range auditErrorProse {

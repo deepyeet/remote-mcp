@@ -1,0 +1,2009 @@
+{
+  "description": "Golden positive and negative vectors for schemas/v1/worker_frames.schema.json (10 frame types, B3 secrets map, B6 17-tool WorkerToolName + slot/job/deadline conditionals, M1 health/health_ack split, M2 error_data + produced_files/produced_total_bytes).",
+  "schema": "worker_frames.schema.json",
+  "vectors": [
+    {
+      "name": "hello_valid",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "proto": 1,
+        "type": "hello",
+        "client_version": "0.1.0"
+      }
+    },
+    {
+      "name": "hello_ack_valid",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "proto": 1,
+        "type": "hello_ack",
+        "worker_version": "0.1.0",
+        "image_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "deployment_profile": "vm-doc",
+        "arch": "amd64",
+        "heavy_slots": 1,
+        "light_slots": 2,
+        "engines": [
+          { "name": "pikepdf", "version": "9.5.0", "available": true, "license": "MPL-2.0" },
+          { "name": "rapidocr", "version": "2.0.0", "available": true, "license": "Apache-2.0" }
+        ],
+        "models": [
+          {
+            "name": "docaligner-lcnet100",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "verified": true,
+            "license": "Apache-2.0"
+          }
+        ],
+        "warnings": ["ghostscript fallback disabled"]
+      }
+    },
+    {
+      "name": "health_probe_valid",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "proto": 1,
+        "type": "health"
+      }
+    },
+    {
+      "name": "health_ack_valid",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "proto": 1,
+        "type": "health_ack",
+        "ok": true,
+        "heavy_busy": 0,
+        "heavy_slots": 1,
+        "light_busy": 1,
+        "light_slots": 2,
+        "queue_depth": 0,
+        "uptime_s": 3600,
+        "rss_bytes": 134217728
+      }
+    },
+    {
+      "name": "request_sync_inspect_valid",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-sync-0001",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "deadline_ms": 15000,
+        "principal_hash": "0123456789abcdef0123456789abcdef"
+      }
+    },
+    {
+      "name": "request_async_ocr_with_ref_secret_valid",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-0001",
+        "job_id": "job_20261225abcd1234",
+        "tool": "document_ocr",
+        "slot": "heavy",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "languages": ["ja", "en"],
+          "output_type": "pdfa-2b",
+          "password_ref": "tax_2026_user"
+        },
+        "deadline_ms": 60000,
+        "principal_hash": "0123456789abcdef0123456789abcdef",
+        "secrets": {
+          "tax_2026_user": "TEST-FAKE-NOT-A-SECRET"
+        }
+      }
+    },
+    {
+      "name": "request_transform_multi_secrets_valid",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-0002",
+        "job_id": "job_20261225abcd1235",
+        "tool": "document_transform",
+        "slot": "light",
+        "args": {
+          "sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+          "password_ref": "in_ref",
+          "ops": [
+            { "op": "decrypt", "password_ref": "in_ref" },
+            { "op": "encrypt", "password_ref": "out_user_ref", "owner_password_ref": "out_owner_ref" }
+          ]
+        },
+        "deadline_ms": 120000,
+        "secrets": {
+          "in_ref": "TEST-FAKE-IN",
+          "out_user_ref": "TEST-FAKE-USER",
+          "out_owner_ref": "TEST-FAKE-OWNER"
+        }
+      }
+    },
+    {
+      "name": "accepted_valid",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "proto": 1,
+        "type": "accepted",
+        "request_id": "req-0001",
+        "slot": "heavy",
+        "worker_pid": 4242
+      }
+    },
+    {
+      "name": "heartbeat_valid",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "proto": 1,
+        "type": "heartbeat",
+        "request_id": "req-0001",
+        "ts_ms": 1798176000000,
+        "rss_bytes": 268435456
+      }
+    },
+    {
+      "name": "progress_valid",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "proto": 1,
+        "type": "progress",
+        "request_id": "req-0001",
+        "done": 3,
+        "total": 7,
+        "stage": "ocr_pages"
+      }
+    },
+    {
+      "name": "response_ok_with_files_valid",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "proto": 1,
+        "type": "response",
+        "request_id": "req-0001",
+        "ok": true,
+        "data": {
+          "pdfa_verdict": "pass",
+          "needs_review": false
+        },
+        "produced_files": [
+          {
+            "rel_path": "out/receipt_ocr.pdf",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+            "bytes": 524288,
+            "media_type": "application/pdf",
+            "role": "output",
+            "retention": "derivative",
+            "label": "receipt_ocr.pdf"
+          },
+          {
+            "rel_path": "out/receipt.txt",
+            "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+            "bytes": 1024,
+            "media_type": "text/plain",
+            "role": "sidecar",
+            "retention": "derivative",
+            "label": "receipt.txt"
+          }
+        ],
+        "produced_total_bytes": 525312,
+        "metrics": {
+          "duration_ms": 2345,
+          "peak_rss_bytes": 419430400
+        }
+      }
+    },
+    {
+      "name": "response_error_with_error_data_valid",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "proto": 1,
+        "type": "response",
+        "request_id": "req-0002",
+        "ok": false,
+        "error": {
+          "error_code": "password_required",
+          "error": "PDF is encrypted and requires a password reference",
+          "hint": "Supply password_ref referencing an entry in password_refs_file",
+          "next_action": "provide_password_ref",
+          "needs_input": ["password_ref"]
+        },
+        "error_data": {
+          "failed_index": 0,
+          "partial": false
+        }
+      }
+    },
+    {
+      "name": "response_error_with_partial_overlay_valid",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "proto": 1,
+        "type": "response",
+        "request_id": "req-0003",
+        "ok": false,
+        "error": {
+          "error_code": "redaction_residue",
+          "error": "Verification detected residual text; output aborted"
+        },
+        "error_data": {
+          "residue_channels": ["xmp_metadata"],
+          "partial": false
+        },
+        "produced_files": [
+          {
+            "rel_path": "overlay/diff.png",
+            "sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+            "bytes": 4096,
+            "media_type": "image/png",
+            "role": "overlay",
+            "retention": "ephemeral_sensitive"
+          }
+        ],
+        "produced_total_bytes": 4096
+      }
+    },
+    {
+      "name": "cancel_valid",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "proto": 1,
+        "type": "cancel",
+        "request_id": "req-0001",
+        "reason": "caller_requested"
+      }
+    },
+    {
+      "name": "neg_wrong_proto_2",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 2,
+        "type": "hello"
+      }
+    },
+    {
+      "name": "neg_health_request_with_ack_field",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "health",
+        "ok": true
+      }
+    },
+    {
+      "name": "neg_health_ack_missing_slots",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "health_ack",
+        "ok": true
+      }
+    },
+    {
+      "name": "neg_health_ack_busy_exceeds_slots",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "health_ack",
+        "ok": true,
+        "heavy_busy": 2,
+        "heavy_slots": 1,
+        "light_busy": 0,
+        "light_slots": 2
+      }
+    },
+    {
+      "name": "neg_request_go_only_tool_forbidden",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-bad-tool",
+        "tool": "job_status",
+        "slot": "light",
+        "args": {},
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_sync_tool_with_job_id",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-sync-bad",
+        "job_id": "job_20261225abcd1234",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": { "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111" },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_sync_tool_wrong_slot_heavy",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-sync-slot",
+        "tool": "document_inspect",
+        "slot": "heavy",
+        "args": { "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111" },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_sync_tool_deadline_over_25s",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-sync-dl",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": { "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111" },
+        "deadline_ms": 30000
+      }
+    },
+    {
+      "name": "neg_request_async_heavy_missing_job_id",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-async-nojob",
+        "tool": "document_ocr",
+        "slot": "heavy",
+        "args": { "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111" },
+        "deadline_ms": 60000
+      }
+    },
+    {
+      "name": "neg_request_async_heavy_wrong_slot_light",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-async-slot",
+        "job_id": "job_20261225abcd1234",
+        "tool": "scan_process",
+        "slot": "light",
+        "args": { "sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"] },
+        "deadline_ms": 60000
+      }
+    },
+    {
+      "name": "neg_request_secrets_on_secret_forbidden_tool",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-sec-bad",
+        "job_id": "job_20261225abcd1234",
+        "tool": "scan_process",
+        "slot": "heavy",
+        "args": { "sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"] },
+        "deadline_ms": 60000,
+        "secrets": { "ref1": "TEST-FAKE-NOT-ALLOWED" }
+      }
+    },
+    {
+      "name": "neg_request_empty_secrets_object",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-sec-empty",
+        "job_id": "job_20261225abcd1234",
+        "tool": "document_ocr",
+        "slot": "heavy",
+        "args": { "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111" },
+        "deadline_ms": 60000,
+        "secrets": {}
+      }
+    },
+    {
+      "name": "neg_request_missing_referenced_secret_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-sec-miss",
+        "job_id": "job_20261225abcd1234",
+        "tool": "document_ocr",
+        "slot": "heavy",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "password_ref": "tax_2026_user"
+        },
+        "deadline_ms": 60000
+      }
+    },
+    {
+      "name": "neg_request_nested_inline_password_smuggling_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-smuggle-pw",
+        "job_id": "job_20261225abcd1234",
+        "tool": "document_transform",
+        "slot": "light",
+        "args": {
+          "sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+          "ops": [{ "op": "decrypt", "password": "TEST-INLINE-SMUGGLED" }]
+        },
+        "deadline_ms": 60000
+      }
+    },
+    {
+      "name": "neg_request_host_path_smuggling_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-smuggle-path",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "/etc/passwd"
+        },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_unknown_field",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "heartbeat",
+        "request_id": "req-0001",
+        "unexpected_extra": true
+      }
+    },
+    {
+      "name": "neg_missing_request_id",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "progress",
+        "done": 1,
+        "total": 5,
+        "stage": "ocr"
+      }
+    },
+    {
+      "name": "neg_bad_slot",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "accepted",
+        "request_id": "req-0001",
+        "slot": "turbo"
+      }
+    },
+    {
+      "name": "neg_response_ok_and_error_both",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "response",
+        "request_id": "req-0003",
+        "ok": true,
+        "data": { "x": 1 },
+        "error": {
+          "error_code": "validation_failed",
+          "error": "contradictory error on ok=true"
+        }
+      }
+    },
+    {
+      "name": "neg_response_not_ok_with_data",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "response",
+        "request_id": "req-0004",
+        "ok": false,
+        "data": {},
+        "error": {
+          "error_code": "validation_failed",
+          "error": "ok=false cannot carry data"
+        }
+      }
+    },
+    {
+      "name": "neg_response_produced_files_missing_total_bytes",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "response",
+        "request_id": "req-0005",
+        "ok": true,
+        "data": {},
+        "produced_files": [
+          {
+            "rel_path": "out/a.pdf",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+            "bytes": 100,
+            "media_type": "application/pdf"
+          }
+        ]
+      }
+    },
+    {
+      "name": "neg_response_produced_total_bytes_mismatch_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "response",
+        "request_id": "req-0005",
+        "ok": true,
+        "data": {},
+        "produced_files": [
+          {
+            "rel_path": "out/a.pdf",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+            "bytes": 100,
+            "media_type": "application/pdf"
+          }
+        ],
+        "produced_total_bytes": 999
+      }
+    },
+    {
+      "name": "neg_response_duplicate_rel_path_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "response",
+        "request_id": "req-0005",
+        "ok": true,
+        "data": {},
+        "produced_files": [
+          {
+            "rel_path": "out/a.pdf",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+            "bytes": 100,
+            "media_type": "application/pdf"
+          },
+          {
+            "rel_path": "out/a.pdf",
+            "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+            "bytes": 100,
+            "media_type": "application/pdf"
+          }
+        ],
+        "produced_total_bytes": 200
+      }
+    },
+    {
+      "name": "neg_produced_file_path_traversal",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "response",
+        "request_id": "req-0005",
+        "ok": true,
+        "data": {},
+        "produced_files": [
+          {
+            "rel_path": "../escape.pdf",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+            "bytes": 100,
+            "media_type": "application/pdf"
+          }
+        ],
+        "produced_total_bytes": 100
+      }
+    },
+    {
+      "name": "neg_response_bad_error_code",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "response",
+        "request_id": "req-0006",
+        "ok": false,
+        "error": {
+          "error_code": "made_up_error",
+          "error": "invalid enum value"
+        }
+      }
+    },
+    {
+      "name": "progress_indeterminate_zero_zero_valid",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "proto": 1,
+        "type": "progress",
+        "request_id": "req-0001",
+        "done": 0,
+        "total": 0,
+        "stage": "preparing"
+      }
+    },
+    {
+      "name": "neg_progress_done_exceeds_total_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "progress",
+        "request_id": "req-0001",
+        "done": 5,
+        "total": 3,
+        "stage": "ocr_pages"
+      }
+    },
+    {
+      "name": "neg_progress_done_nonzero_when_total_zero_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "progress",
+        "request_id": "req-0001",
+        "done": 1,
+        "total": 0,
+        "stage": "preparing"
+      }
+    },
+    {
+      "name": "request_form_fill_legitimate_password_field_name_valid",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-form-001",
+        "job_id": "job_20261225abcd1240",
+        "tool": "form_fill",
+        "slot": "heavy",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "values": {
+            "password": "user-form-field-text",
+            "filename": "declaration_form.pdf",
+            "access_token": "not-an-env-secret-field-label"
+          }
+        },
+        "deadline_ms": 60000
+      }
+    },
+    {
+      "name": "neg_request_denylist_hole_passwords_plural_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-hole-1",
+        "job_id": "job_20261225abcd1241",
+        "tool": "document_transform",
+        "slot": "light",
+        "args": {
+          "sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+          "passwords": ["TEST-SMUGGLED"]
+        },
+        "deadline_ms": 60000
+      }
+    },
+    {
+      "name": "neg_request_denylist_hole_access_token_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-hole-2",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "access_token": "TEST-SMUGGLED"
+        },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_denylist_hole_path_host_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-hole-3",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "path": "/etc/passwd"
+        },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_denylist_hole_filename_host_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-hole-4",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "filename": "/etc/passwd"
+        },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_denylist_hole_source_artifact_id_host_path_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-hole-5",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source_artifact_id": "/home/muse/doc.pdf"
+        },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_trailing_newline_in_request_id",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "cancel",
+        "request_id": "req-0001\n"
+      }
+    },
+    {
+      "name": "neg_request_exact_artifact_id_host_path_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-b4a-1",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "artifact_id": "/etc/passwd"
+        },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_artifact_ids_array_host_path_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-b4a-2",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "artifact_ids": ["/home/muse/secret.pdf"]
+        },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_bare_host_path_value_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-b4b-1",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "note": "/etc/passwd"
+        },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_bare_windows_path_value_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-b4b-2",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "note": "C:\\Windows\\win.ini"
+        },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_non_string_path_key_value_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-b4c-1",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "path": 12345
+        },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_camelcase_secret_apiKey_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-b4d-1",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "apiKey": "TEST-CAMEL-SMUGGLED"
+        },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_camelcase_secret_accessToken_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-b4d-2",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "accessToken": "TEST-CAMEL-SMUGGLED"
+        },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_quad_overrides_bad_key_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-b4e-1",
+        "job_id": "job_20261225abcd1245",
+        "tool": "scan_process",
+        "slot": "heavy",
+        "args": {
+          "sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+          "quad_overrides": {
+            "01": [[10, 20], [110, 20], [110, 220], [10, 220]]
+          }
+        },
+        "deadline_ms": 60000
+      }
+    },
+    {
+      "name": "neg_request_safety_conditional_enforced_in_frame_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-b4f-1",
+        "job_id": "job_20261225abcd1246",
+        "tool": "document_redact",
+        "slot": "heavy",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "mode": "apply",
+          "targets": [{ "kind": "text", "query": "SECRET" }]
+        },
+        "deadline_ms": 60000
+      }
+    },
+    {
+      "name": "neg_hello_empty_optional_client_version",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "hello",
+        "client_version": ""
+      }
+    },
+    {
+      "name": "neg_cancel_empty_optional_reason",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "cancel",
+        "request_id": "req-0001",
+        "reason": ""
+      }
+    },
+    {
+      "name": "neg_response_empty_produced_files_array",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "response",
+        "request_id": "req-0005",
+        "ok": true,
+        "data": {},
+        "produced_files": [],
+        "produced_total_bytes": 0
+      }
+    },
+    {
+      "name": "hello_ack_empty_allowed_collections_valid",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "proto": 1,
+        "type": "hello_ack",
+        "worker_version": "0.1.0",
+        "deployment_profile": "vm-doc",
+        "arch": "amd64",
+        "heavy_slots": 1,
+        "light_slots": 2,
+        "engines": [],
+        "models": [],
+        "warnings": []
+      }
+    },
+    {
+      "name": "neg_hello_ack_bad_arch",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "hello_ack",
+        "worker_version": "0.1.0",
+        "deployment_profile": "vm-doc",
+        "arch": "riscv64",
+        "heavy_slots": 1,
+        "light_slots": 2,
+        "engines": [],
+        "models": []
+      }
+    },
+    {
+      "name": "neg_hello_ack_engines_not_array",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "hello_ack",
+        "worker_version": "0.1.0",
+        "deployment_profile": "vm-doc",
+        "arch": "amd64",
+        "heavy_slots": 1,
+        "light_slots": 2,
+        "engines": "pikepdf",
+        "models": []
+      }
+    },
+    {
+      "name": "neg_hello_ack_engine_element_not_object",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "hello_ack",
+        "worker_version": "0.1.0",
+        "deployment_profile": "vm-doc",
+        "arch": "amd64",
+        "heavy_slots": 1,
+        "light_slots": 2,
+        "engines": ["pikepdf"],
+        "models": []
+      }
+    },
+    {
+      "name": "neg_hello_ack_engine_version_over_64",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "hello_ack",
+        "worker_version": "0.1.0",
+        "deployment_profile": "vm-doc",
+        "arch": "amd64",
+        "heavy_slots": 1,
+        "light_slots": 2,
+        "engines": [
+          { "name": "pikepdf", "version": "12345678901234567890123456789012345678901234567890123456789012345", "available": true }
+        ],
+        "models": []
+      }
+    },
+    {
+      "name": "neg_hello_ack_model_license_over_64",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "hello_ack",
+        "worker_version": "0.1.0",
+        "deployment_profile": "vm-doc",
+        "arch": "amd64",
+        "heavy_slots": 1,
+        "light_slots": 2,
+        "engines": [],
+        "models": [
+          {
+            "name": "docaligner",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "verified": true,
+            "license": "12345678901234567890123456789012345678901234567890123456789012345"
+          }
+        ]
+      }
+    },
+    {
+      "name": "neg_hello_ack_duplicate_engine",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "hello_ack",
+        "worker_version": "0.1.0",
+        "deployment_profile": "vm-doc",
+        "arch": "amd64",
+        "heavy_slots": 1,
+        "light_slots": 2,
+        "engines": [
+          { "name": "pikepdf", "available": true },
+          { "name": "pikepdf", "available": true }
+        ],
+        "models": []
+      }
+    },
+    {
+      "name": "neg_hello_ack_duplicate_model",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "hello_ack",
+        "worker_version": "0.1.0",
+        "deployment_profile": "vm-doc",
+        "arch": "amd64",
+        "heavy_slots": 1,
+        "light_slots": 2,
+        "engines": [],
+        "models": [
+          { "name": "m1", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "verified": true },
+          { "name": "m1", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "verified": true }
+        ]
+      }
+    },
+    {
+      "name": "response_error_with_empty_collections_valid",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "proto": 1,
+        "type": "response",
+        "request_id": "req-empty-ed",
+        "ok": false,
+        "error": { "error_code": "validation_failed", "error": "empty collections ok" },
+        "error_data": {
+          "unusable_pages": [],
+          "missing_fields": [],
+          "residue_channels": [],
+          "details": {}
+        }
+      }
+    },
+    {
+      "name": "hello_ack_explicit_false_capabilities_valid",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "proto": 1,
+        "type": "hello_ack",
+        "worker_version": "0.1.0",
+        "image_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "deployment_profile": "vm-doc",
+        "arch": "amd64",
+        "heavy_slots": 1,
+        "light_slots": 2,
+        "engines": [
+          {
+            "name": "pikepdf",
+            "version": "9.5.0",
+            "available": false,
+            "license": "MPL-2.0"
+          },
+          {
+            "name": "rapidocr",
+            "version": "2.0.0",
+            "available": true,
+            "license": "Apache-2.0"
+          }
+        ],
+        "models": [
+          {
+            "name": "docaligner-lcnet100",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "verified": false,
+            "license": "Apache-2.0"
+          }
+        ],
+        "warnings": [
+          "ghostscript fallback disabled"
+        ]
+      }
+    },
+    {
+      "name": "response_produced_file_zero_bytes_valid",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "proto": 1,
+        "type": "response",
+        "request_id": "req-0001",
+        "ok": true,
+        "data": {
+          "pdfa_verdict": "pass",
+          "needs_review": false
+        },
+        "produced_files": [
+          {
+            "rel_path": "out/receipt_ocr.pdf",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+            "bytes": 0,
+            "media_type": "application/pdf",
+            "role": "output",
+            "retention": "derivative",
+            "label": "receipt_ocr.pdf"
+          }
+        ],
+        "produced_total_bytes": 0,
+        "metrics": {
+          "duration_ms": 2345,
+          "peak_rss_bytes": 419430400
+        }
+      }
+    },
+    {
+      "name": "neg_hello_ack_engine_missing_available",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "hello_ack",
+        "worker_version": "0.1.0",
+        "image_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "deployment_profile": "vm-doc",
+        "arch": "amd64",
+        "heavy_slots": 1,
+        "light_slots": 2,
+        "engines": [
+          {
+            "name": "pikepdf",
+            "version": "9.5.0",
+            "license": "MPL-2.0"
+          },
+          {
+            "name": "rapidocr",
+            "version": "2.0.0",
+            "available": true,
+            "license": "Apache-2.0"
+          }
+        ],
+        "models": [
+          {
+            "name": "docaligner-lcnet100",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "verified": true,
+            "license": "Apache-2.0"
+          }
+        ],
+        "warnings": [
+          "ghostscript fallback disabled"
+        ]
+      }
+    },
+    {
+      "name": "neg_hello_ack_engine_missing_name",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "hello_ack",
+        "worker_version": "0.1.0",
+        "image_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "deployment_profile": "vm-doc",
+        "arch": "amd64",
+        "heavy_slots": 1,
+        "light_slots": 2,
+        "engines": [
+          {
+            "version": "9.5.0",
+            "available": true,
+            "license": "MPL-2.0"
+          },
+          {
+            "name": "rapidocr",
+            "version": "2.0.0",
+            "available": true,
+            "license": "Apache-2.0"
+          }
+        ],
+        "models": [
+          {
+            "name": "docaligner-lcnet100",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "verified": true,
+            "license": "Apache-2.0"
+          }
+        ],
+        "warnings": [
+          "ghostscript fallback disabled"
+        ]
+      }
+    },
+    {
+      "name": "neg_hello_ack_model_missing_verified",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "hello_ack",
+        "worker_version": "0.1.0",
+        "image_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "deployment_profile": "vm-doc",
+        "arch": "amd64",
+        "heavy_slots": 1,
+        "light_slots": 2,
+        "engines": [
+          {
+            "name": "pikepdf",
+            "version": "9.5.0",
+            "available": true,
+            "license": "MPL-2.0"
+          },
+          {
+            "name": "rapidocr",
+            "version": "2.0.0",
+            "available": true,
+            "license": "Apache-2.0"
+          }
+        ],
+        "models": [
+          {
+            "name": "docaligner-lcnet100",
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "license": "Apache-2.0"
+          }
+        ],
+        "warnings": [
+          "ghostscript fallback disabled"
+        ]
+      }
+    },
+    {
+      "name": "neg_hello_ack_model_missing_sha256",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "hello_ack",
+        "worker_version": "0.1.0",
+        "image_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "deployment_profile": "vm-doc",
+        "arch": "amd64",
+        "heavy_slots": 1,
+        "light_slots": 2,
+        "engines": [
+          {
+            "name": "pikepdf",
+            "version": "9.5.0",
+            "available": true,
+            "license": "MPL-2.0"
+          },
+          {
+            "name": "rapidocr",
+            "version": "2.0.0",
+            "available": true,
+            "license": "Apache-2.0"
+          }
+        ],
+        "models": [
+          {
+            "name": "docaligner-lcnet100",
+            "verified": true,
+            "license": "Apache-2.0"
+          }
+        ],
+        "warnings": [
+          "ghostscript fallback disabled"
+        ]
+      }
+    },
+    {
+      "name": "neg_hello_ack_model_missing_name",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "hello_ack",
+        "worker_version": "0.1.0",
+        "image_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "deployment_profile": "vm-doc",
+        "arch": "amd64",
+        "heavy_slots": 1,
+        "light_slots": 2,
+        "engines": [
+          {
+            "name": "pikepdf",
+            "version": "9.5.0",
+            "available": true,
+            "license": "MPL-2.0"
+          },
+          {
+            "name": "rapidocr",
+            "version": "2.0.0",
+            "available": true,
+            "license": "Apache-2.0"
+          }
+        ],
+        "models": [
+          {
+            "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "verified": true,
+            "license": "Apache-2.0"
+          }
+        ],
+        "warnings": [
+          "ghostscript fallback disabled"
+        ]
+      }
+    },
+    {
+      "name": "neg_response_produced_file_missing_bytes",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "response",
+        "request_id": "req-0001",
+        "ok": true,
+        "data": {
+          "pdfa_verdict": "pass",
+          "needs_review": false
+        },
+        "produced_files": [
+          {
+            "rel_path": "out/receipt_ocr.pdf",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+            "media_type": "application/pdf",
+            "role": "output",
+            "retention": "derivative",
+            "label": "receipt_ocr.pdf"
+          },
+          {
+            "rel_path": "out/receipt.txt",
+            "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+            "bytes": 1024,
+            "media_type": "text/plain",
+            "role": "sidecar",
+            "retention": "derivative",
+            "label": "receipt.txt"
+          }
+        ],
+        "produced_total_bytes": 1024,
+        "metrics": {
+          "duration_ms": 2345,
+          "peak_rss_bytes": 419430400
+        }
+      }
+    },
+    {
+      "name": "neg_response_produced_file_missing_media_type",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "response",
+        "request_id": "req-0001",
+        "ok": true,
+        "data": {
+          "pdfa_verdict": "pass",
+          "needs_review": false
+        },
+        "produced_files": [
+          {
+            "rel_path": "out/receipt_ocr.pdf",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+            "bytes": 524288,
+            "role": "output",
+            "retention": "derivative",
+            "label": "receipt_ocr.pdf"
+          },
+          {
+            "rel_path": "out/receipt.txt",
+            "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+            "bytes": 1024,
+            "media_type": "text/plain",
+            "role": "sidecar",
+            "retention": "derivative",
+            "label": "receipt.txt"
+          }
+        ],
+        "produced_total_bytes": 525312,
+        "metrics": {
+          "duration_ms": 2345,
+          "peak_rss_bytes": 419430400
+        }
+      }
+    },
+    {
+      "name": "neg_response_produced_file_missing_rel_path",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "response",
+        "request_id": "req-0001",
+        "ok": true,
+        "data": {
+          "pdfa_verdict": "pass",
+          "needs_review": false
+        },
+        "produced_files": [
+          {
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+            "bytes": 524288,
+            "media_type": "application/pdf",
+            "role": "output",
+            "retention": "derivative",
+            "label": "receipt_ocr.pdf"
+          },
+          {
+            "rel_path": "out/receipt.txt",
+            "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+            "bytes": 1024,
+            "media_type": "text/plain",
+            "role": "sidecar",
+            "retention": "derivative",
+            "label": "receipt.txt"
+          }
+        ],
+        "produced_total_bytes": 525312,
+        "metrics": {
+          "duration_ms": 2345,
+          "peak_rss_bytes": 419430400
+        }
+      }
+    },
+    {
+      "name": "neg_response_produced_file_missing_sha256",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "response",
+        "request_id": "req-0001",
+        "ok": true,
+        "data": {
+          "pdfa_verdict": "pass",
+          "needs_review": false
+        },
+        "produced_files": [
+          {
+            "rel_path": "out/receipt_ocr.pdf",
+            "bytes": 524288,
+            "media_type": "application/pdf",
+            "role": "output",
+            "retention": "derivative",
+            "label": "receipt_ocr.pdf"
+          },
+          {
+            "rel_path": "out/receipt.txt",
+            "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+            "bytes": 1024,
+            "media_type": "text/plain",
+            "role": "sidecar",
+            "retention": "derivative",
+            "label": "receipt.txt"
+          }
+        ],
+        "produced_total_bytes": 525312,
+        "metrics": {
+          "duration_ms": 2345,
+          "peak_rss_bytes": 419430400
+        }
+      }
+    },
+    {
+      "name": "neg_request_secret_key_aws_secret_access_key_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-r5-secret-0",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "nested": {
+            "deep": {
+              "aws_secret_access_key": "TEST-SMUGGLED"
+            }
+          }
+        },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_secret_key_pwd_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-r5-secret-1",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "nested": {
+            "deep": {
+              "pwd": "TEST-SMUGGLED"
+            }
+          }
+        },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_secret_key_bearer_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-r5-secret-2",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "nested": {
+            "deep": {
+              "bearer": "TEST-SMUGGLED"
+            }
+          }
+        },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_secret_key_session_cookie_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-r5-secret-3",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "nested": {
+            "deep": {
+              "session_cookie": "TEST-SMUGGLED"
+            }
+          }
+        },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_secret_key_my_password_ref_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-r5-secret-4",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "nested": {
+            "deep": {
+              "my_password_ref": "TEST-SMUGGLED"
+            }
+          }
+        },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_secret_key_PasswordRef_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-r5-secret-5",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "nested": {
+            "deep": {
+              "PasswordRef": "TEST-SMUGGLED"
+            }
+          }
+        },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_secret_key_password_ref_value_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-r5-secret-6",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "nested": {
+            "deep": {
+              "password_ref_value": "TEST-SMUGGLED"
+            }
+          }
+        },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_secret_key_awsSecretAccessKey_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-r5-secret-7",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "nested": {
+            "deep": {
+              "awsSecretAccessKey": "TEST-SMUGGLED"
+            }
+          }
+        },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_secret_key_sessionCookie_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-r5-secret-8",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "nested": {
+            "deep": {
+              "sessionCookie": "TEST-SMUGGLED"
+            }
+          }
+        },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_secret_key_api_key_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-r5-secret-9",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "nested": {
+            "deep": {
+              "api_key": "TEST-SMUGGLED"
+            }
+          }
+        },
+        "deadline_ms": 5000
+      }
+    },
+    {
+      "name": "neg_request_secret_key_private_key_semantic",
+      "kind": "frame",
+      "schema": "worker_frames.schema.json",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "proto": 1,
+        "type": "request",
+        "request_id": "req-r5-secret-10",
+        "tool": "document_inspect",
+        "slot": "light",
+        "args": {
+          "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "nested": {
+            "deep": {
+              "private_key": "TEST-SMUGGLED"
+            }
+          }
+        },
+        "deadline_ms": 5000
+      }
+    }
+  ]
+}

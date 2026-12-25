@@ -1,0 +1,83 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/tools/document_compare.schema.json",
+  "title": "document_compare Tool Schema",
+  "description": "Tool contract for document_compare (sync, read/full, R=T D=F I=T O=F). Bounded to 2..8 sources using fast exact/phash/native-PDF diff only; semantic OCR/KV same_purchase_pair comparison runs asynchronously via document_pipeline. Consumers MUST extract InputSchema from #/$defs/input and OutputSchema from #/$defs/output.",
+  "$defs": {
+    "CompareRelation": {
+      "type": "string",
+      "enum": ["exact_duplicate", "near_duplicate", "same_template", "modified", "unrelated"]
+    },
+    "PairComparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["left_artifact_id", "right_artifact_id", "relation", "similarity", "basis"],
+      "properties": {
+        "left_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "right_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "relation": { "$ref": "#/$defs/CompareRelation" },
+        "similarity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "basis": { "type": "string", "enum": ["sha256", "phash", "pdf_text_diff", "pdf_visual_diff"] },
+        "hamming_distance": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "PageDiff": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["page", "status"],
+      "properties": {
+        "page": { "$ref": "../envelope.schema.json#/$defs/PageNumber" },
+        "status": { "type": "string", "enum": ["identical", "text_changed", "layout_changed", "added", "removed"] },
+        "added_lines": { "type": "integer", "minimum": 0 },
+        "removed_lines": { "type": "integer", "minimum": 0 },
+        "visual_similarity": { "type": "number", "minimum": 0, "maximum": 1 }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sources", "mode"],
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/SourceRef" },
+          "minItems": 2,
+          "maxItems": 8
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["exact_phash", "pdf_diff", "both"]
+        },
+        "_ack": { "$ref": "../envelope.schema.json#/$defs/AckFlag" }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "relation",
+        "similarity",
+        "basis",
+        "pairs",
+        "page_diffs"
+      ],
+      "properties": {
+        "relation": { "$ref": "#/$defs/CompareRelation" },
+        "similarity": { "type": "number", "minimum": 0, "maximum": 1 },
+        "basis": { "type": "string", "enum": ["sha256", "phash", "pdf_text_diff", "pdf_visual_diff", "mixed"] },
+        "pairs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/PairComparison" },
+          "maxItems": 28
+        },
+        "page_diffs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/PageDiff" },
+          "maxItems": 2000
+        },
+        "diff_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      }
+    }
+  }
+}

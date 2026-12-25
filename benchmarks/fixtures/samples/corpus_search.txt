@@ -1,0 +1,35 @@
+[doc-00]
+synthetic miscellaneous note 362154 unrelated archive entry 5159.
+
+[doc-01]
+synthetic form note 362155 unrelated archive entry about form handling 4023.
+
+[doc-02]
+synthetic stitch note 362156 unrelated archive entry about stitch handling 7922.
+
+[doc-03]
+synthetic receipt total tax record 362157 synthetic archive entry with receipt details and verified totals 9032.
+
+[doc-04]
+synthetic miscellaneous note 362158 unrelated archive entry 3398.
+
+[doc-05]
+synthetic form note 362159 unrelated archive entry about form handling 7175.
+
+[doc-06]
+synthetic stitch note 362160 unrelated archive entry about stitch handling 8275.
+
+[doc-07]
+synthetic receipt total tax record 362161 synthetic archive entry with receipt details and verified totals 368.
+
+[doc-08]
+synthetic miscellaneous note 362162 unrelated archive entry 9971.
+
+[doc-09]
+synthetic form note 362163 unrelated archive entry about form handling 7347.
+
+[doc-10]
+synthetic receipt total tax record 362164 synthetic archive entry with receipt details and verified totals 4130.
+
+[doc-11]
+synthetic redaction note 362165 unrelated archive entry about redaction handling 3139.

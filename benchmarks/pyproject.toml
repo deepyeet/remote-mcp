@@ -1,0 +1,24 @@
+[project]
+name = "remote-mcp-benchmarks"
+version = "0.1.0"
+description = "Pre-registered synthetic benchmark corpus, scorer (U0.2) and Phase 0 prototypes (U0.4)"
+requires-python = ">=3.12,<3.14"
+# Exact pins; benchmarks/uv.lock (committed) locks the full transitive set.
+# U0.4 prototype engines (ledger: docs/license-ledger.md). RapidOCR 3.10.1
+# bundles PP-OCRv6-small ONNX whose SHA-256 matches its pinned registry;
+# tiny/medium are fetched only by explicit pinned URL+SHA (see
+# benchmarks/prototypes/ocr_kv.py MODEL_PINS) into a transient cache.
+dependencies = [
+    "Pillow==12.3.0",
+    "pytest==9.2.0",
+    "numpy==2.5.5",
+    "opencv-python-headless==5.1.0.95",
+    "rapidocr==3.10.1",
+    "onnxruntime==1.32.0",
+    "pikepdf[pdfa]==10.19.0",
+    "pypdfium2==5.16.0",
+    "fonttools==4.69.1",
+]
+
+[tool.uv]
+package = false

@@ -1,0 +1,399 @@
+{
+  "description": "Golden positive and negative vectors for schemas/v1/cursor_ref.schema.json (M11 params_hash binding + bbox validation) and Go/Python cursor codecs.",
+  "now_epoch": 1798176000,
+  "vectors": [
+    {
+      "name": "cursor_extract_valid",
+      "kind": "cursor",
+      "schema": "cursor_ref.schema.json#/$defs/CursorPayload",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "params": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "pages": "1-5",
+        "include": ["text"],
+        "format": "json"
+      },
+      "token": "v1:eyJhcnRpZmFjdF9pZCI6InNoYTI1NjoxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwiZXhwIjoxNzk4MTc5NjAwLCJraW5kIjoiZXh0cmFjdCIsIm9mZnNldCI6NDA5NiwicGFyYW1zX2hhc2giOiI1MDA2NzNlYzlmZTVjODgxYTFjZTgwYjU4ZGIyOTZkMGJjMzMzZDlmN2EwY2NmMGE3MDRkNjViMDdiMzQzNjczIiwidiI6MX0",
+      "value": {
+        "v": 1,
+        "kind": "extract",
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "params_hash": "500673ec9fe5c881a1ce80b58db296d0bc333d9f7a0ccf0a704d65b07b343673",
+        "offset": 4096,
+        "exp": 1798179600
+      }
+    },
+    {
+      "name": "cursor_extract_with_bbox_valid",
+      "kind": "cursor",
+      "schema": "cursor_ref.schema.json#/$defs/CursorPayload",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "params": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "pages": "1-5",
+        "include": ["text"],
+        "format": "json"
+      },
+      "token": "v1:eyJhcnRpZmFjdF9pZCI6InNoYTI1NjoxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwiYmJveCI6WzEwLjAsMjAuMCwzMDAuMCw0MDAuMF0sImV4cCI6MTc5ODE3OTYwMCwia2luZCI6ImV4dHJhY3QiLCJvZmZzZXQiOjEyOCwicGFyYW1zX2hhc2giOiI1MDA2NzNlYzlmZTVjODgxYTFjZTgwYjU4ZGIyOTZkMGJjMzMzZDlmN2EwY2NmMGE3MDRkNjViMDdiMzQzNjczIiwidiI6MX0",
+      "value": {
+        "v": 1,
+        "kind": "extract",
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "params_hash": "500673ec9fe5c881a1ce80b58db296d0bc333d9f7a0ccf0a704d65b07b343673",
+        "bbox": [10.0, 20.0, 300.0, 400.0],
+        "offset": 128,
+        "exp": 1798179600
+      }
+    },
+    {
+      "name": "cursor_search_doc_valid",
+      "kind": "cursor",
+      "schema": "cursor_ref.schema.json#/$defs/CursorPayload",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "params": {
+        "scope": "document",
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "query": "tax"
+      },
+      "token": "v1:eyJhcnRpZmFjdF9pZCI6InNoYTI1NjoxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwiZXhwIjoxNzk4MTc5NjAwLCJraW5kIjoic2VhcmNoIiwib2Zmc2V0IjoyMCwicGFyYW1zX2hhc2giOiIzMjE5Mjc2MmEwMTkxNDViZTRiMGQwNzMyZmRkMTAxOGJkOWZjNWFhNmY4MTJkY2E1OTViOWY1Yzc1Yzg3ZmRlIiwidiI6MX0",
+      "value": {
+        "v": 1,
+        "kind": "search",
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "params_hash": "32192762a019145be4b0d0732fdd1018bd9fc5aa6f812dca595b9f5c75c87fde",
+        "offset": 20,
+        "exp": 1798179600
+      }
+    },
+    {
+      "name": "cursor_search_corpus_valid",
+      "kind": "cursor",
+      "schema": "cursor_ref.schema.json#/$defs/CursorPayload",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "params": {
+        "scope": "corpus",
+        "query": "Fukuoka"
+      },
+      "token": "v1:eyJleHAiOjE3OTgxNzk2MDAsImtpbmQiOiJzZWFyY2giLCJvZmZzZXQiOjQwLCJwYXJhbXNfaGFzaCI6IjNkYWZkNjRjZjFkY2NiYzJmYjY5ZGNkMGNjNzE0ZTE3ZjVmOWFjNzNmZjdiMTJiYTUyY2ZjZTE3MDIzYjllMzMiLCJzbmFwc2hvdF9pZCI6InNuYXBfMjAyNjEyMjVfMDAxIiwidiI6MX0",
+      "value": {
+        "v": 1,
+        "kind": "search",
+        "snapshot_id": "snap_20261225_001",
+        "params_hash": "3dafd64cf1dccbc2fb69dcd0cc714e17f5f9ac73ff7b12ba52cfce17023b9e33",
+        "offset": 40,
+        "exp": 1798179600
+      }
+    },
+    {
+      "name": "cursor_corpus_valid",
+      "kind": "cursor",
+      "schema": "cursor_ref.schema.json#/$defs/CursorPayload",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "params": {
+        "sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "ocr_as_needed": true
+      },
+      "token": "v1:eyJleHAiOjE3OTgxNzk2MDAsImtpbmQiOiJjb3JwdXMiLCJvZmZzZXQiOjEwMCwicGFyYW1zX2hhc2giOiI2NjQyOTQxMjBkN2I5YzlkMmQ0N2JlZWQ4OTI5MTE1OWZjOTU3YzY5ZGJhNzNkNjRhMjhhNDhiZjI5NTFiZTI1Iiwic25hcHNob3RfaWQiOiJzbmFwXzIwMjYxMjI1XzAwMSIsInYiOjF9",
+      "value": {
+        "v": 1,
+        "kind": "corpus",
+        "snapshot_id": "snap_20261225_001",
+        "params_hash": "664294120d7b9c9d2d47beed89291159fc957c69dba73d64a28a48bf2951be25",
+        "offset": 100,
+        "exp": 1798179600
+      }
+    },
+    {
+      "name": "cursor_hit_ref_valid",
+      "kind": "cursor",
+      "schema": "cursor_ref.schema.json#/$defs/CursorPayload",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "token": "v1:eyJhcnRpZmFjdF9pZCI6InNoYTI1NjoxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwiYmJveCI6WzcyLjAsMTIwLjUsNDIwLjAsMTQ1LjI1XSwiZXhwIjoxNzk4MTc5NjAwLCJraW5kIjoiaGl0X3JlZiIsInBhZ2UiOjIsInYiOjF9",
+      "value": {
+        "v": 1,
+        "kind": "hit_ref",
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "page": 2,
+        "bbox": [72.0, 120.5, 420.0, 145.25],
+        "exp": 1798179600
+      }
+    },
+    {
+      "name": "neg_cursor_expired",
+      "kind": "cursor",
+      "schema": "cursor_ref.schema.json#/$defs/CursorPayload",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "expect_stale": true,
+      "token": "v1:eyJhcnRpZmFjdF9pZCI6InNoYTI1NjoxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwiZXhwIjoxNzk4MTc1OTkwLCJraW5kIjoiZXh0cmFjdCIsIm9mZnNldCI6MCwicGFyYW1zX2hhc2giOiI1MDA2NzNlYzlmZTVjODgxYTFjZTgwYjU4ZGIyOTZkMGJjMzMzZDlmN2EwY2NmMGE3MDRkNjViMDdiMzQzNjczIiwidiI6MX0",
+      "value": {
+        "v": 1,
+        "kind": "extract",
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "params_hash": "500673ec9fe5c881a1ce80b58db296d0bc333d9f7a0ccf0a704d65b07b343673",
+        "offset": 0,
+        "exp": 1798175990
+      }
+    },
+    {
+      "name": "neg_cursor_params_hash_mismatch",
+      "kind": "cursor",
+      "schema": "cursor_ref.schema.json#/$defs/CursorPayload",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "expect_stale": true,
+      "params": {
+        "source": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "pages": "1-10",
+        "include": ["text"],
+        "format": "json"
+      },
+      "token": "v1:eyJhcnRpZmFjdF9pZCI6InNoYTI1NjoxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwiZXhwIjoxNzk4MTc5NjAwLCJraW5kIjoiZXh0cmFjdCIsIm9mZnNldCI6NDA5NiwicGFyYW1zX2hhc2giOiI1MDA2NzNlYzlmZTVjODgxYTFjZTgwYjU4ZGIyOTZkMGJjMzMzZDlmN2EwY2NmMGE3MDRkNjViMDdiMzQzNjczIiwidiI6MX0",
+      "value": {
+        "v": 1,
+        "kind": "extract",
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "params_hash": "500673ec9fe5c881a1ce80b58db296d0bc333d9f7a0ccf0a704d65b07b343673",
+        "offset": 4096,
+        "exp": 1798179600
+      }
+    },
+    {
+      "name": "neg_cursor_wrong_version",
+      "kind": "cursor",
+      "schema": "cursor_ref.schema.json#/$defs/CursorPayload",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "token": "v1:eyJhcnRpZmFjdF9pZCI6InNoYTI1NjoxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwiZXhwIjoxNzk4MTc5NjAwLCJraW5kIjoiZXh0cmFjdCIsIm9mZnNldCI6MCwicGFyYW1zX2hhc2giOiI1MDA2NzNlYzlmZTVjODgxYTFjZTgwYjU4ZGIyOTZkMGJjMzMzZDlmN2EwY2NmMGE3MDRkNjViMDdiMzQzNjczIiwidiI6Mn0",
+      "value": {
+        "v": 2,
+        "kind": "extract",
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "params_hash": "500673ec9fe5c881a1ce80b58db296d0bc333d9f7a0ccf0a704d65b07b343673",
+        "offset": 0,
+        "exp": 1798179600
+      }
+    },
+    {
+      "name": "neg_cursor_bad_kind",
+      "kind": "cursor",
+      "schema": "cursor_ref.schema.json#/$defs/CursorPayload",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "token": "v1:eyJhcnRpZmFjdF9pZCI6InNoYTI1NjoxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwiZXhwIjoxNzk4MTc5NjAwLCJraW5kIjoidW5rbm93bl9raW5kIiwib2Zmc2V0IjowLCJwYXJhbXNfaGFzaCI6IjUwMDY3M2VjOWZlNWM4ODFhMWNlODBiNThkYjI5NmQwYmMzMzNkOWY3YTBjY2YwYTcwNGQ2NWIwN2IzNDM2NzMiLCJ2IjoxfQ",
+      "value": {
+        "v": 1,
+        "kind": "unknown_kind",
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "params_hash": "500673ec9fe5c881a1ce80b58db296d0bc333d9f7a0ccf0a704d65b07b343673",
+        "offset": 0,
+        "exp": 1798179600
+      }
+    },
+    {
+      "name": "neg_cursor_extract_missing_artifact",
+      "kind": "cursor",
+      "schema": "cursor_ref.schema.json#/$defs/CursorPayload",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "token": "v1:eyJleHAiOjE3OTgxNzk2MDAsImtpbmQiOiJleHRyYWN0Iiwib2Zmc2V0IjoxMCwicGFyYW1zX2hhc2giOiI1MDA2NzNlYzlmZTVjODgxYTFjZTgwYjU4ZGIyOTZkMGJjMzMzZDlmN2EwY2NmMGE3MDRkNjViMDdiMzQzNjczIiwidiI6MX0",
+      "value": {
+        "v": 1,
+        "kind": "extract",
+        "params_hash": "500673ec9fe5c881a1ce80b58db296d0bc333d9f7a0ccf0a704d65b07b343673",
+        "offset": 10,
+        "exp": 1798179600
+      }
+    },
+    {
+      "name": "neg_cursor_extract_missing_params_hash",
+      "kind": "cursor",
+      "schema": "cursor_ref.schema.json#/$defs/CursorPayload",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "token": "v1:eyJhcnRpZmFjdF9pZCI6InNoYTI1NjoxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwiZXhwIjoxNzk4MTc5NjAwLCJraW5kIjoiZXh0cmFjdCIsIm9mZnNldCI6MTAsInYiOjF9",
+      "value": {
+        "v": 1,
+        "kind": "extract",
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "offset": 10,
+        "exp": 1798179600
+      }
+    },
+    {
+      "name": "neg_cursor_corpus_missing_snapshot",
+      "kind": "cursor",
+      "schema": "cursor_ref.schema.json#/$defs/CursorPayload",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "token": "v1:eyJleHAiOjE3OTgxNzk2MDAsImtpbmQiOiJjb3JwdXMiLCJvZmZzZXQiOjEwLCJwYXJhbXNfaGFzaCI6IjY2NDI5NDEyMGQ3YjljOWQyZDQ3YmVlZDg5MjkxMTU5ZmM5NTdjNjlkYmE3M2Q2NGEyOGE0OGJmMjk1MWJlMjUiLCJ2IjoxfQ",
+      "value": {
+        "v": 1,
+        "kind": "corpus",
+        "params_hash": "664294120d7b9c9d2d47beed89291159fc957c69dba73d64a28a48bf2951be25",
+        "offset": 10,
+        "exp": 1798179600
+      }
+    },
+    {
+      "name": "neg_cursor_hit_ref_missing_page",
+      "kind": "cursor",
+      "schema": "cursor_ref.schema.json#/$defs/CursorPayload",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "token": "v1:eyJhcnRpZmFjdF9pZCI6InNoYTI1NjoxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwiZXhwIjoxNzk4MTc5NjAwLCJraW5kIjoiaGl0X3JlZiIsInYiOjF9",
+      "value": {
+        "v": 1,
+        "kind": "hit_ref",
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "exp": 1798179600
+      }
+    },
+    {
+      "name": "neg_cursor_hit_ref_inverted_bbox_semantic",
+      "kind": "cursor",
+      "schema": "cursor_ref.schema.json#/$defs/CursorPayload",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "token": "v1:eyJhcnRpZmFjdF9pZCI6InNoYTI1NjoxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwiYmJveCI6WzIwMC4wLDEwMC4wLDEwMC4wLDIwMC4wXSwiZXhwIjoxNzk4MTc5NjAwLCJraW5kIjoiaGl0X3JlZiIsInBhZ2UiOjEsInYiOjF9",
+      "value": {
+        "v": 1,
+        "kind": "hit_ref",
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "page": 1,
+        "bbox": [200.0, 100.0, 100.0, 200.0],
+        "exp": 1798179600
+      }
+    },
+    {
+      "name": "neg_cursor_unknown_field",
+      "kind": "cursor",
+      "schema": "cursor_ref.schema.json#/$defs/CursorPayload",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "token": "v1:eyJhcnRpZmFjdF9pZCI6InNoYTI1NjoxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwiZXhwIjoxNzk4MTc5NjAwLCJleHRyYSI6MSwia2luZCI6ImV4dHJhY3QiLCJvZmZzZXQiOjAsInBhcmFtc19oYXNoIjoiNTAwNjczZWM5ZmU1Yzg4MWExY2U4MGI1OGRiMjk2ZDBiYzMzM2Q5ZjdhMGNjZjBhNzA0ZDY1YjA3YjM0MzY3MyIsInYiOjF9",
+      "value": {
+        "v": 1,
+        "kind": "extract",
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "params_hash": "500673ec9fe5c881a1ce80b58db296d0bc333d9f7a0ccf0a704d65b07b343673",
+        "offset": 0,
+        "exp": 1798179600,
+        "extra": 1
+      }
+    },
+    {
+      "name": "neg_token_bad_prefix",
+      "kind": "cursor_token",
+      "schema": "cursor_ref.schema.json#/$defs/CursorToken",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "token": "v2:eyJ2IjoxfQ",
+      "value": "v2:eyJ2IjoxfQ"
+    },
+    {
+      "name": "neg_token_padded_base64",
+      "kind": "cursor_token",
+      "schema": "cursor_ref.schema.json#/$defs/CursorToken",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "token": "v1:eyJ2IjoxfQ==",
+      "value": "v1:eyJ2IjoxfQ=="
+    },
+    {
+      "name": "neg_token_invalid_json",
+      "kind": "cursor_token",
+      "schema": "cursor_ref.schema.json#/$defs/CursorToken",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "token": "v1:bm90LWpzb24",
+      "value": "v1:bm90LWpzb24"
+    },
+    {
+      "name": "cursor_artifact_list_valid",
+      "kind": "cursor",
+      "schema": "cursor_ref.schema.json#/$defs/CursorPayload",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "params": {
+        "action": "list",
+        "retention": "origin",
+        "limit": 50
+      },
+      "token": "v1:eyJleHAiOjE3OTgxNzk2MDAsImtpbmQiOiJhcnRpZmFjdF9saXN0Iiwib2Zmc2V0Ijo1MCwicGFyYW1zX2hhc2giOiJiODM0NjM2ZWYxYjYxZjExMmM3NTEyN2Q3NzEzOWRjMTZkNDBjMjkzZGEyZjQwNjNmZGM4NjEwMGNlZjlhYjkwIiwidiI6MX0",
+      "value": {
+        "v": 1,
+        "kind": "artifact_list",
+        "params_hash": "b834636ef1b61f112c75127d77139dc16d40c293da2f4063fdc86100cef9ab90",
+        "offset": 50,
+        "exp": 1798179600
+      }
+    },
+    {
+      "name": "cursor_job_list_valid",
+      "kind": "cursor",
+      "schema": "cursor_ref.schema.json#/$defs/CursorPayload",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "params": {
+        "state": "completed",
+        "limit": 25
+      },
+      "token": "v1:eyJleHAiOjE3OTgxNzk2MDAsImtpbmQiOiJqb2JfbGlzdCIsIm9mZnNldCI6MjUsInBhcmFtc19oYXNoIjoiYmZmYjViNjkwMTA1MGM1YTQ4YWJiY2RhYmNhODU2MTFkNGFiNzY2Yzc2YTRjZGZlMTU5YjZlNjY5MzU2MmJmMCIsInYiOjF9",
+      "value": {
+        "v": 1,
+        "kind": "job_list",
+        "params_hash": "bffb5b6901050c5a48abbcdabca85611d4ab766c76a4cdfe159b6e6693562bf0",
+        "offset": 25,
+        "exp": 1798179600
+      }
+    },
+    {
+      "name": "neg_cursor_hit_ref_bbox_len_3",
+      "kind": "cursor",
+      "schema": "cursor_ref.schema.json#/$defs/CursorPayload",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "token": "v1:eyJhcnRpZmFjdF9pZCI6InNoYTI1NjoxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwiYmJveCI6WzEwLjAsMjAuMCwxMDAuMF0sImV4cCI6MTc5ODE3OTYwMCwia2luZCI6ImhpdF9yZWYiLCJwYWdlIjoxLCJ2IjoxfQ",
+      "value": {
+        "v": 1,
+        "kind": "hit_ref",
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "page": 1,
+        "bbox": [10.0, 20.0, 100.0],
+        "exp": 1798179600
+      }
+    },
+    {
+      "name": "neg_cursor_hit_ref_bbox_len_5",
+      "kind": "cursor",
+      "schema": "cursor_ref.schema.json#/$defs/CursorPayload",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "token": "v1:eyJhcnRpZmFjdF9pZCI6InNoYTI1NjoxMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExMTExIiwiYmJveCI6WzEwLjAsMjAuMCwxMDAuMCwyMDAuMCwzMDAuMF0sImV4cCI6MTc5ODE3OTYwMCwia2luZCI6ImhpdF9yZWYiLCJwYWdlIjoxLCJ2IjoxfQ",
+      "value": {
+        "v": 1,
+        "kind": "hit_ref",
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "page": 1,
+        "bbox": [10.0, 20.0, 100.0, 200.0, 300.0],
+        "exp": 1798179600
+      }
+    },
+    {
+      "name": "neg_token_trailing_newline",
+      "kind": "cursor_token",
+      "schema": "cursor_ref.schema.json#/$defs/CursorToken",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "token": "v1:eyJ2IjoxfQ\n",
+      "value": "v1:eyJ2IjoxfQ\n"
+    }
+  ]
+}

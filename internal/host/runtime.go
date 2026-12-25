@@ -57,11 +57,16 @@ type Runtime struct {
 // SetDisabledTools removes tools from this instance server-side: they
 // are neither advertised nor callable. Unknown names are an error so a
 // typo in config fails closed at startup instead of silently leaving a
-// mutating tool enabled.
-func (r *Runtime) SetDisabledTools(names []string) error {
+// mutating tool enabled. extraKnown names tools owned by other packs
+// (the 21 document/job tools): disabling one is valid config, it just
+// has no host-side effect beyond this runtime remembering the name.
+func (r *Runtime) SetDisabledTools(names []string, extraKnown ...string) error {
 	known := map[string]bool{}
 	for _, t := range Tools() {
 		known[t.Name] = true
+	}
+	for _, name := range extraKnown {
+		known[name] = true
 	}
 	disabled := map[string]bool{}
 	for _, n := range names {

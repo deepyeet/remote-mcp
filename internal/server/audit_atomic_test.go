@@ -47,8 +47,9 @@ func TestSummarizeArgsAtomicEditRedactsBodies(t *testing.T) {
 }
 
 // M2 regression: the files/dry_run special cases must not fire for
-// other tools — a files key there is redacted as a byte count and
-// its path strings never reach the audit record.
+// other tools — a files key there is collapsed into the B1
+// _redacted_args summary (unallowlisted keys never appear by name)
+// and its path strings never reach the audit record.
 func TestSummarizeArgsFilesGateIsToolScoped(t *testing.T) {
 	raw := json.RawMessage(`{
 		"cmd": "ls", "dry_run": true,
@@ -60,11 +61,14 @@ func TestSummarizeArgsFilesGateIsToolScoped(t *testing.T) {
 		if strings.Contains(string(blob), "secret-path") {
 			t.Fatalf("tool %q: audit summary leaked files path: %s", tool, blob)
 		}
-		if _, ok := out["files"].(string); !ok {
-			t.Fatalf("tool %q: files not redacted to byte count: %v", tool, out["files"])
+		if _, ok := out["files"]; ok {
+			t.Fatalf("tool %q: files key not collapsed: %v", tool, out)
 		}
-		if _, ok := out["dry_run"].(string); !ok {
-			t.Fatalf("tool %q: dry_run not redacted: %v", tool, out["dry_run"])
+		if _, ok := out["dry_run"]; ok {
+			t.Fatalf("tool %q: dry_run key not collapsed: %v", tool, out)
+		}
+		if _, ok := out["_redacted_args"].(string); !ok {
+			t.Fatalf("tool %q: no _redacted_args summary: %v", tool, out)
 		}
 	}
 	// The gated tool still gets the structured summary.

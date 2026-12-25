@@ -1,0 +1,494 @@
+{
+  "$defs": {
+    "document_redact__CompletedOutput": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "apply"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "properties": {
+              "verification_passed": {
+                "const": true
+              }
+            },
+            "required": [
+              "output_artifact_id"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "preview"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "required": [
+              "preview_artifact_id",
+              "preview_binding_hash"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "mode": {
+          "enum": [
+            "preview",
+            "apply"
+          ],
+          "type": "string"
+        },
+        "output_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "preview_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "preview_binding_hash": {
+          "$ref": "#/$defs/envelope__SHA256Hex"
+        },
+        "preview_deleted": {
+          "type": "boolean"
+        },
+        "redacted_regions": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "const": "completed",
+          "type": "string"
+        },
+        "verification_passed": {
+          "type": "boolean"
+        },
+        "verification_report": {
+          "$ref": "#/$defs/document_redact__VerificationReport"
+        }
+      },
+      "required": [
+        "job_id",
+        "state",
+        "mode",
+        "redacted_regions",
+        "verification_passed",
+        "verification_report"
+      ],
+      "type": "object"
+    },
+    "document_redact__VerificationReport": {
+      "additionalProperties": false,
+      "properties": {
+        "affected_pages": {
+          "items": {
+            "$ref": "#/$defs/envelope__PageNumber"
+          },
+          "maxItems": 2000,
+          "type": "array"
+        },
+        "channels_checked": {
+          "items": {
+            "enum": [
+              "body_text",
+              "split_tj",
+              "ocr_layer",
+              "info_dict",
+              "xmp_metadata",
+              "outlines",
+              "embedded_files",
+              "annotations",
+              "acroform_values",
+              "thumbnails",
+              "incremental_history"
+            ],
+            "type": "string"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
+        "detector_rerun_hits": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mask_uniform": {
+          "type": "boolean"
+        },
+        "outside_ssim_min": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "residue_count": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "channels_checked",
+        "residue_count",
+        "detector_rerun_hits",
+        "mask_uniform",
+        "outside_ssim_min"
+      ],
+      "type": "object"
+    },
+    "envelope__Arch": {
+      "description": "Worker CPU architecture.",
+      "enum": [
+        "amd64",
+        "arm64"
+      ],
+      "type": "string"
+    },
+    "envelope__ArtifactID": {
+      "description": "Content-addressed immutable artifact identifier (SHA-256 hex digest). Never a host filesystem path.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "envelope__AsyncCancelledOutput": {
+      "additionalProperties": false,
+      "description": "Shared cancelled async tool output shape. Forbids completed result fields and error.",
+      "properties": {
+        "done": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "reason": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "stage": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "state": {
+          "const": "cancelled",
+          "type": "string"
+        },
+        "total": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "version": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "job_id",
+        "state"
+      ],
+      "type": "object"
+    },
+    "envelope__AsyncFailedOutput": {
+      "additionalProperties": false,
+      "description": "Shared failed async tool output shape. Requires error and forbids completed result fields.",
+      "properties": {
+        "done": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "error": {
+          "$ref": "#/$defs/error__StructuredError"
+        },
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "partial": {
+          "type": "boolean"
+        },
+        "stage": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "state": {
+          "const": "failed",
+          "type": "string"
+        },
+        "total": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "version": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "job_id",
+        "state",
+        "error"
+      ],
+      "type": "object"
+    },
+    "envelope__AsyncPendingOutput": {
+      "additionalProperties": false,
+      "description": "Shared non-terminal async tool output shape when wait_ms elapsed before completion. Strictly forbids completed result fields and error.",
+      "properties": {
+        "done": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "stage": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "queued",
+            "working"
+          ],
+          "type": "string"
+        },
+        "total": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "version": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "job_id",
+        "state"
+      ],
+      "type": "object"
+    },
+    "envelope__DeploymentProfile": {
+      "description": "Server deployment profile.",
+      "enum": [
+        "vm-doc",
+        "pi-doc",
+        "off"
+      ],
+      "type": "string"
+    },
+    "envelope__ExecutedOn": {
+      "additionalProperties": false,
+      "description": "Output envelope execution host descriptor without leaking raw hostnames or host paths.",
+      "properties": {
+        "arch": {
+          "$ref": "#/$defs/envelope__Arch"
+        },
+        "deployment_profile": {
+          "$ref": "#/$defs/envelope__DeploymentProfile"
+        }
+      },
+      "required": [
+        "deployment_profile",
+        "arch"
+      ],
+      "type": "object"
+    },
+    "envelope__JobID": {
+      "description": "Opaque server-generated job identifier.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^job_[A-Za-z0-9_-]{8,64}$",
+      "type": "string"
+    },
+    "envelope__PageNumber": {
+      "description": "1-indexed page number.",
+      "maximum": 1000000,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "envelope__SHA256Hex": {
+      "description": "Lowercase 64-character SHA-256 hex digest.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "error__ErrorCode": {
+      "description": "Exact 29-value stable machine-routable error code enum from Plan 4.2. Audit logs record ONLY error_code, never raw error prose.",
+      "enum": [
+        "encrypted_pdf",
+        "password_required",
+        "password_wrong",
+        "xfa_form",
+        "signed_form_protected",
+        "unsupported_format",
+        "missing_dependency",
+        "model_missing",
+        "low_confidence_review",
+        "no_document",
+        "output_exists",
+        "path_outside_roots",
+        "queue_full",
+        "worker_unavailable",
+        "worker_crashed",
+        "worker_restarted",
+        "resource_limit",
+        "budget_exceeded",
+        "timeout",
+        "cancelled",
+        "validation_failed",
+        "redaction_residue",
+        "form_field_unknown",
+        "form_value_invalid",
+        "unmapped_glyphs",
+        "signature_invalid",
+        "duplicate_of",
+        "cursor_stale",
+        "needs_input"
+      ],
+      "type": "string"
+    },
+    "error__StructuredError": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "error_code": {
+                "const": "needs_input"
+              }
+            },
+            "required": [
+              "error_code"
+            ]
+          },
+          "then": {
+            "required": [
+              "needs_input"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "error_code": {
+                "not": {
+                  "enum": [
+                    "needs_input",
+                    "password_required"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "error_code"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "needs_input"
+              ]
+            }
+          }
+        }
+      ],
+      "description": "Typed structured error returned by workers and protocol.Result.StructError.",
+      "properties": {
+        "error": {
+          "description": "Sanitized human-readable error message (1..1024 Unicode codepoints; no host paths, no stack traces, no secrets, no raw document text).",
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string"
+        },
+        "error_code": {
+          "$ref": "#/$defs/error__ErrorCode"
+        },
+        "hint": {
+          "description": "Actionable guidance for caller recovery.",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "needs_input": {
+          "description": "Missing input parameter names when error_code is needs_input or password_required.",
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "next_action": {
+          "description": "Recommended follow-up tool or action token (e.g. 'retry_later', 'provide_password_ref', 'inspect_first', 'preview_redact_first').",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "retry_after_ms": {
+          "description": "Suggested backoff delay in milliseconds for retryable errors such as queue_full or worker_unavailable.",
+          "maximum": 3600000,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "error_code",
+        "error"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://remote-mcp.local/schemas/v1/bundled/document_redact.output.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Standalone bundled JSON Schema 2020-12 output contract for document_redact. Generated deterministically from schemas/v1/tools/document_redact.schema.json#/$defs/output by schemas/v1/bundle.py. Do not edit manually.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/envelope__AsyncPendingOutput"
+    },
+    {
+      "$ref": "#/$defs/document_redact__CompletedOutput"
+    },
+    {
+      "$ref": "#/$defs/envelope__AsyncFailedOutput"
+    },
+    {
+      "$ref": "#/$defs/envelope__AsyncCancelledOutput"
+    }
+  ],
+  "title": "document_redact (output)"
+}

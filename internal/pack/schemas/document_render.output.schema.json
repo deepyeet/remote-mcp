@@ -1,0 +1,84 @@
+{
+  "$defs": {
+    "envelope__Arch": {
+      "description": "Worker CPU architecture.",
+      "enum": [
+        "amd64",
+        "arm64"
+      ],
+      "type": "string"
+    },
+    "envelope__ArtifactID": {
+      "description": "Content-addressed immutable artifact identifier (SHA-256 hex digest). Never a host filesystem path.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "envelope__DeploymentProfile": {
+      "description": "Server deployment profile.",
+      "enum": [
+        "vm-doc",
+        "pi-doc",
+        "off"
+      ],
+      "type": "string"
+    },
+    "envelope__ExecutedOn": {
+      "additionalProperties": false,
+      "description": "Output envelope execution host descriptor without leaking raw hostnames or host paths.",
+      "properties": {
+        "arch": {
+          "$ref": "#/$defs/envelope__Arch"
+        },
+        "deployment_profile": {
+          "$ref": "#/$defs/envelope__DeploymentProfile"
+        }
+      },
+      "required": [
+        "deployment_profile",
+        "arch"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://remote-mcp.local/schemas/v1/bundled/document_render.output.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Standalone bundled JSON Schema 2020-12 output contract for document_render. Generated deterministically from schemas/v1/tools/document_render.schema.json#/$defs/output by schemas/v1/bundle.py. Do not edit manually.",
+  "properties": {
+    "artifact_id": {
+      "$ref": "#/$defs/envelope__ArtifactID"
+    },
+    "executed_on": {
+      "$ref": "#/$defs/envelope__ExecutedOn"
+    },
+    "render_artifact_ids": {
+      "items": {
+        "$ref": "#/$defs/envelope__ArtifactID"
+      },
+      "maxItems": 4,
+      "type": "array"
+    },
+    "rendered_count": {
+      "maximum": 4,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "total_image_bytes": {
+      "description": "Total raw bytes across inline MCP ImageContent blocks, capped at 2.4 MiB (2516582 bytes).",
+      "maximum": 2516582,
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "required": [
+    "artifact_id",
+    "rendered_count",
+    "total_image_bytes",
+    "render_artifact_ids"
+  ],
+  "title": "document_render (output)",
+  "type": "object"
+}

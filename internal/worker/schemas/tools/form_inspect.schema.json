@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/tools/form_inspect.schema.json",
+  "title": "form_inspect Tool Schema",
+  "description": "Tool contract for form_inspect (sync, v1.1, read/full, R=T D=F I=T O=F). Inspects AcroForm, XFA, flat-form candidates, DocMDP/signature status, and JS calculation fields without executing JS. Consumers MUST extract InputSchema from #/$defs/input and OutputSchema from #/$defs/output.",
+  "$defs": {
+    "FormFieldOption": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["export_value", "display_value"],
+      "properties": {
+        "export_value": { "type": "string", "maxLength": 256 },
+        "display_value": { "type": "string", "maxLength": 256 }
+      }
+    },
+    "FormField": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "field_type", "page", "bbox", "required", "read_only"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "field_type": {
+          "type": "string",
+          "enum": ["text", "checkbox", "radio", "dropdown", "listbox", "signature", "button", "flat_label"]
+        },
+        "page": { "$ref": "../envelope.schema.json#/$defs/PageNumber" },
+        "bbox": { "$ref": "../envelope.schema.json#/$defs/PdfRect" },
+        "value": {
+          "oneOf": [
+            { "type": "string", "maxLength": 4096 },
+            { "type": "boolean" },
+            { "type": "null" }
+          ]
+        },
+        "options": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/FormFieldOption" },
+          "maxItems": 256
+        },
+        "required": { "type": "boolean" },
+        "read_only": { "type": "boolean" },
+        "max_len": { "type": "integer", "minimum": 1 },
+        "is_comb": { "type": "boolean" },
+        "is_rich_text": { "type": "boolean" },
+        "has_calculation": { "type": "boolean" }
+      }
+    },
+    "SignatureInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["field_name", "signed", "status"],
+      "properties": {
+        "field_name": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "signed": { "type": "boolean" },
+        "status": {
+          "type": "string",
+          "enum": ["unsigned", "valid", "invalid", "unverified_chain", "docmdp_locked"]
+        },
+        "signer_cn": { "type": "string", "maxLength": 256 },
+        "signed_at": { "$ref": "../envelope.schema.json#/$defs/TimestampRFC3339" },
+        "docmdp_permission": { "type": "integer", "enum": [1, 2, 3] }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source"],
+      "properties": {
+        "source": { "$ref": "../envelope.schema.json#/$defs/SourceRef" },
+        "detect_flat_labels": { "type": "boolean", "default": false },
+        "verify_signatures": { "type": "boolean", "default": true },
+        "password_ref": { "$ref": "../envelope.schema.json#/$defs/PasswordRef" },
+        "_ack": { "$ref": "../envelope.schema.json#/$defs/AckFlag" }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "artifact_id",
+        "form_type",
+        "has_xfa",
+        "has_signatures",
+        "docmdp_restricted",
+        "has_js_calculations",
+        "field_count",
+        "fields",
+        "signatures",
+        "content_warning"
+      ],
+      "properties": {
+        "artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "form_type": { "type": "string", "enum": ["acroform", "xfa", "hybrid_xfa", "flat", "none"] },
+        "has_xfa": { "type": "boolean" },
+        "has_signatures": { "type": "boolean" },
+        "docmdp_restricted": { "type": "boolean" },
+        "has_js_calculations": { "type": "boolean" },
+        "field_count": { "type": "integer", "minimum": 0 },
+        "fields": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/FormField" },
+          "maxItems": 2000
+        },
+        "signatures": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SignatureInfo" },
+          "maxItems": 64
+        },
+        "content_warning": { "$ref": "../envelope.schema.json#/$defs/ContentWarning" },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      }
+    }
+  }
+}

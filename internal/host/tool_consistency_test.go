@@ -1,10 +1,12 @@
 package host
 
 // Cross-file allowlist consistency: a tool is only real when every
-// wiring point agrees — runtime Tools()/Call, client.py ALL_TOOLS,
+// wiring point agrees — runtime Tools()/Call (42 host tools) plus
+// the document pack registry (21 tools), client.py
+// HOST_TOOLS/DOCUMENT_TOOLS/ALL_TOOLS (63-tool union),
 // connector.example.json, install_client.py count text, and the CLI
-// CWD_TOOLS set (exactly the tools whose schema accepts cwd). This
-// test is the guard the next-wave review found missing.
+// CWD_TOOLS set (exactly the host tools whose schema accepts cwd).
+// This test is the guard the next-wave review found missing.
 
 import (
 	"context"
@@ -17,6 +19,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/deepyeet/remote-mcp/internal/pack"
 )
 
 func repoRoot(t *testing.T) string {
@@ -41,15 +45,19 @@ func readRepoFile(t *testing.T, rel string) string {
 // quotedBlock extracts the double-quoted strings between start and the
 // next closing brace at column zero-ish (Python set literals here).
 func quotedBlock(t *testing.T, text, start string) map[string]bool {
+	return quotedBlockEnd(t, text, start, "}")
+}
+
+func quotedBlockEnd(t *testing.T, text, start, end string) map[string]bool {
 	t.Helper()
 	i := strings.Index(text, start)
 	if i < 0 {
 		t.Fatalf("marker %q not found", start)
 	}
 	rest := text[i+len(start):]
-	j := strings.Index(rest, "}")
+	j := strings.Index(rest, end)
 	if j < 0 {
-		t.Fatalf("block after %q not closed", start)
+		t.Fatalf("block after %q not closed by %q", start, end)
 	}
 	out := map[string]bool{}
 	for _, m := range regexp.MustCompile(`"([a-z_]+)"`).FindAllStringSubmatch(rest[:j], -1) {
@@ -86,12 +94,47 @@ func TestToolAllowlistConsistency(t *testing.T) {
 		t.Fatal("atomic_edit missing from Tools()")
 	}
 
-	clientTools := quotedBlock(t, readRepoFile(t, "deploy/client.py"), "ALL_TOOLS: set[str] = {")
-	if d := setDiff(runtimeTools, clientTools); len(d) > 0 {
-		t.Errorf("in runtime Tools() but not client.py ALL_TOOLS: %v", d)
+	documentTools := map[string]bool{}
+	for _, name := range pack.Names() {
+		if documentTools[name] {
+			t.Fatalf("duplicate tool %q in pack.Names()", name)
+		}
+		if runtimeTools[name] {
+			t.Fatalf("tool %q in both host Tools() and document pack", name)
+		}
+		documentTools[name] = true
 	}
-	if d := setDiff(clientTools, runtimeTools); len(d) > 0 {
-		t.Errorf("in client.py ALL_TOOLS but not runtime Tools(): %v", d)
+	if len(runtimeTools) != 42 || len(documentTools) != 21 {
+		t.Fatalf("host %d + document %d tools, want 42+21=63",
+			len(runtimeTools), len(documentTools))
+	}
+	unionTools := map[string]bool{}
+	for name := range runtimeTools {
+		unionTools[name] = true
+	}
+	for name := range documentTools {
+		unionTools[name] = true
+	}
+
+	clientPy := readRepoFile(t, "deploy/client.py")
+	hostClientTools := quotedBlock(t, clientPy, "HOST_TOOLS: set[str] = {")
+	if d := setDiff(runtimeTools, hostClientTools); len(d) > 0 {
+		t.Errorf("in runtime Tools() but not client.py HOST_TOOLS: %v", d)
+	}
+	if d := setDiff(hostClientTools, runtimeTools); len(d) > 0 {
+		t.Errorf("in client.py HOST_TOOLS but not runtime Tools(): %v", d)
+	}
+	docClientTools := quotedBlockEnd(t, clientPy,
+		"DOCUMENT_TOOLS: tuple[str, ...] = (", ")")
+	if d := setDiff(documentTools, docClientTools); len(d) > 0 {
+		t.Errorf("in pack.Names() but not client.py DOCUMENT_TOOLS: %v", d)
+	}
+	if d := setDiff(docClientTools, documentTools); len(d) > 0 {
+		t.Errorf("in client.py DOCUMENT_TOOLS but not pack.Names(): %v", d)
+	}
+	if !strings.Contains(clientPy,
+		"ALL_TOOLS: set[str] = HOST_TOOLS | set(DOCUMENT_TOOLS)") {
+		t.Error("client.py ALL_TOOLS is not the HOST|DOCUMENT union")
 	}
 
 	var connector struct {
@@ -107,11 +150,11 @@ func TestToolAllowlistConsistency(t *testing.T) {
 		}
 		connectorTools[name] = true
 	}
-	if d := setDiff(runtimeTools, connectorTools); len(d) > 0 {
-		t.Errorf("in runtime Tools() but not connector.example.json: %v", d)
+	if d := setDiff(unionTools, connectorTools); len(d) > 0 {
+		t.Errorf("in 63-tool union but not connector.example.json: %v", d)
 	}
-	if d := setDiff(connectorTools, runtimeTools); len(d) > 0 {
-		t.Errorf("in connector.example.json but not runtime Tools(): %v", d)
+	if d := setDiff(connectorTools, unionTools); len(d) > 0 {
+		t.Errorf("in connector.example.json but not 63-tool union: %v", d)
 	}
 
 	cliCwd := quotedBlock(t, readRepoFile(t, "deploy/cli/mcp_lib.py"), "CWD_TOOLS = frozenset({")
@@ -123,12 +166,12 @@ func TestToolAllowlistConsistency(t *testing.T) {
 	}
 
 	install := readRepoFile(t, "deploy/install_client.py")
-	m := regexp.MustCompile(`\(default: all (\d+)\)`).FindStringSubmatch(install)
+	m := regexp.MustCompile(`\(default: all (\d+)`).FindStringSubmatch(install)
 	if m == nil {
 		t.Fatal("install_client.py count text not found")
 	}
-	if n, _ := strconv.Atoi(m[1]); n != len(runtimeTools) {
-		t.Errorf("install_client.py says all %d, runtime has %d tools", n, len(runtimeTools))
+	if n, _ := strconv.Atoi(m[1]); n != len(unionTools) {
+		t.Errorf("install_client.py says all %d, union has %d tools", n, len(unionTools))
 	}
 
 	cli := readRepoFile(t, "deploy/cli/mcp")

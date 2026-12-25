@@ -209,7 +209,9 @@ class TestLanes(DaemonBase):
         shared, stubs, thread = self.start_daemon(shared)
         status = client.daemon_request({"command": "status"},
                                        timeout=5)
-        self.assertEqual(status["version"], 3)
+        self.assertEqual(status["version"], 4)
+        self.assertEqual(status["daemon_protocol"], 4)
+        self.assertEqual(status["tools"], sorted(client.ALL_TOOLS))
         self.assertEqual(status["lanes"]["total"], 4)
         long_box, long_thread = self.call_async(
             {"name": "wait_for", "arguments": {"timeout_ms": 60000}})
@@ -517,7 +519,8 @@ class TestIsLongAndEnv(unittest.TestCase):
             client.lane_count_from_env({"MCP_LANES": "0"}), 1)
         self.assertEqual(
             client.lane_count_from_env({"MCP_LANES": "x"}), 4)
-        self.assertEqual(client.DAEMON_PROTOCOL_VERSION, 3)
+        self.assertEqual(client.DAEMON_PROTOCOL_VERSION, 4)
+        self.assertEqual(client.DAEMON_PROTOCOL, 4)
         for excluded in ("http_probe", "view_image", "wait_for",
                          "lsp_diagnostics", "lsp_rename"):
             self.assertNotIn(excluded, client.PARALLEL_SAFE_TOOLS)

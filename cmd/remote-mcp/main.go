@@ -26,8 +26,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/deepyeet/remote-mcp/internal/docpack"
 	"github.com/deepyeet/remote-mcp/internal/host"
 	"github.com/deepyeet/remote-mcp/internal/mcpserver"
+	"github.com/deepyeet/remote-mcp/internal/pack"
 	"github.com/deepyeet/remote-mcp/internal/protocol"
 	"github.com/deepyeet/remote-mcp/internal/server"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -176,7 +178,7 @@ func run() error {
 	}
 
 	ensureEnv()
-	cfg, err := server.LoadConfig(*configPath)
+	cfg, err := server.LoadConfigForInstance(*configPath, *stateDir)
 	if err != nil {
 		return err
 	}
@@ -191,7 +193,7 @@ func run() error {
 		return err
 	}
 	defer runtime.Close()
-	if err := runtime.SetDisabledTools(cfg.DisabledTools); err != nil {
+	if err := runtime.SetDisabledTools(cfg.DisabledTools, pack.Names()...); err != nil {
 		return err
 	}
 	if len(cfg.DisabledTools) > 0 {
@@ -211,26 +213,162 @@ func run() error {
 	if cfg.LSP.Enabled {
 		log.Printf("lsp: enabled (allowed_roots=%d)", len(cfg.LSP.AllowedRoots))
 	}
+	disabled := map[string]bool{}
+	for _, name := range cfg.DisabledTools {
+		disabled[name] = true
+	}
+	var dp *docpack.Pack
+	if cfg.DocumentPackEnabled() {
+		if !pack.Available() {
+			return fmt.Errorf("document_pack is not available on this OS")
+		}
+		if err := pack.Validate(); err != nil {
+			return err
+		}
+		p := cfg.DocumentPack
+		dp, err = docpack.Open(docpack.Config{
+			DeploymentProfile:  p.DeploymentProfile,
+			ArtifactVisibility: p.ArtifactVisibility,
+			WorkerSocket:       p.WorkerSocket,
+			DocstoreDir:        p.DocstoreDir,
+			AllowedRoots:       p.AllowedRoots,
+			ExportRoots:        p.ExportRoots,
+			AllowHardlinks:     p.AllowHardlinks,
+			PasswordRefsFile:   p.PasswordRefsFile,
+			MaxInputBytes:      p.MaxInputBytes,
+			MaxDocstoreBytes:   p.MaxDocstoreBytes,
+			MaxPrincipalBytes:  p.MaxPrincipalBytes,
+			MaxJobOutputBytes:  p.MaxJobOutputBytes,
+			ReadCacheTTLMin:    p.ReadCacheTTLMin,
+			EphemeralTTLMin:    p.EphemeralTTLMin,
+			DerivativeTTLHours: p.DerivativeTTLHours,
+			JobTTLHours:        p.JobTTLHours,
+			HeavySlots:         p.HeavySlots,
+			LightSlots:         p.LightSlots,
+			MaxLightQueue:      p.MaxLightQueue,
+			MaxHeavyQueue:      p.MaxHeavyQueue,
+			SyncTimeoutMs:      p.SyncTimeoutMs,
+			MaxWaitMs:          p.MaxWaitMs,
+			Policy: docpack.RouterPolicy{
+				AllowGhostscriptFallback: p.AllowGhostscriptFallback,
+				EnableDocling:            p.EnableDocling,
+				EnableMineru:             p.EnableMineru,
+				EnableSemanticSearch:     p.EnableSemanticSearch,
+				EnableURLFetch:           p.EnableURLFetch,
+			},
+			DisabledTools: disabled,
+			Audit:         audit.Event,
+		})
+		if err != nil {
+			return err
+		}
+		defer dp.Close()
+		log.Printf("document_pack: profile=%s read_tools=%d full_tools=%d",
+			cfg.DeploymentProfile(),
+			len(pack.ToolsFor(protocol.AccessRead, disabled)),
+			len(pack.ToolsFor(protocol.AccessFull, disabled)))
+	}
+
+	knownHostTools := map[string]bool{}
+	for _, t := range runtime.Tools() {
+		knownHostTools[t.Name] = true
+	}
 
 	call := func(ctx context.Context, principal, tool string, args json.RawMessage) (protocol.Result, error) {
 		start := time.Now()
-		result, err := runtime.Call(ctx, principal, tool, args)
-		fields := map[string]any{
-			"principal": principal, "tool": tool,
-			"args":        server.SummarizeArgs(tool, args),
-			"duration_ms": time.Since(start).Milliseconds(),
-			"ok":          err == nil && result.Error == "",
+		var result protocol.Result
+		var err error
+		isDoc := pack.IsDocumentTool(tool)
+		knownTool := isDoc || knownHostTools[tool]
+		if isDoc {
+			// Dispatch-side enforcement, behind registration
+			// filtering and the mcpserver handler check:
+			// disabled_tools wins over access, access is
+			// re-resolved from the authenticated context.
+			switch {
+			case !cfg.DocumentPackEnabled() || dp == nil:
+				result = protocol.ErrorResult("worker_unavailable",
+					"document pack is not enabled on this instance",
+					"Enable document_pack in config to use document tools.", "enable_document_pack")
+			case disabled[tool]:
+				result = protocol.ErrorResult("validation_failed",
+					"requested tool is disabled on this instance",
+					"disabled_tools removes this tool for every principal.", "list_tools")
+			default:
+				result, err = dp.Call(ctx, principal, mcpserver.DocumentAccess(ctx), tool, args)
+			}
+		} else if !knownHostTools[tool] {
+			result = protocol.ErrorResult("validation_failed",
+				"unknown tool requested",
+				"Call tools/list for the tools available to this principal.", "list_tools")
+		} else {
+			result, err = runtime.Call(ctx, principal, tool, args)
 		}
-		if err != nil {
-			fields["error"] = err.Error()
-		} else if result.Error != "" {
-			fields["error"] = result.Error
+		fields := map[string]any{
+			"principal":   principal,
+			"tool":        server.SanitizeAuditToolName(tool, knownTool),
+			"duration_ms": time.Since(start).Milliseconds(),
+			"ok":          err == nil && !result.IsError(),
+		}
+		if isDoc || !knownTool {
+			// B1 / C-A2 / M-20: document and unknown tools use strict
+			// allowlisted doc-arg redaction and log ONLY structured
+			// error_code, never raw error prose or unknown tool names.
+			fields["args"] = server.SummarizeDocumentArgsForTool(tool, args)
+			if err != nil {
+				fields["error_code"] = "worker_crashed"
+			} else if result.StructError != nil {
+				fields["error_code"] = server.SanitizeAuditErrorCode(result.StructError.ErrorCode)
+			} else if result.Error != "" {
+				fields["error_code"] = "validation_failed"
+			}
+		} else {
+			fields["args"] = server.SummarizeArgs(tool, args)
+			if err != nil {
+				fields["error"] = err.Error()
+			} else if result.StructError != nil {
+				fields["error_code"] = server.SanitizeAuditErrorCode(result.StructError.ErrorCode)
+			} else if result.Error != "" {
+				fields["error"] = result.Error
+			}
 		}
 		audit.Event("tool_call", fields)
 		return result, err
 	}
-	mcpServer := mcpserver.New(mcpserver.Options{Tools: runtime.Tools(), Call: call})
-	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpServer }, nil)
+	// One MCP server per document-access level, prebuilt before
+	// listening. getServer runs per new session with the
+	// authenticated request, so a session's tool surface is fixed
+	// by its creator's access; the session binder stops another
+	// principal reusing that session. Building lazily under a
+	// mutex meant a registration panic in mcpserver.New (bad tool
+	// schema) surfaced per initialize request inside the SDK
+	// handler, instead of failing startup; here a
+	// panic is recovered into a startup error and the request
+	// path is a plain map lookup with no lock to hold or leak.
+	servers, err := buildAccessServers(
+		func(access protocol.DocumentAccess) []protocol.Tool {
+			tools := runtime.Tools()
+			if cfg.DocumentPackEnabled() {
+				tools = append(tools, pack.ToolsFor(access, disabled)...)
+			}
+			return tools
+		}, call)
+	if err != nil {
+		return err
+	}
+	serverFor := func(access protocol.DocumentAccess) *mcp.Server {
+		if srv, ok := servers[access]; ok {
+			return srv
+		}
+		return servers[protocol.AccessOff]
+	}
+	// SessionTimeout closes idle SDK sessions on the same clock the
+	// binder expires bindings; without it abandoned sessions (and
+	// their bindings) accumulate to the cap and never free it.
+	handler := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		return serverFor(mcpserver.DocumentAccess(r.Context()))
+	}, &mcp.StreamableHTTPOptions{SessionTimeout: server.SessionIdleTimeout})
+	binder := server.NewSessionBinder()
 
 	var ln net.Listener
 	var checker server.WhoIsChecker
@@ -291,10 +429,13 @@ func run() error {
 	}
 
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", server.Auth(cfg, checker, audit, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mux.Handle("/mcp", server.Auth(cfg, checker, audit, binder.Wrap(audit, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Body = http.MaxBytesReader(w, r.Body, protocol.MaxMessageBytes)
 		handler.ServeHTTP(w, r)
-	})))
+	}))))
+	if dp != nil {
+		mux.Handle("/docstore/v1/", server.Auth(cfg, checker, audit, dp.TransferHandler()))
+	}
 	if cfg.DesktopSocket != "" {
 		mux.Handle("/desktop/", server.Auth(cfg, checker, audit,
 			server.DesktopProxy(cfg.DesktopSocket, audit)))
@@ -323,4 +464,29 @@ func run() error {
 		return err
 	}
 	return nil
+}
+
+// buildAccessServers builds the MCP server for every document
+// access level, converting a registration panic in mcpserver.New
+// into an error so run fails startup cleanly instead of the first
+// initialize request panicking inside the SDK handler.
+func buildAccessServers(
+	toolsFor func(protocol.DocumentAccess) []protocol.Tool,
+	call func(ctx context.Context, principal, tool string, args json.RawMessage) (protocol.Result, error),
+) (servers map[protocol.DocumentAccess]*mcp.Server, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			servers = nil
+			err = fmt.Errorf("build MCP servers: %v", recovered)
+		}
+	}()
+	servers = map[protocol.DocumentAccess]*mcp.Server{}
+	for _, access := range []protocol.DocumentAccess{
+		protocol.AccessOff, protocol.AccessRead, protocol.AccessFull,
+	} {
+		servers[access] = mcpserver.New(mcpserver.Options{
+			Tools: toolsFor(access), Call: call,
+		})
+	}
+	return servers, nil
 }

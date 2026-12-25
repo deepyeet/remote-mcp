@@ -1,0 +1,213 @@
+{
+  "$defs": {
+    "artifact__ArtifactSummary": {
+      "additionalProperties": false,
+      "description": "Caller-facing artifact summary returned by artifact_manage (omits internal principal_hash).",
+      "properties": {
+        "artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "bytes": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "created_at": {
+          "$ref": "#/$defs/envelope__TimestampRFC3339"
+        },
+        "expires_at": {
+          "$ref": "#/$defs/envelope__TimestampRFC3339"
+        },
+        "label": {
+          "$ref": "#/$defs/envelope__Label"
+        },
+        "lineage_parents": {
+          "items": {
+            "$ref": "#/$defs/envelope__ArtifactID"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "media_type": {
+          "maxLength": 128,
+          "minLength": 3,
+          "type": "string"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "retention": {
+          "$ref": "#/$defs/envelope__RetentionClass"
+        },
+        "source_job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        }
+      },
+      "required": [
+        "artifact_id",
+        "bytes",
+        "media_type",
+        "retention",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "cursor_ref__CursorToken": {
+      "description": "Opaque versioned token formatted as 'v1:' followed by unpadded RFC 4648 base64url-encoded UTF-8 JSON conforming to #/$defs/CursorPayload.",
+      "maxLength": 4096,
+      "minLength": 5,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^v1:[A-Za-z0-9_-]+$",
+      "type": "string"
+    },
+    "envelope__Arch": {
+      "description": "Worker CPU architecture.",
+      "enum": [
+        "amd64",
+        "arm64"
+      ],
+      "type": "string"
+    },
+    "envelope__ArtifactID": {
+      "description": "Content-addressed immutable artifact identifier (SHA-256 hex digest). Never a host filesystem path.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "envelope__DeploymentProfile": {
+      "description": "Server deployment profile.",
+      "enum": [
+        "vm-doc",
+        "pi-doc",
+        "off"
+      ],
+      "type": "string"
+    },
+    "envelope__ExecutedOn": {
+      "additionalProperties": false,
+      "description": "Output envelope execution host descriptor without leaking raw hostnames or host paths.",
+      "properties": {
+        "arch": {
+          "$ref": "#/$defs/envelope__Arch"
+        },
+        "deployment_profile": {
+          "$ref": "#/$defs/envelope__DeploymentProfile"
+        }
+      },
+      "required": [
+        "deployment_profile",
+        "arch"
+      ],
+      "type": "object"
+    },
+    "envelope__JobID": {
+      "description": "Opaque server-generated job identifier.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^job_[A-Za-z0-9_-]{8,64}$",
+      "type": "string"
+    },
+    "envelope__Label": {
+      "description": "Shared logical basename/label pattern across all schemas (1..256 Unicode codepoints enforced via minLength/maxLength; pattern enforces allowed character class without UTF-16 vs codepoint quantifier drift; forbids slashes/backslashes/control chars/newlines and '.' or '..'). Never a host filesystem path.",
+      "maxLength": 256,
+      "minLength": 1,
+      "not": {
+        "anyOf": [
+          {
+            "enum": [
+              ".",
+              ".."
+            ]
+          },
+          {
+            "pattern": "[\\r\\n]"
+          }
+        ]
+      },
+      "pattern": "^[^/\\\\\\x00-\\x1f\\x7f]+$",
+      "type": "string"
+    },
+    "envelope__RetentionClass": {
+      "description": "Artifact retention policy class.",
+      "enum": [
+        "origin",
+        "derivative",
+        "read_cache",
+        "ephemeral_sensitive"
+      ],
+      "type": "string"
+    },
+    "envelope__TimestampRFC3339": {
+      "description": "Strict RFC 3339 timestamp: uppercase T/Z, Gregorian years 0001..9999 with exact leap-year Feb 29, seconds 00..59 (leap second 60 rejected), optional 1..9 fractional digits (trailing zeros allowed), Z or [+-]HH:MM offset (00..23:00..59, colon required), no trailing newline. Identical in schema, Go, and Python (B1).",
+      "format": "date-time",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^((000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|(0[48]|[2468][048]|[13579][26])00)-02-29)T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$",
+      "type": "string"
+    }
+  },
+  "$id": "https://remote-mcp.local/schemas/v1/bundled/artifact_manage.output.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Standalone bundled JSON Schema 2020-12 output contract for artifact_manage. Generated deterministically from schemas/v1/tools/artifact_manage.schema.json#/$defs/output by schemas/v1/bundle.py. Do not edit manually.",
+  "properties": {
+    "action": {
+      "enum": [
+        "list",
+        "info",
+        "delete",
+        "gc_cache"
+      ],
+      "type": "string"
+    },
+    "artifact": {
+      "$ref": "#/$defs/artifact__ArtifactSummary"
+    },
+    "artifact_id": {
+      "$ref": "#/$defs/envelope__ArtifactID"
+    },
+    "artifacts": {
+      "items": {
+        "$ref": "#/$defs/artifact__ArtifactSummary"
+      },
+      "maxItems": 200,
+      "type": "array"
+    },
+    "blob_unlinked": {
+      "type": "boolean"
+    },
+    "deleted": {
+      "type": "boolean"
+    },
+    "docstore_quota_bytes": {
+      "minimum": 1,
+      "type": "integer"
+    },
+    "docstore_used_bytes": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "executed_on": {
+      "$ref": "#/$defs/envelope__ExecutedOn"
+    },
+    "freed_bytes": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "next_cursor": {
+      "$ref": "#/$defs/cursor_ref__CursorToken"
+    }
+  },
+  "required": [
+    "action",
+    "docstore_used_bytes",
+    "docstore_quota_bytes"
+  ],
+  "title": "artifact_manage (output)",
+  "type": "object"
+}

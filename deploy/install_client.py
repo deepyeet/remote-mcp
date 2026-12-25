@@ -3,7 +3,11 @@
 
 Usage: install_client.py --dest DIR --provider custom.<name>
        --endpoint https://<node>.tail1d4696.ts.net/mcp
-       [--tools tool,tool,...]   (default: all 42)
+       [--tools tool,tool,...]   (default: all 63 for a fresh
+       install; preserve the existing connector.json tool list
+       when reinstalling; pass an explicit list to change an
+       instance's allowlist; an explicitly empty --tools is an
+       error, never a default)
        [--dry-run]
 
 Writes DIR/bin/client.py (0755) and DIR/connector.json (0644),
@@ -99,7 +103,29 @@ def install(dest, provider, endpoint, tools=None, dry_run=False,
         dest = Path.cwd() / dest
     _refuse_symlink(dest)
     _refuse_symlink(dest / "bin")
-    tools = sorted(tools) if tools else sorted(_client.ALL_TOOLS)
+    if tools is not None:
+        if not tools:
+            # Explicit empty is a caller bug (e.g. --tools ""
+            # from an unset variable): error instead of silently
+            # preserving/widening the allowlist.
+            raise _client.McpError(
+                "explicit empty tools list; pass --tools with at "
+                "least one tool, or omit --tools to preserve the "
+                "existing allowlist (else all tools)")
+        tools = sorted(tools)
+    elif (dest / "connector.json").exists():
+        # Reinstall default (U1.4 review M3): preserve the
+        # instance's existing allowlist. Updating client.py must
+        # never silently widen a host-only connector (36- or
+        # 42-tool) to all 63 (which would also unlock
+        # upload/download).
+        # An invalid existing config is an error, not a widen.
+        _refuse_symlink(dest / "connector.json")
+        existing = _client.load_connector_config(
+            dest / "connector.json")
+        tools = sorted(existing["tools"])
+    else:
+        tools = sorted(_client.ALL_TOOLS)
     config = {"provider": provider, "endpoint": endpoint,
               "tools": tools}
     # Validate exactly as the client will at runtime.
@@ -158,11 +184,12 @@ def main(argv=None):
     ap.add_argument("--provider", required=True)
     ap.add_argument("--endpoint", required=True)
     ap.add_argument("--tools",
-                    help="comma list; default all tools")
+                    help="comma list; default: preserve existing "
+                         "connector.json tools, else all tools")
     ap.add_argument("--dry-run", action="store_true")
     a = ap.parse_args(argv)
     tools = [t.strip() for t in a.tools.split(",") if t.strip()] \
-        if a.tools else None
+        if a.tools is not None else None
     try:
         install(a.dest, a.provider, a.endpoint, tools,
                 dry_run=a.dry_run)

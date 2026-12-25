@@ -8,7 +8,7 @@ import (
 
 func TestSummarizeArgsOffsetPollNumbersOnly(t *testing.T) {
 	got := SummarizeArgs("write_stdin", json.RawMessage(`{"session_id":"abc","since_offset":4096,"coalesce_ms":2000,"chars":"SENTINEL"}`))
-	if got["since_offset"] != float64(4096) || got["coalesce_ms"] != float64(2000) {
+	if got["since_offset"] != int64(4096) || got["coalesce_ms"] != int64(2000) {
 		t.Fatalf("offset arguments not logged: %v", got)
 	}
 	if b, _ := json.Marshal(got); strings.Contains(string(b), "SENTINEL") {

@@ -1,0 +1,5 @@
+# Test-only dependencies for worker/tests (worker/proto.py itself is stdlib-only).
+# Install in a virtualenv or run ephemerally via:
+#   uv run --with-requirements worker/requirements-test.txt python -m pytest worker/tests
+pytest>=8.0,<10.0
+jsonschema>=4.23,<5.0

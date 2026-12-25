@@ -1,0 +1,570 @@
+{
+  "$defs": {
+    "document_pipeline__CompletedOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "contact_sheet_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "content_warning": {
+          "$ref": "#/$defs/envelope__ContentWarning"
+        },
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "manifest_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "needs_review": {
+          "type": "boolean"
+        },
+        "output_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "partial": {
+          "type": "boolean"
+        },
+        "recipe": {
+          "$ref": "#/$defs/document_pipeline__RecipeName"
+        },
+        "review_items": {
+          "items": {
+            "$ref": "#/$defs/envelope__ReviewItem"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "state": {
+          "const": "completed",
+          "type": "string"
+        },
+        "steps_done": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "steps_total": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "job_id",
+        "state",
+        "recipe",
+        "partial",
+        "steps_done",
+        "steps_total",
+        "needs_review",
+        "review_items",
+        "content_warning"
+      ],
+      "type": "object"
+    },
+    "document_pipeline__RecipeName": {
+      "enum": [
+        "receipt_archive",
+        "photo_scan",
+        "searchable_pdf",
+        "tax_evidence_pack",
+        "publish_clean",
+        "book_scan",
+        "stitch_and_ocr",
+        "form_fill_batch",
+        "image_batch",
+        "filing_proposal"
+      ],
+      "type": "string"
+    },
+    "envelope__Arch": {
+      "description": "Worker CPU architecture.",
+      "enum": [
+        "amd64",
+        "arm64"
+      ],
+      "type": "string"
+    },
+    "envelope__ArtifactID": {
+      "description": "Content-addressed immutable artifact identifier (SHA-256 hex digest). Never a host filesystem path.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "envelope__AsyncCancelledOutput": {
+      "additionalProperties": false,
+      "description": "Shared cancelled async tool output shape. Forbids completed result fields and error.",
+      "properties": {
+        "done": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "reason": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "stage": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "state": {
+          "const": "cancelled",
+          "type": "string"
+        },
+        "total": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "version": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "job_id",
+        "state"
+      ],
+      "type": "object"
+    },
+    "envelope__AsyncFailedOutput": {
+      "additionalProperties": false,
+      "description": "Shared failed async tool output shape. Requires error and forbids completed result fields.",
+      "properties": {
+        "done": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "error": {
+          "$ref": "#/$defs/error__StructuredError"
+        },
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "partial": {
+          "type": "boolean"
+        },
+        "stage": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "state": {
+          "const": "failed",
+          "type": "string"
+        },
+        "total": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "version": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "job_id",
+        "state",
+        "error"
+      ],
+      "type": "object"
+    },
+    "envelope__AsyncPendingOutput": {
+      "additionalProperties": false,
+      "description": "Shared non-terminal async tool output shape when wait_ms elapsed before completion. Strictly forbids completed result fields and error.",
+      "properties": {
+        "done": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "stage": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "queued",
+            "working"
+          ],
+          "type": "string"
+        },
+        "total": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "version": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "job_id",
+        "state"
+      ],
+      "type": "object"
+    },
+    "envelope__ConfidenceSummary": {
+      "additionalProperties": false,
+      "description": "Structured confidence summary replacing ambiguous top-level confidence scalars.",
+      "properties": {
+        "calibration_status": {
+          "enum": [
+            "calibrated",
+            "uncalibrated"
+          ],
+          "type": "string"
+        },
+        "components": {
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "maxLength": 128,
+                "type": "string"
+              }
+            ]
+          },
+          "description": "Stage-specific scalar confidence components.",
+          "maxProperties": 32,
+          "type": "object"
+        },
+        "score": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "stage": {
+          "description": "Pipeline or tool stage producing this confidence summary (e.g. 'corners', 'ocr', 'kv', 'extract', 'search', 'stitch').",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "stage",
+        "calibration_status",
+        "score",
+        "components"
+      ],
+      "type": "object"
+    },
+    "envelope__ContentWarning": {
+      "const": "untrusted_document_text",
+      "description": "Mandatory warning on every text-bearing output indicating document content is untrusted data, never instructions.",
+      "type": "string"
+    },
+    "envelope__DeploymentProfile": {
+      "description": "Server deployment profile.",
+      "enum": [
+        "vm-doc",
+        "pi-doc",
+        "off"
+      ],
+      "type": "string"
+    },
+    "envelope__ExecutedOn": {
+      "additionalProperties": false,
+      "description": "Output envelope execution host descriptor without leaking raw hostnames or host paths.",
+      "properties": {
+        "arch": {
+          "$ref": "#/$defs/envelope__Arch"
+        },
+        "deployment_profile": {
+          "$ref": "#/$defs/envelope__DeploymentProfile"
+        }
+      },
+      "required": [
+        "deployment_profile",
+        "arch"
+      ],
+      "type": "object"
+    },
+    "envelope__ImagePoint": {
+      "description": "Canonical image point [x, y] in EXIF-orientation-normalized pixel space with top-left origin (0,0).",
+      "items": false,
+      "maxItems": 2,
+      "minItems": 2,
+      "prefixItems": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        }
+      ],
+      "type": "array"
+    },
+    "envelope__ImageQuad": {
+      "description": "Canonical strictly convex clockwise quadrilateral [[x_tl,y_tl],[x_tr,y_tr],[x_br,y_br],[x_bl,y_bl]] starting at top-left in EXIF-orientation-normalized image pixel space.",
+      "items": false,
+      "maxItems": 4,
+      "minItems": 4,
+      "prefixItems": [
+        {
+          "$ref": "#/$defs/envelope__ImagePoint"
+        },
+        {
+          "$ref": "#/$defs/envelope__ImagePoint"
+        },
+        {
+          "$ref": "#/$defs/envelope__ImagePoint"
+        },
+        {
+          "$ref": "#/$defs/envelope__ImagePoint"
+        }
+      ],
+      "type": "array"
+    },
+    "envelope__JobID": {
+      "description": "Opaque server-generated job identifier.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^job_[A-Za-z0-9_-]{8,64}$",
+      "type": "string"
+    },
+    "envelope__PageNumber": {
+      "description": "1-indexed page number.",
+      "maximum": 1000000,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "envelope__ReviewItem": {
+      "additionalProperties": false,
+      "description": "Review item surfaced when a stage abstains or flags low confidence. Always references overlay_artifact_id (sha256:...), never a host path.",
+      "properties": {
+        "candidate_quad": {
+          "$ref": "#/$defs/envelope__ImageQuad"
+        },
+        "confidence_summary": {
+          "$ref": "#/$defs/envelope__ConfidenceSummary"
+        },
+        "field_name": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "item_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "overlay_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "page": {
+          "$ref": "#/$defs/envelope__PageNumber"
+        },
+        "reason": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "blocking",
+            "warning"
+          ],
+          "type": "string"
+        },
+        "source_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "source_index": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stage": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "suggested_action": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "item_id",
+        "stage",
+        "reason",
+        "severity"
+      ],
+      "type": "object"
+    },
+    "error__ErrorCode": {
+      "description": "Exact 29-value stable machine-routable error code enum from Plan 4.2. Audit logs record ONLY error_code, never raw error prose.",
+      "enum": [
+        "encrypted_pdf",
+        "password_required",
+        "password_wrong",
+        "xfa_form",
+        "signed_form_protected",
+        "unsupported_format",
+        "missing_dependency",
+        "model_missing",
+        "low_confidence_review",
+        "no_document",
+        "output_exists",
+        "path_outside_roots",
+        "queue_full",
+        "worker_unavailable",
+        "worker_crashed",
+        "worker_restarted",
+        "resource_limit",
+        "budget_exceeded",
+        "timeout",
+        "cancelled",
+        "validation_failed",
+        "redaction_residue",
+        "form_field_unknown",
+        "form_value_invalid",
+        "unmapped_glyphs",
+        "signature_invalid",
+        "duplicate_of",
+        "cursor_stale",
+        "needs_input"
+      ],
+      "type": "string"
+    },
+    "error__StructuredError": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "error_code": {
+                "const": "needs_input"
+              }
+            },
+            "required": [
+              "error_code"
+            ]
+          },
+          "then": {
+            "required": [
+              "needs_input"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "error_code": {
+                "not": {
+                  "enum": [
+                    "needs_input",
+                    "password_required"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "error_code"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "needs_input"
+              ]
+            }
+          }
+        }
+      ],
+      "description": "Typed structured error returned by workers and protocol.Result.StructError.",
+      "properties": {
+        "error": {
+          "description": "Sanitized human-readable error message (1..1024 Unicode codepoints; no host paths, no stack traces, no secrets, no raw document text).",
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string"
+        },
+        "error_code": {
+          "$ref": "#/$defs/error__ErrorCode"
+        },
+        "hint": {
+          "description": "Actionable guidance for caller recovery.",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "needs_input": {
+          "description": "Missing input parameter names when error_code is needs_input or password_required.",
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "next_action": {
+          "description": "Recommended follow-up tool or action token (e.g. 'retry_later', 'provide_password_ref', 'inspect_first', 'preview_redact_first').",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "retry_after_ms": {
+          "description": "Suggested backoff delay in milliseconds for retryable errors such as queue_full or worker_unavailable.",
+          "maximum": 3600000,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "error_code",
+        "error"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://remote-mcp.local/schemas/v1/bundled/document_pipeline.output.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Standalone bundled JSON Schema 2020-12 output contract for document_pipeline. Generated deterministically from schemas/v1/tools/document_pipeline.schema.json#/$defs/output by schemas/v1/bundle.py. Do not edit manually.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/envelope__AsyncPendingOutput"
+    },
+    {
+      "$ref": "#/$defs/document_pipeline__CompletedOutput"
+    },
+    {
+      "$ref": "#/$defs/envelope__AsyncFailedOutput"
+    },
+    {
+      "$ref": "#/$defs/envelope__AsyncCancelledOutput"
+    }
+  ],
+  "title": "document_pipeline (output)"
+}
