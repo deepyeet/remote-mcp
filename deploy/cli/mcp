@@ -23,10 +23,14 @@
   vm attach <32-hex session>|--request <32-hex id> [--from N]
                           output of a running or finished (30 min) command
                           from byte N, then its exit code.
-  vm read [-t N] [-n] [-C N] [--all] <path[:a-b|a-|-b|line]...>
+  vm read [-t N] [-n] [-C N] [--all] [--sha] <path[:a-b|a-|-b|line]...>
                           content only; a directory lists name/ for
                           dirs, first 200 entries (--all for the
-                          rest). Exit 1 any error, 3 truncated/cut.
+                          rest). --sha prints one [sha256 HEX PATH]
+                          line per file on stderr after the content
+                          (whole-file hash, ranges included; no hash
+                          for >16 MiB/directory/error exits 1).
+                          Exit 1 any error, 3 truncated/cut.
   vm search [-C N] [-i] [-F] [-g GLOB] [-x GLOB] [-H] [--deps] [-d N]
         [-n N] [-l] [-c] [--files] <pattern> [path]
                           RE2 search; exit 1 no matches, 3 truncated.
@@ -41,10 +45,16 @@
          <path:line> <symbol>|symbols <path>|find <query>|
          rename <path:line> <old> <new> [--dry-run]
                           language-server tools (opt-in per instance);
+                          paths under the cwd print relative to it
+                          (else absolute), so they work as input
+                          again; -n up to 500;
                           diagnostics exit 1 errors, 3 incomplete.
-  vm git [status|log [N] [ref] [-f FILE]|diff [-S] [--stat] [ref]
+  vm git [status|log [N] [ref] [-f FILE]|diff [-S] [--stat]
+         [REF|A..B|A...B]
          [-- FILE]|show <ref> [--stat]|blame <file[:a-b]>]
-                          structured git (aliases: g s|l|d).
+                          structured git (aliases: g s|l|d); diff REF
+                          diffs REF against the working tree, a range
+                          diffs its two ends.
   vm batch [--json] [--fail-fast]   via client.py (stdin DSL/JSON);
                           text bodies are slim per tool and capped
                           at 32768 by default (failed entries print
@@ -53,15 +63,21 @@
                           error, ...) is marked ERR and listed at
                           the end, but the batch exit code is 1
                           only for a batch error / isError entry.
+                          Argument shapes: vm tools NAME.
   Concurrent vm commands may overlap (daemon lanes); their order is
   not guaranteed. Use one batch when order matters.
   vm edit path 'old' 'new' [n] | edit path [n] with OLD/NEW stdin markers
   vm write|overwrite path [mode] <<'MCP_EOF'   write create-only / overwrite
   vm append path <<'MCP_EOF'            append (blind retry duplicates)
   vm patch [cwd] <<'MCP_EOF'            apply_patch
-  vm atomic-edit [--dry-run] <<'MCP_EOF'  atomic_edit; stdin JSON
+  vm atomic-edit [--dry-run] [--fill-sha] <<'MCP_EOF'
+                          atomic_edit; stdin JSON
       {"files":[{path,expected_sha256,edits:[{old_string,new_string}]}]}
       or a bare files array. Hash-guarded, existing text files only.
+      --fill-sha fills a missing expected_sha256 from the file's
+      current disk content (each filled hash prints on stderr
+      before sending); it guards only from that moment on, not
+      from when you read the file.
   vm image <remote-path> view_image; prints local /tmp path, never base64.
   vm wait unit <name> [-t SEC] [-q]
   vm wait port <int> [-t SEC] [-q]     (bare port number, no host:)
@@ -77,6 +93,10 @@
   vm repos [list|sync [path...]|add <name> <path> [--env K=V]...
              [--env-script PATH]]
   vm tools               list tool names
+  vm tools NAME... [--json]
+                          argument schema per tool (fields, * =
+                          required, nested shapes, example);
+                          --json prints the raw inputSchema
   vm <tool> [json|-]     any other remote-mcp tool; - reads JSON stdin;
                           output capped at 32768 by default (failed
                           output prints whole); add --cap 0 before
@@ -164,11 +184,15 @@ SUBHELP = {
          "  still running after 0.7s: prints its attach line;\n"
          "  if the connection drops, resume with attach <session>;\n"
          "  sleep >60s / sleep-poll loops warn on stderr, never refuse.",
-    "r": "read [-t N|--tail N] [-n|--line-numbers] [-C N] [--all] <spec...>\n"
+    "r": "read [-t N|--tail N] [-n|--line-numbers] [-C N] [--all] "
+         "[--sha] <spec...>\n"
          "  spec: path, path:a-b, path:a-, path:-b, path:line (-C expands);\n"
          "  back-compat: r path a-b. Multiple ranged specs use one batch.\n"
          "  A directory lists name/ for dirs, first 200 entries, exit 3\n"
-         "  when cut; --all shows the rest (no effect on files).",
+         "  when cut; --all shows the rest (no effect on files).\n"
+         "  --sha: one [sha256 HEX PATH] stderr line per file after the\n"
+         "  content; the hash covers the whole file (ranges/--tail ok);\n"
+         "  no hash (>16 MiB, directory, error) exits 1.",
     "s": "search [-C N] [-i] [-F] [-g GLOB] [-x GLOB]... [-H] [--deps] "
          "[-d N] [-n N] [-l] [-c] [--files] <pattern> [path]",
     "attach": "attach <32-hex session> [--from N]  print a session's\n"
@@ -177,8 +201,12 @@ SUBHELP = {
               "  command's exit code. Sessions expire 30 minutes after exit.\n"
               "  attach --request <32-hex id> [--from N]  the same, for an\n"
               "  exec that was cut off before it printed its session.",
-    "g": "git [status] | git log [N] [ref] [-f FILE] | git diff [-S|--staged] [--stat] "
-         "[ref] [-- FILE] | git show <ref> [--stat] | git blame <file[:a-b]>",
+    "g": "git [status] | git log [N] [ref] [-f FILE] | git diff "
+         "[-S|--staged] [--stat] [REF|A..B|A...B] [-- FILE] | "
+         "git show <ref> [--stat] | git blame <file[:a-b]>\n"
+         "  diff REF diffs REF against the working tree (not HEAD);\n"
+         "  diff A..B / A...B diffs the two ends; --staged with a\n"
+         "  range is an error.",
     "b": "batch [--json] [--fail-fast] < stdin\n"
          "  DSL: one `tool {json}` per line (# comments), or a JSON array\n"
          "  of {\"name\":...,\"arguments\":{...}}. Runs via client.py batch.\n"
@@ -192,16 +220,23 @@ SUBHELP = {
          "  the whole text, --cap 0 for all, --json has no default\n"
          "  cap. Exit code is 1 only for a batch error / isError\n"
          "  entry, not for a failed entry such as exit!=0.\n"
+         "  Argument shapes: vm tools NAME (full schema + example).\n"
          "  Concurrent vm commands may overlap; order between separate\n"
          "  calls is not guaranteed -- use one batch when it matters.",
     "e": "edit path 'old' 'new' [n] | e path [n] with @@@OLD@@@/@@@NEW@@@ stdin",
     "w": "write path [mode] < stdin (create-only); overwrite/append likewise",
     "p": "patch [cwd] < patch (*** Begin Patch ...)",
-    "atomic-edit": "atomic-edit [--dry-run] < JSON "
+    "atomic-edit": "atomic-edit [--dry-run] [--fill-sha] < JSON "
                    "{files:[{path,expected_sha256,edits:[{old_string,"
                    "new_string,expected_replacements?}]}]} or bare "
                    "files array; hash-guarded multi-file edit, "
-                   "existing text files only",
+                   "existing text files only.\n"
+                   "  A missing expected_sha256 is refused; get it with\n"
+                   "  vm read --sha, or pass --fill-sha to fill it from\n"
+                   "  the file's current disk content (filled hashes\n"
+                   "  print on stderr before sending). --fill-sha\n"
+                   "  guards only from that moment on, not from when\n"
+                   "  you read the file; it never replaces a given hash.",
     "code-search": "code-search <words...> [-g GLOB] [-n N] [--lines N]  ranked "
                    "multi-word lookup (code_search) in the git "
                    "repository at the cwd/@repo; words are ranked, "
@@ -219,12 +254,20 @@ SUBHELP = {
            "  lsp symbols <path> [--lang LANG] [-n N]\n"
            "  lsp find <query...> [--lang LANG] [-n N]\n"
            "  lsp rename <path:line> <old> <new> [--dry-run] [--col N] "
-           "[--lang LANG]",
+           "[--lang LANG]\n"
+           "  Paths under the cwd print relative to it, others\n"
+           "  absolute, so a printed path works as input again.\n"
+           "  -n up to 500; truncation says showing N of T.",
     "img": "image <remote-path> (alias img)  prints [host] /tmp/remote-mcp-*.ext "
            "(WxH, N bytes); -q prints path only",
     "repos": "repos list | repos sync [path...] | repos add <name> <path> "
              "[--env K=V]... [--env-script PATH]",
-    "tools": "tools  list remote tool names",
+    "tools": "tools  list remote tool names\n"
+             "  tools NAME... [--json]  argument schema per tool: one\n"
+             "  description sentence, each field (name, * = required,\n"
+             "  type, enum/range, description, nested shapes indented),\n"
+             "  then an example call. --json prints the raw\n"
+             "  inputSchema (one tool) or [{name, inputSchema}].",
     "wait": "wait unit <name> [-t SEC] | wait port <int> [-t SEC] |\n"
             "  wait file <path> <regex> [-t SEC] |\n"
             "  wait bridge <name> --turn <8hex> [-t SEC]\n"
@@ -334,6 +377,312 @@ def _unknown_tool_msg(host, cmd, tools=None):
             f"`{host} --help` for subcommands")
 
 
+# --- tool schemas: vm tools NAME + teaching errors (F4a/F4b) ---------
+# The MCP SDK validates arguments before our handler runs, so a
+# schema hint has to come from the CLI: tools/list is fetched on
+# demand (vm tools NAME, or once after a validation failure) and
+# never on a successful call. The teaching lookup is time-bounded
+# (REVIEW-PLAN M3): if it fails or takes too long, the original
+# error prints alone.
+TEACH_TIMEOUT_SECONDS = 10
+_VALIDATION_PREFIXES = ('validating "arguments":',
+                        "invalid arguments:")
+
+
+def _is_validation_error(text):
+    # Keep in sync with mcp_shortcuts.VALIDATION_PREFIXES (the
+    # shortcuts module cannot import this script).
+    return isinstance(text, str) and text.lstrip().startswith(
+        _VALIDATION_PREFIXES)
+
+
+def _list_tools(ctx, timeout=None):
+    """All tools from tools/list, following nextCursor."""
+    tools = []
+    cursor = None
+    seen_cursors = set()
+    for _page in range(100):
+        argv = [sys.executable, client_path(ctx.host), "list-tools"]
+        if cursor:
+            argv += ["--cursor", cursor]
+        try:
+            proc = subprocess.run(
+                argv, capture_output=True, text=True,
+                timeout=timeout if timeout is not None
+                else mcp_lib.cli_list_timeout())
+        except subprocess.TimeoutExpired:
+            raise ToolError(
+                "client timed out listing tools; outcome unknown, "
+                "not replayed") from None
+        if proc.returncode:
+            raise ToolError(proc.stderr.strip()
+                            or proc.stdout.strip()
+                            or f"list-tools failed (exit "
+                               f"{proc.returncode})")
+        try:
+            payload = json.loads(proc.stdout)
+        except ValueError:
+            raise ToolError("list-tools: unparseable client output") \
+                from None
+        page = payload.get("tools") if isinstance(payload, dict) \
+            else None
+        if not isinstance(page, list):
+            raise ToolError("list-tools: unexpected client output")
+        tools.extend(t for t in page
+                     if isinstance(t, dict)
+                     and isinstance(t.get("name"), str))
+        cursor = payload.get("nextCursor")
+        if not cursor:
+            return tools
+        if not isinstance(cursor, str):
+            raise ToolError("list-tools: nextCursor is not a string")
+        if cursor in seen_cursors:
+            raise ToolError("list-tools: repeated nextCursor")
+        seen_cursors.add(cursor)
+    raise ToolError("list-tools: too many pages")
+
+
+def _schema_fields(schema):
+    """[(name, subschema, required)] for an object schema, required
+    fields first (in required order), then the rest alphabetically.
+    _ack is a server-internal field and is never shown."""
+    if not isinstance(schema, dict):
+        return []
+    props = schema.get("properties")
+    if not isinstance(props, dict):
+        return []
+    required = [r for r in schema.get("required") or []
+                if isinstance(r, str) and r in props]
+    ordered = required + sorted(set(props) - set(required))
+    return [(name, props[name] if isinstance(props[name], dict)
+             else {}, name in required)
+            for name in ordered if name != "_ack"]
+
+
+def _type_label(schema, summary=False):
+    """Compact type for one field: string, integer 0..30000,
+    string (one of: a|b), string[1..32], object<string>, ..."""
+    if not isinstance(schema, dict) or not schema:
+        return "any"
+    for key in ("anyOf", "oneOf"):
+        subs = schema.get(key)
+        if isinstance(subs, list) and subs:
+            return " | ".join(_type_label(s, summary) for s in subs
+                              if isinstance(s, dict)) or "any"
+    if isinstance(schema.get("allOf"), list) and schema["allOf"]:
+        return _type_label(schema["allOf"][0], summary)
+    enum = schema.get("enum")
+    typ = schema.get("type")
+    if isinstance(typ, list):
+        label = "|".join(str(t) for t in typ)
+    elif isinstance(typ, str):
+        label = typ
+    elif "properties" in schema:
+        label = "object"
+    elif "items" in schema:
+        label = "array"
+    elif enum:
+        label = "string"
+    else:
+        label = "any"
+    if label == "array":
+        items = schema.get("items")
+        inner = _type_label(items, summary) \
+            if isinstance(items, dict) else "any"
+        if summary:
+            return f"{inner}[]"
+        lo, hi = schema.get("minItems"), schema.get("maxItems")
+        if lo is None and hi is None:
+            return f"{inner}[]"
+        return (f"{inner}[{'' if lo is None else lo}.."
+                f"{'' if hi is None else hi}]")
+    if label == "object":
+        addl = schema.get("additionalProperties")
+        if isinstance(addl, dict) and addl:
+            return f"object<{_type_label(addl, summary)}>"
+        return "object"
+    notes = []
+    if enum:
+        notes.append("one of: " + "|".join(
+            v if isinstance(v, str) else json.dumps(v)
+            for v in enum))
+    if label in ("integer", "number"):
+        lo = schema.get("minimum")
+        hi = schema.get("maximum")
+        excl_lo = schema.get("exclusiveMinimum")
+        excl_hi = schema.get("exclusiveMaximum")
+        if isinstance(excl_lo, (int, float)):
+            notes.append(f">{excl_lo:g}")
+        if isinstance(excl_hi, (int, float)):
+            notes.append(f"<{excl_hi:g}")
+        if lo is not None and hi is not None:
+            return f"{label} {lo:g}..{hi:g}" + (
+                f" ({'; '.join(notes)})" if notes else "")
+        if lo is not None:
+            notes.append(f">={lo:g}")
+        if hi is not None:
+            notes.append(f"<={hi:g}")
+    if label == "string":
+        if schema.get("minLength") is not None:
+            notes.append(f"min {schema['minLength']} chars")
+        if schema.get("maxLength") is not None:
+            notes.append(f"max {schema['maxLength']} chars")
+        if schema.get("pattern"):
+            notes.append(f"pattern {schema['pattern']}")
+        if schema.get("format"):
+            notes.append(f"format {schema['format']}")
+    if notes:
+        label += f" ({'; '.join(notes)})"
+    return label
+
+
+def _child_fields(schema):
+    """Nested fields to render under a field: object properties, or
+    the properties of array items / the first anyOf branch that has
+    them (atomic_edit files[].edits[] is the shape agents get
+    wrong, REVIEW-PLAN M3)."""
+    if not isinstance(schema, dict):
+        return []
+    fields = _schema_fields(schema)
+    if fields:
+        return fields
+    items = schema.get("items")
+    if isinstance(items, dict):
+        return _child_fields(items)
+    for key in ("anyOf", "oneOf", "allOf"):
+        for sub in schema.get(key) or []:
+            if isinstance(sub, dict):
+                fields = _child_fields(sub)
+                if fields:
+                    return fields
+    return []
+
+
+def _field_lines(name, schema, required, depth=0):
+    indent = "  " * (depth + 1)
+    star = "*" if required else ""
+    line = f"{indent}{name}{star} {_type_label(schema)}"
+    desc = schema.get("description") if isinstance(schema, dict) \
+        else None
+    if isinstance(desc, str) and desc.strip():
+        line += " — " + " ".join(desc.split())
+    lines = [line]
+    for child_name, child_schema, child_required in \
+            _child_fields(schema):
+        lines.extend(_field_lines(child_name, child_schema,
+                                  child_required, depth + 1))
+    return lines
+
+
+def _example_value(schema):
+    """A correctly-typed placeholder for one schema, built from
+    required fields only, so the example is never invalid for a
+    missing field and never invents optional ones (M3)."""
+    if not isinstance(schema, dict) or not schema:
+        return "..."
+    enum = schema.get("enum")
+    if isinstance(enum, list) and enum:
+        return enum[0]
+    for key in ("anyOf", "oneOf", "allOf"):
+        subs = schema.get(key)
+        if isinstance(subs, list) and subs:
+            return _example_value(subs[0])
+    typ = schema.get("type")
+    if isinstance(typ, list):
+        typ = next((t for t in typ if t != "null"), "string")
+    if typ == "array" or (typ is None and "items" in schema):
+        items = schema.get("items")
+        count = schema.get("minItems")
+        count = count if isinstance(count, int) and count > 1 else 1
+        return [_example_value(items) for _ in range(count)]
+    if typ == "object" or (typ is None and "properties" in schema):
+        fields = _schema_fields(schema)
+        if fields:
+            return {name: _example_value(sub)
+                    for name, sub, req in fields if req}
+        addl = schema.get("additionalProperties")
+        if isinstance(addl, dict) and addl:
+            return {"...": _example_value(addl)}
+        return {}
+    if typ in ("integer", "number"):
+        lo = schema.get("minimum")
+        value = lo if isinstance(lo, (int, float)) else 1
+        hi = schema.get("maximum")
+        if isinstance(hi, (int, float)) and value > hi:
+            value = hi
+        return int(value) if typ == "integer" else value
+    if typ == "boolean":
+        return False
+    return "..."
+
+
+def _first_sentence(text):
+    text = " ".join(str(text or "").split())
+    head, sep, _rest = text.partition(". ")
+    return head + "." if sep else text
+
+
+def _tool_schema_text(ctx, tool, allowed=None):
+    name = tool["name"]
+    schema = tool.get("inputSchema")
+    schema = schema if isinstance(schema, dict) else {}
+    sentence = _first_sentence(tool.get("description"))
+    lines = [f"{name}: {sentence}" if sentence else f"{name}:"]
+    if allowed is not None and name not in allowed:
+        lines.append("  (not in this connector's allowlist; "
+                     "calls will be refused)")
+    fields = _schema_fields(schema)
+    if fields:
+        for field_name, field_schema, required in fields:
+            lines.extend(_field_lines(field_name, field_schema,
+                                      required))
+    else:
+        lines.append("  (no arguments)")
+    example = _example_value(schema)
+    lines.append(f"  example: {ctx.host} {name} "
+                 f"'{json.dumps(example, ensure_ascii=False)}'")
+    return "\n".join(lines)
+
+
+def _expected_line(ctx, name, schema):
+    fields = _schema_fields(schema)
+    if fields:
+        shown = ", ".join(
+            f"{field_name}{'*' if required else ''} "
+            f"{_type_label(field_schema, summary=True)}"
+            for field_name, field_schema, required in fields)
+    else:
+        shown = "(no arguments)"
+    return (f"expected: {shown} "
+            f"(full schema: {ctx.host} tools {name})")
+
+
+def teach_lines(ctx, names):
+    """{tool: expected-line} for validation failures, from ONE
+    bounded tools/list lookup per invocation (cached on ctx; a
+    failed lookup is cached too and teaches nothing)."""
+    cache = getattr(ctx, "_tool_schemas", None)
+    if cache is None:
+        try:
+            cache = {t["name"]: t for t in _list_tools(
+                ctx, timeout=TEACH_TIMEOUT_SECONDS)}
+        except Exception:
+            cache = {}
+        try:
+            ctx._tool_schemas = cache
+        except Exception:
+            pass
+    out = {}
+    for name in names:
+        tool = cache.get(name)
+        if tool is not None:
+            schema = tool.get("inputSchema")
+            out[name] = _expected_line(
+                ctx, name,
+                schema if isinstance(schema, dict) else {})
+    return out
+
+
 def _maybe_local_cwd_hint(ctx):
     hint = mcp_lib.local_path_hint(ctx.target.cwd or "")
     if hint and not getattr(ctx, "_local_hint_shown", False):
@@ -341,8 +690,11 @@ def _maybe_local_cwd_hint(ctx):
         print(f"[{ctx.label}] hint: {hint}", file=sys.stderr)
 
 
-def call(ctx, tool, args, timeout=None):
-    """Return (structuredContent, content); ToolError on isError."""
+def call(ctx, tool, args, timeout=None, teach=True):
+    """Return (structuredContent, content); ToolError on isError.
+    teach=False suppresses the teaching-error lookup for a caller
+    that owns the message for a known old-server rejection (git
+    diff REF pre-T4), so it is not double-annotated (M3)."""
     args = dict(args)
     if tool in CWD_TOOLS and ctx.target.cwd and "cwd" not in args:
         args["cwd"] = ctx.target.cwd
@@ -371,8 +723,16 @@ def call(ctx, tool, args, timeout=None):
         texts = [c.get("text", "") for c in result.get("content", [])
                  if isinstance(c, dict) and c.get("type") == "text"]
         _maybe_local_cwd_hint(ctx)
-        raise ToolError("\n".join(t for t in texts if t)
-                        or f"{tool} error",
+        text = "\n".join(t for t in texts if t) or f"{tool} error"
+        if teach and _is_validation_error(text):
+            # Teaching error (F4b): append the expected fields.
+            # Success and non-validation errors never pay for the
+            # tools/list lookup; a failed lookup leaves the
+            # original error untouched.
+            taught = teach_lines(ctx, [tool]).get(tool)
+            if taught:
+                text += "\n" + taught
+        raise ToolError(text,
                         result.get("structuredContent"))
     sc = result.get("structuredContent")
     return (sc if isinstance(sc, dict) else {}), result.get("content") or []
@@ -780,16 +1140,17 @@ def do_attach(ctx, rest):
 
 
 def render_read_entries(ctx, entries, start=1, line_numbers=False,
-                        headers=None, show_all=False):
+                        headers=None, show_all=False, show_sha=False):
     # Shared format with batch read (mcp_shortcuts.read_entries_text):
     # content only, == path headers for several entries, directory
     # listings cut at 200 unless --all. Errors/truncation go to
     # stderr here; status is 1 on any error, else 3 on truncation
-    # or a cut listing, else 0.
+    # or a cut listing, else 0. --sha adds one [sha256 ...] stderr
+    # line per entry after the content; a missing hash is status 1.
     text, status, stderr_text, errors = \
         mcp_shortcuts.read_entries_text(
             entries, start=start, line_numbers=line_numbers,
-            headers=headers, show_all=show_all)
+            headers=headers, show_all=show_all, show_sha=show_sha)
     sys.stdout.write(text)
     sys.stderr.write(stderr_text)
     for path, error in errors:
@@ -897,13 +1258,107 @@ def do_patch(ctx, rest):
     return 0
 
 
+def _fill_atomic_sha(ctx, args, files):
+    """Fill missing expected_sha256 values from current disk
+    content (F4d/B4). Only files with no hash are read (read,
+    end_line 1, 16 paths per call, the read tool's cap); a given
+    hash is never replaced. Every filled path+hash prints on
+    stderr before the atomic_edit call is sent, because the guard
+    then starts at fill time, not when the agent read the file.
+    Any file whose hash cannot be obtained (missing, directory,
+    special, binary, over 16 MiB, error entry) refuses the whole
+    edit: ToolError, exit 1, atomic_edit never sent. A symlink
+    reads as its target here; atomic_edit itself refuses final
+    symlinks, so that still writes nothing."""
+    missing = []
+    seen_paths = set()
+    for idx, entry in enumerate(files):
+        if not isinstance(entry, dict) \
+                or not isinstance(entry.get("path"), str) \
+                or not entry["path"]:
+            raise ToolError(
+                f"atomic-edit --fill-sha: files[{idx}] needs a "
+                "path string; nothing sent")
+        if entry["path"] in seen_paths:
+            raise ToolError(
+                f"atomic-edit --fill-sha: {entry['path']} appears "
+                "more than once; duplicate paths are refused, "
+                "merge its edits into one entry; nothing sent")
+        seen_paths.add(entry["path"])
+        given = entry.get("expected_sha256")
+        if given is None or given == "":
+            missing.append(entry)
+        elif not isinstance(given, str):
+            raise ToolError(
+                f"atomic-edit --fill-sha: {entry['path']} "
+                "expected_sha256 must be a string; nothing sent")
+    if not missing:
+        return
+    filled = []
+    for start in range(0, len(missing), 16):
+        chunk = missing[start:start + 16]
+        read_args = {"paths": [e["path"] for e in chunk],
+                     "end_line": 1, "max_bytes": 1048576}
+        if isinstance(args.get("cwd"), str):
+            # Hash the same files atomic_edit will resolve.
+            read_args["cwd"] = args["cwd"]
+        try:
+            sc, _ = call(ctx, "read", read_args)
+        except ToolError as err:
+            # A one-path read reports a missing file as a whole-call
+            # error, not a per-entry one.
+            raise ToolError(
+                "atomic-edit --fill-sha: cannot hash "
+                + ", ".join(e["path"] for e in chunk)
+                + f": {err.text}; nothing sent") from None
+        entries = sc.get("entries")
+        if not isinstance(entries, list) \
+                or len(entries) != len(chunk):
+            raise ToolError(
+                "atomic-edit --fill-sha: read returned "
+                f"{len(entries) if isinstance(entries, list) else 'no'}"
+                f" entries for {len(chunk)} paths; nothing sent")
+        for entry, read_entry in zip(chunk, entries):
+            sha = read_entry.get("sha256") \
+                if isinstance(read_entry, dict) else None
+            problem = None
+            if not isinstance(read_entry, dict):
+                problem = "unexpected read entry"
+            elif read_entry.get("error"):
+                problem = str(read_entry["error"])
+            elif read_entry.get("binary"):
+                problem = "binary file; atomic_edit is text only"
+            elif read_entry.get("type") in ("directory", "special"):
+                problem = f"{read_entry['type']} has no sha256"
+            elif not (isinstance(sha, str)
+                      and re.fullmatch(r"[0-9a-f]{64}", sha)):
+                problem = ("no sha256 returned (over 16 MiB or "
+                           "read budget exhausted)")
+            if problem:
+                raise ToolError(
+                    f"atomic-edit --fill-sha: cannot hash "
+                    f"{entry['path']}: {problem}; nothing sent")
+            filled.append((entry, sha))
+    for entry, sha in filled:
+        entry["expected_sha256"] = sha
+    print(f"[fill-sha] filled {len(filled)} expected_sha256 from "
+          "current disk content; the guard starts now, not from "
+          "when you read the files", file=sys.stderr)
+    for entry, sha in filled:
+        print(f"[fill-sha sha256 {sha} {entry['path']}]",
+              file=sys.stderr)
+
+
 def do_atomic_edit(ctx, rest):
     dry_run = False
+    fill_sha = False
     for tok in rest:
         if tok == "--dry-run":
             dry_run = True
+        elif tok == "--fill-sha":
+            fill_sha = True
         else:
-            die("atomic-edit: [--dry-run] < JSON on stdin")
+            die("atomic-edit: [--dry-run] [--fill-sha] < JSON on stdin")
     raw = sys.stdin.read()
     if not raw.strip():
         die("atomic-edit: empty stdin; pipe the JSON files spec")
@@ -920,6 +1375,22 @@ def do_atomic_edit(ctx, rest):
             "bare files array")
     if dry_run:
         args["dry_run"] = True
+    if fill_sha:
+        _fill_atomic_sha(ctx, args, args["files"])
+    else:
+        missing = [e["path"] if isinstance(e, dict)
+                   and isinstance(e.get("path"), str) else "?"
+                   for e in args["files"]
+                   if isinstance(e, dict)
+                   and not e.get("expected_sha256")]
+        if missing:
+            raise ToolError(
+                "atomic-edit: missing expected_sha256 for "
+                + ", ".join(missing)
+                + f"; get it with `{ctx.host} read --sha <path>`, "
+                "or pass --fill-sha to fill it from current disk "
+                "content (guards only from that moment on); "
+                "nothing sent")
     sc, _ = call(ctx, "atomic_edit", args)
     for f in sc.get("files", []):
         print(f"{f.get('status')} {f.get('path')} "
@@ -1068,6 +1539,35 @@ def _parse_path_line(spec, usage):
     die(f"{usage}: expected <path:line> (got {spec!r})")
 
 
+def _lsp_path(ctx, path):
+    """Printed LSP path that works as input again (F4e): strip the
+    cwd/ prefix when the cwd is known and the path is under it;
+    otherwise leave the path as the server sent it (absolute, or
+    already relative). With no known cwd there is nothing safe to
+    strip against, so absolute paths stay absolute."""
+    cwd = ctx.target.cwd
+    if not cwd or not isinstance(path, str):
+        return path
+    base = cwd.rstrip("/") or "/"
+    if path == base:
+        return "."
+    prefix = base if base == "/" else base + "/"
+    if path.startswith(prefix):
+        return path[len(prefix):] or "."
+    return path
+
+
+def _lsp_truncated(sub, shown, total):
+    """Truncation notice with the remedy (F4e): how many of how
+    many, and that -n goes up to 500 (the server cap)."""
+    if isinstance(total, int):
+        print(f"lsp {sub}: showing {shown} of {total}; "
+              "-n up to 500", file=sys.stderr)
+    else:
+        print(f"lsp {sub}: truncated (total {total})",
+              file=sys.stderr)
+
+
 def do_lsp(ctx, rest):
     if not rest:
         die("lsp: subcommand required (status|diagnostics|definition|"
@@ -1143,7 +1643,8 @@ def do_lsp(ctx, rest):
         for d in diags:
             tag = " [new]" if d.get("new") else ""
             code_s = f" [{d['code']}]" if d.get("code") else ""
-            print(f"{d.get('path')}:{d.get('line')}:{d.get('column')} "
+            print(f"{_lsp_path(ctx, d.get('path'))}:"
+                  f"{d.get('line')}:{d.get('column')} "
                   f"{d.get('severity')}{tag}{code_s}: {d.get('message')}")
             if d.get("text"):
                 print(f"  {d['text']}")
@@ -1231,11 +1732,11 @@ def do_lsp(ctx, rest):
         for loc in locs:
             out_tag = " [outside_repo]" if loc.get("outside_repo") else ""
             text = f"  {loc['text']}" if loc.get("text") else ""
-            print(f"{loc.get('path')}:{loc.get('line')}:{loc.get('column')}"
+            print(f"{_lsp_path(ctx, loc.get('path'))}:"
+                  f"{loc.get('line')}:{loc.get('column')}"
                   f"{out_tag}{text}")
         if sc.get("truncated"):
-            print(f"lsp {sub}: truncated (total {sc.get('total')})",
-                  file=sys.stderr)
+            _lsp_truncated(sub, len(locs), sc.get("total"))
         return 0
 
     if sub == "symbols":
@@ -1266,10 +1767,11 @@ def do_lsp(ctx, rest):
         for sym in sc.get("symbols") or []:
             indent = "  " * int(sym.get("depth") or 0)
             print(f"{indent}{sym.get('kind')} {sym.get('name')} "
-                  f"{sym.get('path')}:{sym.get('line')}:{sym.get('column')}")
+                  f"{_lsp_path(ctx, sym.get('path'))}:"
+                  f"{sym.get('line')}:{sym.get('column')}")
         if sc.get("truncated"):
-            print(f"lsp symbols: truncated (total {sc.get('total')})",
-                  file=sys.stderr)
+            _lsp_truncated("symbols", len(sc.get("symbols") or []),
+                           sc.get("total"))
         return 0
 
     if sub == "find":
@@ -1304,11 +1806,12 @@ def do_lsp(ctx, rest):
             cont = f" ({sym['container']})" if sym.get("container") else ""
             out_tag = " [outside_repo]" if sym.get("outside_repo") else ""
             print(f"{sym.get('kind')} {sym.get('name')}{cont} "
-                  f"{sym.get('path')}:{sym.get('line')}:{sym.get('column')}"
+                  f"{_lsp_path(ctx, sym.get('path'))}:"
+                  f"{sym.get('line')}:{sym.get('column')}"
                   f"{out_tag}")
         if sc.get("truncated"):
-            print(f"lsp find: truncated (total {sc.get('total')})",
-                  file=sys.stderr)
+            _lsp_truncated("find", len(sc.get("symbols") or []),
+                           sc.get("total"))
         return 0
 
     if sub == "rename":
@@ -1346,7 +1849,7 @@ def do_lsp(ctx, rest):
         args["new_name"] = pos[2]
         sc, _ = call(ctx, "lsp_rename", args)
         for f in sc.get("files") or []:
-            print(f"{f.get('status')} {f.get('path')} "
+            print(f"{f.get('status')} {_lsp_path(ctx, f.get('path'))} "
                   f"sha256={f.get('sha256')} "
                   f"replacements={f.get('replacements')}")
             if f.get("diff"):
@@ -1359,7 +1862,8 @@ def do_lsp(ctx, rest):
                   "the language server did not edit (e.g. build tags, "
                   "comments, strings):", file=sys.stderr)
             for m in unrenamed:
-                print(f"  {m.get('path')}:{m.get('line')} "
+                print(f"  {_lsp_path(ctx, m.get('path'))}:"
+                      f"{m.get('line')} "
                       f"({m.get('count')}x)", file=sys.stderr)
         return 0
 
@@ -1367,21 +1871,64 @@ def do_lsp(ctx, rest):
         "references|hover|symbols|find|rename)")
 
 
-def do_tools(ctx):
-    try:
-        proc = subprocess.run([sys.executable, client_path(ctx.host),
-                               "list-tools"], capture_output=True,
-                              text=True,
-                              timeout=mcp_lib.cli_list_timeout())
-    except subprocess.TimeoutExpired:
-        raise ToolError(
-            "client timed out listing tools; outcome unknown, "
-            "not replayed") from None
-    if proc.returncode:
-        sys.stderr.write(proc.stderr)
-        return proc.returncode
-    tools = json.loads(proc.stdout).get("tools", [])
-    print(" ".join(t["name"] for t in tools))
+def do_tools(ctx, rest=()):
+    names = []
+    as_json = False
+    for tok in rest:
+        if tok == "--json":
+            as_json = True
+        elif tok.startswith("-"):
+            die(f"tools: unknown flag {tok!r} "
+                "(tools [NAME...] [--json])")
+        else:
+            names.append(tok)
+    if as_json and not names:
+        die("tools: --json needs a tool NAME (tools NAME --json)")
+    tools = _list_tools(ctx)
+    if not names:
+        print(" ".join(t["name"] for t in tools))
+        return 0
+    by_name = {t["name"]: t for t in tools}
+    # Unambiguous subcommand spellings resolve to their tool, so
+    # `vm tools exec` and `vm tools atomic-edit` work as guessed.
+    aliases = {"exec": "exec_command", "edit": "edit_block",
+               "write": "write_file", "overwrite": "write_file",
+               "append": "write_file", "patch": "apply_patch",
+               "image": "view_image",
+               "code-search": "code_search",
+               "atomic-edit": "atomic_edit"}
+    names = [aliases.get(n, n) if aliases.get(n, n) in by_name
+             else n for n in names]
+    unknown = [n for n in names if n not in by_name]
+    if unknown:
+        # Closest matches per unknown name; nothing is printed for
+        # the known ones, so a typo never looks like a schema.
+        parts = []
+        for name in unknown:
+            close = difflib.get_close_matches(
+                name, sorted(by_name), n=3, cutoff=0.6)
+            part = f"unknown tool {name!r}"
+            if close:
+                part += f"; closest: {', '.join(close)}"
+            parts.append(part)
+        die("; ".join(parts)
+            + f"; run `{ctx.host} tools` for tool names")
+    if as_json:
+        if len(names) == 1:
+            schema = by_name[names[0]].get("inputSchema")
+            print(json.dumps(schema if isinstance(schema, dict)
+                             else {}, ensure_ascii=False))
+        else:
+            print(json.dumps(
+                [{"name": n,
+                  "inputSchema": by_name[n].get("inputSchema")
+                  if isinstance(by_name[n].get("inputSchema"), dict)
+                  else {}} for n in names],
+                ensure_ascii=False))
+        return 0
+    allowed = _allowed_tools(ctx.host)
+    print("\n\n".join(_tool_schema_text(ctx, by_name[n], allowed)
+                      for n in names))
     return 0
 
 
@@ -1602,7 +2149,8 @@ def main(argv):
     if cmd == "g":
         return mcp_shortcuts.do_git(ctx, rest, call)
     if cmd == "b":
-        return mcp_shortcuts.do_batch(ctx, rest, batch_call)
+        return mcp_shortcuts.do_batch(ctx, rest, batch_call,
+                                      teach_lines)
     if cmd in ("wait", "bridge") and mcp_wait is None:
         die(f"{cmd}: mcp_wait.py not installed beside mcp")
     if cmd == "wait":
@@ -1628,9 +2176,7 @@ def main(argv):
     if cmd == "repos":
         return do_repos(ctx, rest)
     if cmd == "tools":
-        if rest:
-            die("tools: no args")
-        return do_tools(ctx)
+        return do_tools(ctx, rest)
     tools = _allowed_tools(host)
     if tools is not None and cmd not in tools:
         die(_unknown_tool_msg(host, cmd, tools))
