@@ -153,6 +153,7 @@ func pythonSettings(root string) (any, map[string]any) {
 	return nil, map[string]any{
 		"python": python, "python.analysis": analysis,
 		"basedpyright": based, "basedpyright.analysis": analysis,
+		"pyright": based, "pyright.analysis": analysis,
 	}
 }
 

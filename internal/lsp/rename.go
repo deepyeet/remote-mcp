@@ -303,7 +303,14 @@ func (inst *instance) parseWorkspaceEdit(raw json.RawMessage) (map[string][]lspT
 			}
 			if tde.TextDocument.Version != nil {
 				doc, ok := openByURI[tde.TextDocument.URI]
-				if !ok || doc.version != *tde.TextDocument.Version {
+				if ok {
+					if doc.version != *tde.TextDocument.Version {
+						return nil, errors.New("language server returned a mismatched document version in rename; refused")
+					}
+				} else if *tde.TextDocument.Version != 0 {
+					// Unopened documents are never assigned a client
+					// version (didOpen starts at 1); gopls sends 0 for
+					// on-disk files, which are verified by snapshot+SHA.
 					return nil, errors.New("language server returned a mismatched document version in rename; refused")
 				}
 			}

@@ -76,6 +76,13 @@ type instance struct {
 	lastRSS     atomic.Int64
 	killedByOOM atomic.Bool
 
+	// Dynamic capability registration tracking (e.g. basedpyright
+	// registers textDocument/diagnostic via client/registerCapability
+	// right after initialized).
+	dynDiagRegistered atomic.Bool
+	dynDiagOnce       sync.Once
+	dynDiagCh         chan struct{}
+
 	// Owned by the active session (written during initialize, read
 	// while ready; modified under opSem):
 	enc      encoding
@@ -240,11 +247,17 @@ func (inst *instance) startProcessAndInit(binPath string) (
 	initOpts, sections := inst.lang.settings(inst.root)
 	inst.killedByOOM.Store(false)
 	inst.lastRSS.Store(0)
+	inst.dynDiagRegistered.Store(false)
+	inst.dynDiagOnce = sync.Once{}
+	inst.dynDiagCh = make(chan struct{})
+
+	// Bind local p so closures never observe a zeroed named return on error.
+	p := proc
 
 	// Start exit watcher on Linux (no-op elsewhere).
-	watchExit(proc.pid, func() {
-		proc.markExited()
-		inst.mgr.onInstanceUnexpectedExit(inst, proc, nil)
+	watchExit(p.pid, func() {
+		p.markExited()
+		inst.mgr.onInstanceUnexpectedExit(inst, p, nil)
 	})
 
 	// Start memory watchdog when cgroup is not active.
@@ -275,7 +288,7 @@ func (inst *instance) startProcessAndInit(binPath string) (
 					}
 				}
 			}
-		}(proc, wdStop, wdDone)
+		}(p, wdStop, wdDone)
 	}
 
 	onRequest := func(method string, params json.RawMessage) (any, *rpcError) {
@@ -286,14 +299,14 @@ func (inst *instance) startProcessAndInit(binPath string) (
 	}
 	var connRef atomic.Pointer[rpcConn]
 	onEOF := func() {
-		proc.markExited()
+		p.markExited()
 		var cause error
 		if c := connRef.Load(); c != nil {
 			cause = c.failure()
 		}
-		inst.mgr.onInstanceUnexpectedExit(inst, proc, cause)
+		inst.mgr.onInstanceUnexpectedExit(inst, p, cause)
 	}
-	conn = newRPCConn(proc.stdout, proc.stdin, onRequest, onNotify, onEOF)
+	conn = newRPCConn(p.stdout, p.stdin, onRequest, onNotify, onEOF)
 	connRef.Store(conn)
 
 	cleanup := func() {
@@ -301,7 +314,7 @@ func (inst *instance) startProcessAndInit(binPath string) (
 			close(wdStop)
 			<-wdDone
 		}
-		proc.stop(0)
+		p.stop(0)
 		conn.fail(errServerExited)
 		conn.wait()
 	}
@@ -331,7 +344,7 @@ func (inst *instance) startProcessAndInit(binPath string) (
 					"didSave":             true,
 				},
 				"diagnostic": map[string]any{
-					"dynamicRegistration":    false,
+					"dynamicRegistration":    true,
 					"relatedDocumentSupport": false,
 				},
 				"definition": map[string]any{
@@ -361,6 +374,9 @@ func (inst *instance) startProcessAndInit(binPath string) (
 				"workspaceFolders": true,
 				"configuration":    true,
 				"applyEdit":        false,
+				"diagnostics": map[string]any{
+					"refreshSupport": true,
+				},
 				"workspaceEdit": map[string]any{
 					"documentChanges": true,
 				},
@@ -379,7 +395,7 @@ func (inst *instance) startProcessAndInit(binPath string) (
 
 	var initRes initializeResult
 	if err := conn.call(initCtx, "initialize", initParams, &initRes); err != nil {
-		stderr := proc.stderr.String()
+		stderr := p.stderr.String()
 		cleanup()
 		inst.mgr.mu.Lock()
 		inst.lastStderr = stderr
@@ -402,7 +418,7 @@ func (inst *instance) startProcessAndInit(binPath string) (
 		enc = encUTF8
 	default:
 		reason := fmt.Sprintf("server requires unsupported position encoding %q", capString(initRes.Capabilities.PositionEncoding, 32))
-		stderr := proc.stderr.String()
+		stderr := p.stderr.String()
 		cleanup()
 		inst.mgr.mu.Lock()
 		inst.lastStderr = stderr
@@ -410,19 +426,13 @@ func (inst *instance) startProcessAndInit(binPath string) (
 		return nil, nil, nil, nil, memLimit, encUTF16, version, reason, errors.New(reason)
 	}
 
-	// Check required capabilities: pull diagnostics and rename.
-	if !capabilityEnabled(initRes.Capabilities.DiagnosticProvider) {
-		reason := "server does not advertise pull diagnostics (diagnosticProvider)"
-		stderr := proc.stderr.String()
-		cleanup()
-		inst.mgr.mu.Lock()
-		inst.lastStderr = stderr
-		inst.mgr.mu.Unlock()
-		return nil, nil, nil, nil, memLimit, enc, version, reason, errors.New(reason)
-	}
+	// Check required capabilities: rename (static) and pull diagnostics
+	// (static diagnosticProvider, or dynamic client/registerCapability
+	// for textDocument/diagnostic right after initialized, as used by
+	// basedpyright).
 	if !capabilityEnabled(initRes.Capabilities.RenameProvider) {
 		reason := "server does not advertise rename (renameProvider)"
-		stderr := proc.stderr.String()
+		stderr := p.stderr.String()
 		cleanup()
 		inst.mgr.mu.Lock()
 		inst.lastStderr = stderr
@@ -431,12 +441,32 @@ func (inst *instance) startProcessAndInit(binPath string) (
 	}
 
 	if err := conn.notify(initCtx, "initialized", map[string]any{}); err != nil {
-		stderr := proc.stderr.String()
+		stderr := p.stderr.String()
 		cleanup()
 		inst.mgr.mu.Lock()
 		inst.lastStderr = stderr
 		inst.mgr.mu.Unlock()
 		return nil, nil, nil, nil, memLimit, enc, version, "", fmt.Errorf("%s language server failed after initialize: %w", inst.lang.name, err)
+	}
+
+	if !capabilityEnabled(initRes.Capabilities.DiagnosticProvider) {
+		// Wait briefly for dynamic registration of textDocument/diagnostic.
+		wait := time.NewTimer(300 * time.Millisecond)
+		select {
+		case <-inst.dynDiagCh:
+		case <-wait.C:
+		case <-initCtx.Done():
+		}
+		wait.Stop()
+		if !inst.dynDiagRegistered.Load() {
+			reason := "server does not advertise pull diagnostics (diagnosticProvider)"
+			stderr := p.stderr.String()
+			cleanup()
+			inst.mgr.mu.Lock()
+			inst.lastStderr = stderr
+			inst.mgr.mu.Unlock()
+			return nil, nil, nil, nil, memLimit, enc, version, reason, errors.New(reason)
+		}
 	}
 
 	return proc, conn, wdStop, wdDone, memLimit, enc, version, "", nil
@@ -473,9 +503,28 @@ func (inst *instance) handleServerRequest(method string, params json.RawMessage,
 		return []map[string]any{
 			{"uri": pathToURI(inst.root), "name": filepath.Base(inst.root)},
 		}, nil
+	case "client/registerCapability":
+		var reg struct {
+			Registrations []struct {
+				Method string `json:"method"`
+			} `json:"registrations"`
+		}
+		if json.Unmarshal(params, &reg) == nil {
+			for _, r := range reg.Registrations {
+				if r.Method == "textDocument/diagnostic" {
+					inst.dynDiagRegistered.Store(true)
+					inst.dynDiagOnce.Do(func() {
+						if inst.dynDiagCh != nil {
+							close(inst.dynDiagCh)
+						}
+					})
+				}
+			}
+		}
+		return nil, nil
 	case "window/workDoneProgress/create",
-		"client/registerCapability",
-		"client/unregisterCapability":
+		"client/unregisterCapability",
+		"workspace/diagnostic/refresh":
 		return nil, nil
 	default:
 		return nil, &rpcError{Code: codeMethodNotFound, Message: "method not found"}
