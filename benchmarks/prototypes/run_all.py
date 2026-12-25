@@ -3,16 +3,18 @@
 
 Usage:
   run_all.py --split tune [--sweeps] --out benchmarks/out/tune.json
-  run_all.py --split test --out benchmarks/out/report.json
+  run_all.py --split heldout_v2 --out benchmarks/out/u20b-report.json
 
 Tune is for development and threshold freezing; sweeps are refused on
-the test split. The test split was the U0.4 held-out gate run (spent,
-FAIL as scored) and is never rescored. The U2.0a heldout_v2 amendment
-corpus is refused here entirely: U2.0a preregisters/generates it and
-U2.0b scores it one-shot inside the U2.1 container (where --sweeps,
---summary-out and --contact-sheet on heldout_v2 must also be refused).
-Synthetic fixtures only; every fixture is hash-verified against the
-committed U0.2 manifest.
+every non-tune split. The test split was the U0.4 held-out gate run
+(spent, FAIL as scored) and is never rescored. U2.0b scores the U2.0a
+heldout_v2 amendment corpus one-shot, full split only, offline inside
+the U2.1 container: --sweeps, --summary-out, --contact-sheet and
+--classes (partial runs) are refused on heldout_v2. Thresholds and
+engine parameters are exactly the frozen U0.4 prototype defaults.
+Synthetic fixtures only; every fixture is hash-verified against its
+committed manifest (v1 for tune/test, heldout_v2 slim manifest for
+heldout_v2) before any prototype sees it.
 """
 from __future__ import annotations
 
@@ -526,8 +528,11 @@ def enhance_ab(engine=None) -> dict:
 
 BLOCKERS = [
     "DocAligner lcnet100/fastvit_t8: pinned in U2.0a (official ONNX "
-    "URL/commit/SHA-256/license in ledger + models/MANIFEST.sha256); "
-    "not run on heldout_v2 until U2.0b one-shot in the U2.1 container.",
+    "URL/commit/SHA-256/license in ledger + models/MANIFEST.sha256) "
+    "and present hash-verified in the U2.1 models mount, but NOT "
+    "exercised by this harness: U2.0b scores exactly the frozen U0.4 "
+    "classical corner ensemble, so DocAligner accuracy on heldout_v2 "
+    "is unmeasured and cannot be locked on this evidence.",
     "DocQuadNet-256: DEFERRED v1.1/post-U2.7 in U2.0a (commit/license "
     "pinned for provenance; NCNN conversion + model hash unpinned). "
     "Parity not measured.",
@@ -537,11 +542,13 @@ BLOCKERS = [
     "GC-Net: REJECTED v1.0-v1.2 in U2.0a; weights provenance amber "
     "(code MIT license does not grant weights). Not run.",
     "veraPDF 1.30.4 + profiles: pinned host/CI gate only in U2.0a "
-    "(worker JVM waived); pikepdf.pdfa agreement measured in U2.0b, "
-    "not faked here.",
-    "Tesseract: Debian bookworm 5.3.0-2 pinned in U2.0a for the U2.1 "
-    "image (traineddata 1:4.1.0-2 pin plan still gated); binary not "
-    "in the Phase 0 venv, evaluated inside U2.1 during U2.0b.",
+    "(worker JVM waived); not installed on the host and not in the "
+    "worker image, so pikepdf.pdfa-vs-veraPDF agreement is unmeasured "
+    "in U2.0b, not faked here.",
+    "Tesseract: Debian bookworm 5.3.0-2 in the U2.1 image; present "
+    "but NOT exercised by this harness (exactly the frozen U0.4 "
+    "RapidOCR PP-OCRv6-small path), so Tesseract/OCRmyPDF accuracy on "
+    "heldout_v2 is unmeasured and cannot be locked on this evidence.",
     "RapidOCR dictionaries/fonts: EXCLUDED from v1.0 in U2.0a (amber); "
     "PP-OCRv6-small rec embeds its dictionary, zero standalone "
     "dict/font files ship.",
@@ -659,17 +666,16 @@ def main(argv=None) -> int:
     parser.add_argument("--contact-sheet", type=Path, default=None,
                         help="tune-only contact sheet PNG")
     args = parser.parse_args(argv)
-    if args.split == "heldout_v2":
-        parser.error("heldout_v2 is not scored by this runner: U2.0a "
-                     "preregisters/generates it, U2.0b scores it one-shot "
-                     "inside the U2.1 container (--sweeps/--summary-out/"
-                     "--contact-sheet refused there too)")
     if args.sweeps and args.split != "tune":
         parser.error("--sweeps is tune-only (anti-leakage protocol)")
     if (args.summary_out or args.contact_sheet) and args.split != "tune":
-        parser.error("--summary-out/--contact-sheet are tune-only; the "
-                     "test split is spent and its artifacts are not "
-                     "regenerated (fresh held-out amendment required)")
+        parser.error("--summary-out/--contact-sheet are tune-only; "
+                     "held-out artifacts are not generated from a "
+                     "scoring split")
+    if args.split == "heldout_v2" and args.classes:
+        parser.error("--classes is refused on heldout_v2: U2.0b scores "
+                     "the full preregistered split one-shot, no partial "
+                     "runs (no optional stopping)")
     t0 = time.perf_counter()
     result = evaluate(args.split, args.classes)
     rows = result["rows"]
@@ -678,9 +684,15 @@ def main(argv=None) -> int:
         "split": args.split,
         "thresholds_frozen_on": "tune",
         "preregistration_sha256": hashlib.sha256(
-            (BENCH / "preregistration.json").read_bytes()).hexdigest(),
+            (BENCH / ("preregistration-v2-amendment.json"
+                      if args.split == "heldout_v2"
+                      else "preregistration.json")).read_bytes()
+        ).hexdigest(),
         "manifest_sha256": hashlib.sha256(
-            (BENCH / "fixtures" / "manifest.json").read_bytes()).hexdigest(),
+            (BENCH / "fixtures" / ("heldout_v2-manifest.json"
+                                   if args.split == "heldout_v2"
+                                   else "manifest.json")).read_bytes()
+        ).hexdigest(),
         "results": rows,
         "summary": common.summarise(rows),
         "latency_s_per_fixture": result["latency_s_per_fixture"],

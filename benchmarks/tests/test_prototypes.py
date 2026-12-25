@@ -409,12 +409,14 @@ def test_summary_and_contact_sheet_tune_only():
     assert "spent" in summary["note"]
 
 
-def test_heldout_v2_not_scored_by_prototype_runner():
-    # U2.0a preregisters/generates heldout_v2; U2.0b scores one-shot in
-    # the U2.1 container. Every heldout_v2 invocation here is refused,
-    # including sweeps/summary/contact-sheet shapes.
-    for extra in ([], ["--sweeps"], ["--summary-out", "/tmp/s.json"],
-                  ["--contact-sheet", "/tmp/c.png"]):
+def test_heldout_v2_guards_in_prototype_runner():
+    # U2.0b scores heldout_v2 one-shot, full split only, inside the
+    # U2.1 container. Sweeps/summary/contact-sheet/partial-class
+    # shapes are refused before any fixture is generated or scored;
+    # this test never runs the heldout evaluation itself.
+    for extra in (["--sweeps"], ["--summary-out", "/tmp/s.json"],
+                  ["--contact-sheet", "/tmp/c.png"],
+                  ["--classes", "ocr_en"]):
         with pytest.raises(SystemExit):
             run_all.main(["--split", "heldout_v2", "--out",
                           "/tmp/never.json"] + extra)
