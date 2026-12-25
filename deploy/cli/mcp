@@ -441,7 +441,12 @@ def do_exec(ctx, rest):
         return interrupt_status(err)
     if "next_offset" not in sc:  # server without output offsets
         return drain_without_offsets(ctx, sc, capper)
-    pos = Position(sc["session_id"], sc["next_offset"])
+    # pos is the offset printed so far, so it starts at this chunk's
+    # start (dropped bytes may precede it); read_to_end advances it to
+    # next_offset only once the chunk is printed. Starting at
+    # next_offset would let an interrupt during printing resume past
+    # output the user never saw.
+    pos = Position(sc["session_id"], sc.get("offset", 0))
     if sc.get("running"):
         resume_line(ctx, pos.session_id)
     return read_to_end(ctx, pos, capper, sc)
@@ -651,9 +656,11 @@ def follow(ctx, pos, capper):
 def read_to_end(ctx, pos, capper, first=None):
     """Print the first result, if any, then follow the session. Returns the
     exit status. Ctrl-C leaves the remote command running."""
+    start = pos.offset  # where the capped display below begins
     try:
         if first is not None:
             print_output(first, capper)
+            pos.offset = first.get("next_offset", pos.offset)
             if first.get("dropped_bytes"):
                 print(f"[dropped_bytes={first['dropped_bytes']}]",
                       file=sys.stderr)
@@ -665,7 +672,13 @@ def read_to_end(ctx, pos, capper, first=None):
         return interrupt_status(err)
     finally:
         if capper is not None:
-            capper.finish()
+            try:
+                capper.finish()
+            except KeyboardInterrupt:
+                # A second interrupt cut the capped display short, and
+                # pos may already be past bytes it never showed.
+                resume_line(ctx, pos.session_id, start)
+                raise
     return 1 if first is None else exit_status(first)
 
 

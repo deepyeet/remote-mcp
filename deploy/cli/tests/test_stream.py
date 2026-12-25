@@ -153,6 +153,9 @@ class StreamBase(T0aBase):
                 code = mcp.main(argv)
             except SystemExit as exc:
                 code = exc.code
+            except KeyboardInterrupt as exc:
+                # __main__ turns an interrupt escaping main into 130/143.
+                code = mcp.interrupt_status(exc)
             except mcp.ToolError as exc:
                 print(exc.text, file=sys.stderr)
                 code = 1
@@ -309,6 +312,59 @@ class TestExecStream(StreamBase):
             ["vm", "x", "make"], script(KeyboardInterrupt()))
         self.assertEqual(code, 130)
         self.assertRegex(err, r"check vm attach --request [0-9a-f]{32}\]")
+
+    def test_interrupt_during_first_chunk_resumes_before_it(self):
+        """B1: the first chunk is printed before pos advances past it, so
+        an interrupt part-way through printing it (plain write or --cap
+        feed) resumes at the chunk's offset -- 10 here, after dropped
+        bytes -- not at its next_offset, which would skip unseen output."""
+
+        def first():
+            return result("abc", 10, running=True, dropped_bytes=10)
+        want_err = ("[running; resume: vm attach sid]\n"
+                    "[running; resume: vm attach sid --from 10]\n")
+
+        def interrupted_print(sc, capper):
+            sys.stdout.write(sc["output"][:1])
+            raise mcp.Terminated
+
+        with mock.patch.object(mcp, "print_output", interrupted_print):
+            code, out, err, server = self.run_cli(
+                ["vm", "x", "make"], script(first()))
+        self.assertEqual((code, out, err), (143, "a", want_err))
+        self.assertEqual([name for name, _ in server.calls], ["exec_command"])
+
+        real_feed = mcp_shortcuts.Capper.feed
+
+        def interrupted_feed(capper, text):
+            real_feed(capper, text[:1])
+            raise mcp.Terminated
+
+        with mock.patch.object(mcp_shortcuts.Capper, "feed",
+                               interrupted_feed):
+            code, out, err, server = self.run_cli(
+                ["vm", "--cap", "200", "x", "make"], script(first()))
+        # finish() in the finally shows the byte that was fed.
+        self.assertEqual((code, out, err), (143, "a", want_err))
+        self.assertEqual([name for name, _ in server.calls], ["exec_command"])
+
+    def test_interrupt_in_cap_finish_resumes_before_capped_output(self):
+        """A second interrupt inside capper.finish() cuts the capped
+        display short after pos advanced, so it reprints a resume line
+        from where that display began."""
+
+        def interrupted_finish(capper):
+            sys.stdout.write("a")
+            raise mcp.Terminated
+
+        with mock.patch.object(mcp_shortcuts.Capper, "finish",
+                               interrupted_finish):
+            code, out, err, _ = self.run_cli(
+                ["vm", "--cap", "200", "x", "make"],
+                script(result("abc", 10, dropped_bytes=10)))
+        self.assertEqual((code, out), (143, "a"))
+        self.assertIn("[running; resume: vm attach sid --from 10]\n", err)
+        self.assertNotIn("--from 13", err)
 
     def test_dropped_bytes_reported(self):
         _, _, err, _ = self.run_cli(
