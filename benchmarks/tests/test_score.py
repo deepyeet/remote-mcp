@@ -634,3 +634,112 @@ def test_evidence_physical_bounds():
                             quad_iou=1.5)
     assert _evidence_errors("receipt_curled", action="review",
                             quad_iou=-0.1)
+
+
+# --- U2.0a heldout_v2 amendment (preregistered, NOT scored here) -----------
+
+AMEND_BYTES = (BENCH / "preregistration-v2-amendment.json").read_bytes()
+HELDOUT_MANIFEST_BYTES = (BENCH / "fixtures" / "heldout_v2-manifest.json").read_bytes()
+AMEND = json.loads(AMEND_BYTES)
+HELDOUT_MANIFEST = json.loads(HELDOUT_MANIFEST_BYTES)
+AMEND_SHA = hashlib.sha256(AMEND_BYTES).hexdigest()
+HELDOUT_MANIFEST_SHA = hashlib.sha256(HELDOUT_MANIFEST_BYTES).hexdigest()
+
+
+def heldout_report():
+    """Synthetic passing-shape report built from the committed manifest.
+
+    This exercises scorer shape only; it is not a model run and U2.0a
+    does not score heldout_v2 (U2.0b one-shot inside the U2.1 container).
+    """
+    results = []
+    for fixture_id, sha, _size in HELDOUT_MANIFEST["fixtures"]:
+        cls, split, _idx = fixture_id.rsplit("/", 2)
+        assert split == "heldout_v2"
+        results.append({"fixture_id": fixture_id, "class": cls,
+                        "split": split, "passed": True,
+                        "failure_category": None, "fixture_sha256": sha,
+                        "evidence": passing_evidence(cls)})
+    return {"schema_version": 1, "split": "heldout_v2",
+            "thresholds_frozen_on": "tune",
+            "preregistration_sha256": AMEND_SHA,
+            "manifest_sha256": HELDOUT_MANIFEST_SHA, "results": results}
+
+
+def test_heldout_v2_amendment_invariants():
+    assert gen.validate_amendment(AMEND, PREREG) == []
+    assert AMEND["evaluation_split"] == "heldout_v2"
+    assert AMEND["splits"] == {"heldout_v2": 50}
+    zero = [c["name"] for c in PREREG["classes"] if c["min_pass_rate"] == 1.0]
+    assert len(zero) == 9
+    assert AMEND["class_n_overrides"] == {name: 100 for name in zero}
+    # Gates/pass definitions inherited unchanged; pools/seeds disjoint.
+    assert AMEND["classes"] == PREREG["classes"]
+    lo, hi = AMEND["seed_ranges"]["heldout_v2"]
+    assert lo > PREREG["seed_ranges"]["test"][1]
+    assert AMEND["amends"]["preregistration_sha256"] == PREREG_SHA
+    assert "U2.0b" in AMEND["one_shot_protocol"]["scored_in"]
+    assert "long tokens only" in AMEND["encrypted_leak_evidence"]
+
+
+def test_heldout_v2_manifest_counts_and_disjointness():
+    assert HELDOUT_MANIFEST["preregistration_sha256"] == AMEND_SHA
+    assert HELDOUT_MANIFEST["fixture_count"] == 1800
+    assert len(HELDOUT_MANIFEST["fixtures"]) == 1800
+    from collections import Counter
+    counts = Counter(fid.rsplit("/", 2)[0]
+                     for fid, _sha, _sz in HELDOUT_MANIFEST["fixtures"])
+    for cls in PREREG["classes"]:
+        want = 100 if cls["min_pass_rate"] == 1.0 else 50
+        assert counts[cls["name"]] == want, cls["name"]
+    heldout_shas = [sha for _fid, sha, _sz in HELDOUT_MANIFEST["fixtures"]]
+    assert len(set(heldout_shas)) == len(heldout_shas)
+    v1_shas = {sha for _fid, sha, _sz in MANIFEST["fixtures"]}
+    assert not (set(heldout_shas) & v1_shas)
+
+
+def test_heldout_v2_scorer_shape_passes_and_fails_closed():
+    result = score.gate_check(
+        heldout_report(), AMEND, HELDOUT_MANIFEST,
+        prereg_sha256=AMEND_SHA, manifest_sha256=HELDOUT_MANIFEST_SHA)
+    assert result["ok"], result["errors"]
+    assert result["overall"]["n"] == 1800
+    assert result["classes"]["no_doc_negative"]["n"] == 100
+    assert result["classes"]["receipt_flat"]["n"] == 50
+    # Undersized zero-tolerance class fails closed (n=99 != 100).
+    report = heldout_report()
+    report["results"] = [r for r in report["results"]
+                         if r["fixture_id"] != "no_doc_negative/heldout_v2/099"]
+    result = score.gate_check(
+        report, AMEND, HELDOUT_MANIFEST,
+        prereg_sha256=AMEND_SHA, manifest_sha256=HELDOUT_MANIFEST_SHA)
+    assert not result["ok"]
+    assert any("no_doc_negative" in e and "n=99" in e
+               for e in result["errors"])
+    # Tune/test leakage and wrong split fail closed.
+    report = heldout_report()
+    report["split"] = "test"
+    result = score.gate_check(
+        report, AMEND, HELDOUT_MANIFEST,
+        prereg_sha256=AMEND_SHA, manifest_sha256=HELDOUT_MANIFEST_SHA)
+    assert not result["ok"]
+
+
+def test_heldout_v2_generator_harder_bands_and_no_doc_kinds():
+    cls_by_name = {c["name"]: c for c in AMEND["classes"]}
+    index_of = {c["name"]: i for i, c in enumerate(AMEND["classes"])}
+    kinds = set()
+    for i in range(10):
+        _data, entry = gen.generate_one(
+            AMEND, index_of["no_doc_negative"],
+            cls_by_name["no_doc_negative"], "heldout_v2", i)
+        kinds.add(entry["ground_truth"]["negative_kind"])
+        assert entry["ground_truth"]["harder_variant_band"] == i % 4
+        assert entry["seed"] >= 3000000
+    assert {"blank_ruled_paper", "barcode_stripes", "table_grid"} <= kinds
+    _data, entry = gen.generate_one(
+        AMEND, index_of["receipt_flat"], cls_by_name["receipt_flat"],
+        "heldout_v2", 3)
+    assert entry["ground_truth"]["harder_variant_band"] == 3
+    assert entry["ground_truth"]["background"] in \
+        AMEND["pools"]["heldout_v2"]["backgrounds"]

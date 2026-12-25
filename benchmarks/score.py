@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Gate-check scorer for the U0.2 pre-registered synthetic corpus.
+"""Gate-check scorer for the U0.2 corpus and U2.0a heldout_v2 amendment.
 
 Consumes a report JSON (schema in preregistration.json), computes Wilson 95%
 confidence intervals per class and overall, validates the structured failure
@@ -17,6 +17,11 @@ Usage:
   score.py --gate-check REPORT.json [--suite scan|ocr_pdfa|forms_cjk|
              redaction|security|stitch|image|corpus]
              [--allow-extra-classes]
+  U2.0b heldout_v2 one-shot:
+  score.py --gate-check REPORT.json \
+             --preregistration benchmarks/preregistration-v2-amendment.json \
+             --manifest benchmarks/fixtures/heldout_v2-manifest.json
+  (U2.0a preregisters/generates heldout_v2 and does not score it.)
 """
 from __future__ import annotations
 
@@ -88,11 +93,29 @@ def validate_prereg(prereg) -> list[str]:
     if len(names) != len(set(names)):
         errs.append("duplicate class names in preregistration")
     splits = prereg.get("splits")
-    if not isinstance(splits, dict) or set(splits) != {"tune", "test"} \
+    # v1: tune/test, evaluation test. U2.0a amendment: heldout_v2 only,
+    # evaluation heldout_v2, thresholds still frozen on the v1 tune split.
+    v1_shape = isinstance(splits, dict) and set(splits) == {"tune", "test"} \
+        and prereg.get("evaluation_split") == "test"
+    v2_shape = isinstance(splits, dict) and set(splits) == {"heldout_v2"} \
+        and prereg.get("evaluation_split") == "heldout_v2" \
+        and prereg.get("schema_version") == 2
+    if not (v1_shape or v2_shape) or not isinstance(splits, dict) \
             or not all(_is_int(v) and v > 0 for v in splits.values()):
         errs.append("preregistration splits malformed")
-    if prereg.get("evaluation_split") != "test":
-        errs.append("evaluation_split must be 'test'")
+    overrides = prereg.get("class_n_overrides", {})
+    if not isinstance(overrides, dict) or any(
+            k not in names or not _is_int(v) or v <= 0
+            for k, v in overrides.items()):
+        errs.append("preregistration class_n_overrides malformed")
+    elif v2_shape:
+        zero = {c["name"] for c in classes
+                if isinstance(c, dict) and c.get("min_pass_rate") == 1.0}
+        if set(overrides) != zero or any(v != 100 for v in overrides.values()):
+            errs.append("heldout_v2 overrides must be exactly 100 per "
+                        "zero-tolerance (1.0-gate) class")
+        if splits.get("heldout_v2", 0) < 50:
+            errs.append("heldout_v2 base n must be >= 50/class")
     if prereg.get("thresholds_frozen_on") != "tune":
         errs.append("thresholds_frozen_on must be 'tune'")
     taxonomy = prereg.get("failure_taxonomy")
@@ -306,7 +329,7 @@ def gate_check(report, prereg, manifest, suite: str | None = None,
         errors.append("report schema_version must be integer 1")
     if report.get("split") != prereg["evaluation_split"]:
         errors.append(f"report split must be {prereg['evaluation_split']!r} "
-                      "(held-out test); tune results never gate")
+                      "(held-out evaluation split); tune results never gate")
     if report.get("thresholds_frozen_on") != prereg["thresholds_frozen_on"]:
         errors.append("thresholds_frozen_on must be 'tune' (anti-leakage protocol)")
     if prereg_sha256 and report.get("preregistration_sha256") != prereg_sha256:
@@ -345,7 +368,8 @@ def gate_check(report, prereg, manifest, suite: str | None = None,
         if split != manifest_split:
             errors.append(f"{fid}: split {split!r} != manifest {manifest_split!r}")
         if manifest_split != prereg["evaluation_split"]:
-            errors.append(f"{fid}: {manifest_split} fixture leaked into test report")
+            errors.append(f"{fid}: {manifest_split} fixture leaked into "
+                          "evaluation report")
         if r.get("fixture_sha256") != manifest_sha:
             errors.append(f"{fid}: fixture_sha256 missing or != manifest hash")
         if cls not in classes:
@@ -372,7 +396,8 @@ def gate_check(report, prereg, manifest, suite: str | None = None,
         elif category in taxonomy:
             bucket["failures"][category] = bucket["failures"].get(category, 0) + 1
 
-    expected_n = prereg["splits"][prereg["evaluation_split"]]
+    base_n = prereg["splits"][prereg["evaluation_split"]]
+    overrides = prereg.get("class_n_overrides", {})
     summary: dict[str, dict] = {}
     total_n = total_passed = 0
     for cls in required:
@@ -380,9 +405,10 @@ def gate_check(report, prereg, manifest, suite: str | None = None,
         if bucket is None:
             errors.append(f"missing class {cls} in report")
             continue
+        expected_n = overrides.get(cls, base_n)
         if bucket["n"] != expected_n:
             errors.append(f"class {cls}: n={bucket['n']} != preregistered "
-                          f"test n={expected_n}")
+                          f"evaluation n={expected_n}")
         expected_ids = {fid for fid, (c, s, _h) in index.items()
                         if c == cls and s == prereg["evaluation_split"]}
         missing = sorted(expected_ids - seen)

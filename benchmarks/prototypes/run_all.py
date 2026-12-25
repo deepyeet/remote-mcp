@@ -6,9 +6,13 @@ Usage:
   run_all.py --split test --out benchmarks/out/report.json
 
 Tune is for development and threshold freezing; sweeps are refused on
-the test split. The test split is the held-out gate run: score it with
-benchmarks/score.py --gate-check. Synthetic fixtures only; every
-fixture is hash-verified against the committed U0.2 manifest.
+the test split. The test split was the U0.4 held-out gate run (spent,
+FAIL as scored) and is never rescored. The U2.0a heldout_v2 amendment
+corpus is refused here entirely: U2.0a preregisters/generates it and
+U2.0b scores it one-shot inside the U2.1 container (where --sweeps,
+--summary-out and --contact-sheet on heldout_v2 must also be refused).
+Synthetic fixtures only; every fixture is hash-verified against the
+committed U0.2 manifest.
 """
 from __future__ import annotations
 
@@ -521,23 +525,26 @@ def enhance_ab(engine=None) -> dict:
 
 
 BLOCKERS = [
-    "DocAligner lcnet100/fastvit_t8: green tier but no pinned URL/commit/"
-    "SHA-256 in ledger; vendor package downloads weights at runtime. "
-    "Not run.",
-    "DocQuadNet-256 ONNX vs NCNN parity: green tier but conversion "
-    "script commit + model SHA-256 not recorded in ledger and no NCNN "
-    "runtime on host. Parity not measured; blocked on pinning.",
-    "UVDoc: green/MIT but no pinned checkpoint hash or conversion "
-    "commit in ledger; third-party ONNX conversions are amber/blocked. "
-    "Not run; Jacobian gate unexercised.",
-    "GC-Net: weights provenance amber/blocked in ledger. Not run.",
-    "veraPDF: not installed on juju-vm (JVM host/CI tool); pikepdf.pdfa "
-    "agreement metric blocked, not faked.",
-    "Tesseract/OCRmyPDF: tesseract binary not installed on juju-vm; "
-    "candidate unavailable in Phase 0 venv.",
-    "RapidOCR dictionaries/fonts: amber in ledger; PP-OCRv6 rec model "
-    "embeds its dictionary, no separate dict/font file was used. "
-    "Pinning still required before shipping.",
+    "DocAligner lcnet100/fastvit_t8: pinned in U2.0a (official ONNX "
+    "URL/commit/SHA-256/license in ledger + models/MANIFEST.sha256); "
+    "not run on heldout_v2 until U2.0b one-shot in the U2.1 container.",
+    "DocQuadNet-256: DEFERRED v1.1/post-U2.7 in U2.0a (commit/license "
+    "pinned for provenance; NCNN conversion + model hash unpinned). "
+    "Parity not measured.",
+    "UVDoc: DEFERRED v1.1/post-U2.7 in U2.0a (commit/MIT license pinned; "
+    "checkpoint + self-export unpinned; third-party ONNX amber). "
+    "Jacobian gate unexercised.",
+    "GC-Net: REJECTED v1.0-v1.2 in U2.0a; weights provenance amber "
+    "(code MIT license does not grant weights). Not run.",
+    "veraPDF 1.30.4 + profiles: pinned host/CI gate only in U2.0a "
+    "(worker JVM waived); pikepdf.pdfa agreement measured in U2.0b, "
+    "not faked here.",
+    "Tesseract: Debian bookworm 5.3.0-2 pinned in U2.0a for the U2.1 "
+    "image (traineddata 1:4.1.0-2 pin plan still gated); binary not "
+    "in the Phase 0 venv, evaluated inside U2.1 during U2.0b.",
+    "RapidOCR dictionaries/fonts: EXCLUDED from v1.0 in U2.0a (amber); "
+    "PP-OCRv6-small rec embeds its dictionary, zero standalone "
+    "dict/font files ship.",
 ]
 
 
@@ -641,7 +648,8 @@ def contact_sheet(path: Path) -> dict:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--split", choices=["tune", "test"], required=True)
+    parser.add_argument("--split", choices=["tune", "test", "heldout_v2"],
+                        required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--sweeps", action="store_true",
                         help="tune-only candidate/parameter sweeps")
@@ -651,6 +659,11 @@ def main(argv=None) -> int:
     parser.add_argument("--contact-sheet", type=Path, default=None,
                         help="tune-only contact sheet PNG")
     args = parser.parse_args(argv)
+    if args.split == "heldout_v2":
+        parser.error("heldout_v2 is not scored by this runner: U2.0a "
+                     "preregisters/generates it, U2.0b scores it one-shot "
+                     "inside the U2.1 container (--sweeps/--summary-out/"
+                     "--contact-sheet refused there too)")
     if args.sweeps and args.split != "tune":
         parser.error("--sweeps is tune-only (anti-leakage protocol)")
     if (args.summary_out or args.contact_sheet) and args.split != "tune":

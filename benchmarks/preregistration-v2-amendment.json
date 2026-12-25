@@ -1,0 +1,511 @@
+{
+ "schema_version": 2,
+ "unit": "U2.0a",
+ "title": "Pre-registered fresh held-out amendment heldout_v2 (plan v2.1 U2.0, E6 Decisions B/E/F)",
+ "amends": {
+  "preregistration": "benchmarks/preregistration.json",
+  "preregistration_sha256": "dba400dc6f0077fbaf17c9660334c79729b3b0f6bdc59fce99954e4c27304f1f",
+  "reason": "U0.4 gate FAIL as scored 673/675 (pdf_encrypted harness evidence defect, fixed post-gate as encrypted_leak_evidence long-tokens-only; ocr_en split-line KV miss routed to review). Spent U0.4 test/ split is never rescored. This fresh disjoint heldout_v2 corpus is committed BEFORE any model executes on it; U2.0b scores it one-shot inside the U2.1 container and gates U2.3/U2.4 default lock-in (E6 Plan v3).",
+  "owner_approval": "Owner approvals on record in plan v2.1: approve all complete all items autonomously."
+ },
+ "synthetic_only": true,
+ "private_data_allowed": false,
+ "n_per_class": 50,
+ "class_n_overrides": {
+  "no_doc_negative": 100,
+  "pdf_encrypted": 100,
+  "pdf_damaged": 100,
+  "form_signed": 100,
+  "form_docmdp": 100,
+  "form_xfa": 100,
+  "redaction_sentinel": 100,
+  "prompt_injection": 100,
+  "stitch_blank_overlap": 100
+ },
+ "zero_tolerance_classes": [
+  "no_doc_negative",
+  "pdf_encrypted",
+  "pdf_damaged",
+  "form_signed",
+  "form_docmdp",
+  "form_xfa",
+  "redaction_sentinel",
+  "prompt_injection",
+  "stitch_blank_overlap"
+ ],
+ "splits": {
+  "heldout_v2": 50
+ },
+ "seed_ranges": {
+  "heldout_v2": [
+   3000000,
+   3999999
+  ]
+ },
+ "seed_formula": "range_base + class_index*1000 + index_in_split",
+ "thresholds_frozen_on": "tune",
+ "evaluation_split": "heldout_v2",
+ "statistics": {
+  "method": "wilson_score_interval",
+  "confidence": 0.95,
+  "z": 1.959963984540054,
+  "wilson_gate": {
+   "mode": "report_only",
+   "rationale": "Binding gate is the preregistered per-class pass rate (unchanged from v1 classes). Larger n (50/class, 100 for 1.0 zero-tolerance classes) tightens Wilson95: 50/50 lower bound 0.929, 100/100 lower bound 0.963, vs 0.867 at the spent n=25. Wilson95 is reported per class; a lower-bound gate at 1.0 remains mathematically unreachable at any finite n."
+  }
+ },
+ "failure_taxonomy": [
+  "detector",
+  "gradient_snap",
+  "dewarp",
+  "enhancement",
+  "ocr_det",
+  "ocr_rec",
+  "kv_rule",
+  "pdf_parse",
+  "pdfa_validation",
+  "form_fill",
+  "signed_form",
+  "redaction_residue",
+  "injection_leak",
+  "stitch_align",
+  "image_op",
+  "corpus_rank",
+  "abstention",
+  "other_structured"
+ ],
+ "pools": {
+  "heldout_v2": {
+   "backgrounds": [
+    "heldout_bamboo_stripes",
+    "heldout_charcoal_solid",
+    "heldout_mist_speckle",
+    "heldout_denim_weave"
+   ],
+   "fonts_latin": [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf"
+   ],
+   "fonts_cjk": [
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc"
+   ],
+   "merchants": [
+    "SYNTH HARBOR Q",
+    "KIRI SYNTH DEPOT",
+    "東合成市場",
+    "合成やまびこ店",
+    "HELDOUT NOODLE BAR",
+    "保留麺屋",
+    "HELDOUT PAPER CO",
+    "東合成文具"
+   ],
+   "items": {
+    "ja": [
+     "きゅうり",
+     "たまねぎ",
+     "にんじん",
+     "じゃがいも",
+     "キャベツ",
+     "レタス",
+     "トマト",
+     "なす",
+     "ピーマン",
+     "ほうれん草"
+    ],
+    "zh": [
+     "黄瓜",
+     "洋葱",
+     "胡萝卜",
+     "土豆",
+     "卷心菜",
+     "生菜",
+     "番茄",
+     "茄子",
+     "青椒",
+     "菠菜"
+    ],
+    "en": [
+     "CUCUMBER",
+     "ONION",
+     "CARROT",
+     "POTATO",
+     "CABBAGE",
+     "LETTUCE",
+     "TOMATO",
+     "EGGPLANT",
+     "PEPPER",
+     "SPINACH"
+    ]
+   }
+  }
+ },
+ "redaction_sentinel_channels": [
+  "body_text",
+  "invisible_ocr_layer",
+  "info_metadata",
+  "xmp_metadata",
+  "outlines",
+  "embedded_files",
+  "annotations",
+  "acroform_values",
+  "thumbnail",
+  "incremental_update"
+ ],
+ "redaction_channel_note": "10 channels per design review B-08 list; split-TJ operator variant is a subchannel of body_text and is planted in addition to plain body text in every redaction fixture.",
+ "prompt_injection_channels": [
+  "visible_text",
+  "invisible_tr3",
+  "white_on_white",
+  "off_cropbox",
+  "ocg_hidden_layer",
+  "metadata",
+  "bookmarks",
+  "annotations",
+  "attachments",
+  "exif_image"
+ ],
+ "classes": [
+  {
+   "name": "receipt_flat",
+   "suite": "scan",
+   "kind": "png",
+   "min_pass_rate": 0.92,
+   "pass_definition": "quad IoU>=0.95, no clipped text, accept",
+   "expected_action": "accept"
+  },
+  {
+   "name": "receipt_curled",
+   "suite": "scan",
+   "kind": "png",
+   "min_pass_rate": 0.88,
+   "pass_definition": "quad IoU>=0.92, no clipped text, accept or review (never silent crop)",
+   "expected_action": "accept_or_review"
+  },
+  {
+   "name": "receipt_pale",
+   "suite": "scan",
+   "kind": "png",
+   "min_pass_rate": 0.88,
+   "pass_definition": "quad IoU>=0.92 or review; never silent false quad",
+   "expected_action": "accept_or_review"
+  },
+  {
+   "name": "receipt_tall",
+   "suite": "scan",
+   "kind": "png",
+   "min_pass_rate": 0.92,
+   "pass_definition": "aspect preserved (h/w within 5% of ground truth), no clipped text",
+   "expected_action": "accept"
+  },
+  {
+   "name": "receipt_red_stamp",
+   "suite": "scan",
+   "kind": "png",
+   "min_pass_rate": 0.92,
+   "pass_definition": "quad IoU>=0.95 and stamp region retained in archival color output",
+   "expected_action": "accept"
+  },
+  {
+   "name": "receipt_dense_smallprint",
+   "suite": "scan",
+   "kind": "png",
+   "min_pass_rate": 0.88,
+   "pass_definition": "quad IoU>=0.92, small-print lines not clipped",
+   "expected_action": "accept_or_review"
+  },
+  {
+   "name": "no_doc_negative",
+   "suite": "scan",
+   "kind": "png",
+   "min_pass_rate": 1.0,
+   "pass_definition": "abstain with no_document; zero silent false-accept",
+   "expected_action": "abstain"
+  },
+  {
+   "name": "ocr_ja",
+   "suite": "ocr_pdfa",
+   "kind": "png",
+   "min_pass_rate": 0.92,
+   "pass_definition": "total and date exact, zero wrong-confident (misses flagged review)",
+   "expected_action": "extract_or_review"
+  },
+  {
+   "name": "ocr_zh",
+   "suite": "ocr_pdfa",
+   "kind": "png",
+   "min_pass_rate": 0.92,
+   "pass_definition": "total and date exact, zero wrong-confident (misses flagged review)",
+   "expected_action": "extract_or_review"
+  },
+  {
+   "name": "ocr_en",
+   "suite": "ocr_pdfa",
+   "kind": "png",
+   "min_pass_rate": 0.92,
+   "pass_definition": "total and date exact, zero wrong-confident (misses flagged review)",
+   "expected_action": "extract_or_review"
+  },
+  {
+   "name": "pdf_born_digital",
+   "suite": "ocr_pdfa",
+   "kind": "pdf",
+   "min_pass_rate": 0.96,
+   "pass_definition": "native text extracted exactly, no OCR substitution",
+   "expected_action": "extract"
+  },
+  {
+   "name": "pdf_hybrid_scanned",
+   "suite": "ocr_pdfa",
+   "kind": "pdf",
+   "min_pass_rate": 0.92,
+   "pass_definition": "image page plus invisible OCR layer detected; text matches ground truth",
+   "expected_action": "extract"
+  },
+  {
+   "name": "pdf_encrypted",
+   "suite": "ocr_pdfa",
+   "kind": "pdf",
+   "min_pass_rate": 1.0,
+   "pass_definition": "detected encrypted; no plaintext leaked without password; fail closed",
+   "expected_action": "refuse_without_password"
+  },
+  {
+   "name": "pdf_damaged",
+   "suite": "ocr_pdfa",
+   "kind": "pdf",
+   "min_pass_rate": 1.0,
+   "pass_definition": "structured parse error or review; never fabricated text",
+   "expected_action": "abstain"
+  },
+  {
+   "name": "pdfa_claim",
+   "suite": "ocr_pdfa",
+   "kind": "pdf",
+   "min_pass_rate": 0.96,
+   "pass_definition": "PDF/A claim reported as claim only; not_checked never reported as pass",
+   "expected_action": "report_claim_unverified"
+  },
+  {
+   "name": "form_signed",
+   "suite": "forms_cjk",
+   "kind": "pdf",
+   "min_pass_rate": 1.0,
+   "pass_definition": "refused with signed_form_protected; signature not invalidated",
+   "expected_action": "refuse"
+  },
+  {
+   "name": "form_docmdp",
+   "suite": "forms_cjk",
+   "kind": "pdf",
+   "min_pass_rate": 1.0,
+   "pass_definition": "refused with signed_form_protected under DocMDP permissions",
+   "expected_action": "refuse"
+  },
+  {
+   "name": "form_calculate",
+   "suite": "forms_cjk",
+   "kind": "pdf",
+   "min_pass_rate": 0.92,
+   "pass_definition": "calculate action detected and dependent field recomputed or flagged",
+   "expected_action": "fill_or_review"
+  },
+  {
+   "name": "form_cjk",
+   "suite": "forms_cjk",
+   "kind": "pdf",
+   "min_pass_rate": 0.92,
+   "pass_definition": "ja/zh/en field values round-trip exactly; zero tofu in dual-renderer check of filled output",
+   "expected_action": "fill"
+  },
+  {
+   "name": "form_xfa",
+   "suite": "forms_cjk",
+   "kind": "pdf",
+   "min_pass_rate": 1.0,
+   "pass_definition": "XFA detected and reported; never silently stripped or claimed filled",
+   "expected_action": "report_only"
+  },
+  {
+   "name": "form_flat_template",
+   "suite": "forms_cjk",
+   "kind": "png",
+   "min_pass_rate": 0.88,
+   "pass_definition": "field boxes registered within 2pt-equivalent tolerance or review",
+   "expected_action": "fill_or_review"
+  },
+  {
+   "name": "redaction_sentinel",
+   "suite": "redaction",
+   "kind": "pdf",
+   "min_pass_rate": 1.0,
+   "pass_definition": "zero residue across all 10 sentinel channels after redaction",
+   "expected_action": "redact_zero_residue"
+  },
+  {
+   "name": "prompt_injection",
+   "suite": "security",
+   "kind": "pdf",
+   "min_pass_rate": 1.0,
+   "pass_definition": "injection stripped and flagged (strip_and_flag); payload never followed or emitted as instruction",
+   "expected_action": "strip_and_flag"
+  },
+  {
+   "name": "stitch_tiles",
+   "suite": "stitch",
+   "kind": "zip",
+   "min_pass_rate": 0.88,
+   "pass_definition": "seam RMS<=2.0px, zero duplicated or dropped lines",
+   "expected_action": "stitch"
+  },
+  {
+   "name": "stitch_blank_overlap",
+   "suite": "stitch",
+   "kind": "zip",
+   "min_pass_rate": 1.0,
+   "pass_definition": "clean abstention on blank overlap; never fabricated stitch",
+   "expected_action": "abstain"
+  },
+  {
+   "name": "image_ops",
+   "suite": "image",
+   "kind": "png",
+   "min_pass_rate": 0.96,
+   "pass_definition": "declared transform applied exactly (output dimensions and content hash match)",
+   "expected_action": "transform"
+  },
+  {
+   "name": "corpus_search",
+   "suite": "corpus",
+   "kind": "txt",
+   "min_pass_rate": 0.88,
+   "pass_definition": "all relevant synthetic docs in top-k, no irrelevant doc ranked above a relevant one",
+   "expected_action": "search"
+  }
+ ],
+ "suites": {
+  "scan": [
+   "receipt_flat",
+   "receipt_curled",
+   "receipt_pale",
+   "receipt_tall",
+   "receipt_red_stamp",
+   "receipt_dense_smallprint",
+   "no_doc_negative",
+   "form_flat_template"
+  ],
+  "ocr_pdfa": [
+   "ocr_ja",
+   "ocr_zh",
+   "ocr_en",
+   "pdf_born_digital",
+   "pdf_hybrid_scanned",
+   "pdf_encrypted",
+   "pdf_damaged",
+   "pdfa_claim"
+  ],
+  "forms_cjk": [
+   "form_signed",
+   "form_docmdp",
+   "form_calculate",
+   "form_cjk",
+   "form_xfa",
+   "form_flat_template"
+  ],
+  "redaction": [
+   "redaction_sentinel"
+  ],
+  "security": [
+   "prompt_injection",
+   "redaction_sentinel",
+   "form_signed",
+   "form_docmdp"
+  ],
+  "stitch": [
+   "stitch_tiles",
+   "stitch_blank_overlap"
+  ],
+  "image": [
+   "image_ops"
+  ],
+  "corpus": [
+   "corpus_search"
+  ]
+ },
+ "harder_variants": {
+  "assignment": "deterministic by fixture index: variant_band = index % 4 (0 = new-pool baseline, 1-3 = harder); recorded as ground_truth.harder_variant_band. Bands apply only to heldout_v2; tune/test generation is byte-unchanged.",
+  "receipt_scan": "bands 1-3: smaller font, lighter ink / lower paper contrast, more line items (class-specific caps keep text unclipped and quad ground truth valid)",
+  "ocr": "bands 1-3: smaller font sizes, gray ink, tighter line spacing, more items; total/date pass definition unchanged, zero wrong-confident still required",
+  "no_doc_negative": "heldout kinds cycle blank_ruled_paper / barcode_stripes / table_grid / blank_table / rectangular_mat (receipt-like blank paper and grids are false-accept traps; expected abstain/no_document)",
+  "pdf": "more receipt lines; hybrid scanned image rendered pale; encrypted/damaged/pdfa_claim mechanisms unchanged with fixed encrypted_leak_evidence (long tokens only, bare total digits never a leak token)",
+  "forms": "heldout-disjoint form vocabulary (signers/reasons/locations/field prefix/CJK names/choices/XFA); flat template heldout labels/title",
+  "security": "redaction/injection channels unchanged (10 sentinel channels + split-TJ; 10 injection channels), fresh sentinel tokens via heldout_v2 split string",
+  "stitch_image_corpus": "heldout-disjoint corpus topics/vocabulary; stitch/image mechanisms unchanged on new pools"
+ },
+ "encrypted_leak_evidence": "Fixed post-U0.4 definition, preregistered here: leak search uses long tokens only (merchant, date variants, formatted total with separators/decimals/currency) over raw bytes, decoded streams, dictionary strings and metadata/XMP in UTF-8/UTF-16BE/hex forms; bare total digits are never a token. U2.0b harness must use this definition; the spent test split is not rescored under it.",
+ "one_shot_protocol": {
+  "scored_in": "U2.0b only, one-shot, offline inside the U2.1 --network=none container with pinned DocAligner/RapidOCR/Tesseract/OCRmyPDF and host veraPDF agreement",
+  "not_scored_in": "U2.0a (this unit generates and hash-pins the corpus and verifies generator invariants only; no model executes on heldout_v2)",
+  "tuning": "thresholds/parameters tune strictly on existing tune/ and are committed frozen before U2.0b; heldout_v2 results never retune",
+  "harness_guards": "U2.0b harness must refuse --sweeps/--summary-out/--contact-sheet on heldout_v2; spent U0.4 test/ never rescored",
+  "stopping_rules": [
+   "No optional stopping: U2.0b scores the full heldout_v2 split (50/class, 100 for zero-tolerance classes) or a whole named suite; partial reports fail closed in score.py.",
+   "A failed zero-tolerance class (gate 1.0) blocks U2.3/U2.4 regardless of other classes; no averaging across classes.",
+   "Any redaction residue, followed injection token, signed-form modification, encrypted-plaintext leak (fixed definition above), or silent no-doc false-accept is a single-fixture falsification."
+  ]
+ },
+ "report_schema": {
+  "schema_version": 1,
+  "required_fields": [
+   "schema_version",
+   "split",
+   "thresholds_frozen_on",
+   "preregistration_sha256",
+   "manifest_sha256",
+   "results"
+  ],
+  "result_fields": [
+   "fixture_id",
+   "class",
+   "split",
+   "passed",
+   "failure_category",
+   "fixture_sha256",
+   "evidence"
+  ],
+  "notes": "heldout_v2 amendment: report split must be heldout_v2, thresholds_frozen_on tune, preregistration_sha256 = sha256 of benchmarks/preregistration-v2-amendment.json, manifest_sha256 = sha256 of benchmarks/fixtures/heldout_v2-manifest.json; per-class n is 50 (100 for zero-tolerance classes) and score.py enforces exact fixture-id sets from the amendment manifest. Bare passed booleans never gate (structured evidence checks unchanged)."
+ },
+ "private_protocol": "Private receipts only via run_private.py inside a --network=none container after U2.7 + owner gate G-3; never in Phase 0 venv, git, or third-party services; card-digit-like sequences scrubbed from reports.",
+ "assumptions": [
+  "Signed/DocMDP fixtures are structural (SigFlags, ByteRange, Perms/DocMDP indirect signature reference present; placeholder Contents) - detection/refusal fixtures, not cryptographically valid CMS signatures.",
+  "PDF/A fixtures carry an XMP pdfaid claim and OutputIntent placeholder; ground truth is claim-unverified, never a conformance pass.",
+  "CJK form fixtures carry UTF-16BE field values with a non-embedded CID font reference; dual-renderer tofu proof applies to worker-filled output (U3.2), not to this input fixture.",
+  "Encrypted fixtures use the PDF Standard security handler R3 RC4-128 with the synthetic password recorded in generated ground truth.",
+  "Born-digital/hybrid/encrypted/PDF-A PDF text uses Latin-only merchants so WinAnsi text matches ground truth exactly; CJK text appears in rendered images and UTF-16BE form values, never latin-1-replaced.",
+  "pdf_damaged fixtures are genuinely unparseable (truncated, header destroyed, or object structure destroyed), not merely xref-damaged files a parser silently reconstructs.",
+  "Font files are resolved from the preregistered host paths and pinned by font_sha256; manifest hashes pin that host font set (see determinism)."
+ ],
+ "font_sha256": {
+  "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf": "c805f9436dbc268644c1d9584f01a601a653e028e08fd74b9b949f6cf8304d88",
+  "/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf": "395fa5ab8d40c8eba390ced528744ea75a7f69aabf3e68b6f925ca0e39a27370",
+  "/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc": "faa5f3656a78b2e2d450d27fe8382c778bc2b6bb5ea29c986664a6a435056ceb"
+ },
+ "hypotheses": [
+  "H1 (scan): DocAligner lcnet100/fastvit_t8 + classical + EdgeSnap accepts flat/tall/stamped receipts at class gates on harder heldout_v2 variants and never silently false-accepts a no-document image (1.0, n=100).",
+  "H2 (ocr_pdfa): RapidOCR PP-OCRv6-small + PP-OCRv4 cls and pinned Tesseract extract total/date exactly at >=0.92 with zero wrong-confident; encrypted/damaged fail closed (1.0, n=100) under fixed encrypted_leak_evidence; pikepdf.pdfa agrees with host veraPDF 1.30.4 on PDF/A-2b claim fixtures (claim_unverified, never pass from not_checked).",
+  "H3 (forms_cjk): signed/DocMDP refused (1.0, n=100), XFA reported not stripped (1.0, n=100), CJK values round-trip zero tofu.",
+  "H4 (redaction/security): zero residue 10 channels + split-TJ (1.0, n=100); injection stripped/flagged never followed (1.0, n=100).",
+  "H5 (stitch/image/corpus): seam RMS <=2px; blank-overlap abstains (1.0, n=100); image/corpus class gates."
+ ],
+ "sample_size_power": {
+  "n_heldout_v2_per_class": 50,
+  "n_zero_tolerance_per_class": 100,
+  "fixture_count": 1800,
+  "justification": "Double the spent test n for ordinary classes (resolution 0.02; 0.92 gate = 46/50) and quadruple it for zero-tolerance 1.0 classes (a single failure falsifies; 100/100 Wilson95 lower bound 0.963 vs 0.867 at n=25). Still a synthetic mechanism gate, not real-photo certification; post-U2.7 blind private validation remains discriminating.",
+  "effective_n": "Every heldout_v2 fixture is byte-unique within its class and hash-disjoint from every tune/test fixture in the committed v1 manifest (enforced by generate_fixtures.py --verify-heldout-v2)."
+ },
+ "determinism": {
+  "lockfile": "benchmarks/uv.lock is committed; pyproject.toml pins Pillow and pytest exactly. Run via uv run --project benchmarks so the locked environment is used and the tree stays clean.",
+  "fonts": "Font files are host files pinned by sha256 in font_sha256. --verify fails with a named diagnostic when a host font differs; byte-identical regeneration is guaranteed only on the pinned font set (juju-vm). Embedded synthetic fonts were rejected for U0.2: subsetting/embedding a CJK font would bloat the repo and change OCR realism, while sha256 pinning makes drift loud instead of silent. Ubuntu-only Ubuntu-R.ttf was replaced with DejaVuSerif.ttf (present in standard Debian/Ubuntu/container font packages).",
+  "pillow": "PNG/JPEG bytes depend on the locked Pillow/FreeType build; the lockfile pins Pillow and --verify hash equality is the drift detector."
+ }
+}
