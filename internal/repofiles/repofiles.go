@@ -202,7 +202,10 @@ func firstLine(s string) string {
 // files and entries that vanish before the lstat are counted in
 // Skipped and omitted. Nothing is followed outside root: a listed
 // name that is absolute or contains a ".." component is skipped
-// rather than resolved.
+// rather than resolved, and so is a path whose intermediate
+// directory component is a symlink (a tracked a/f.txt where a was
+// replaced by a link to an outside directory would otherwise record
+// the outside file's identity under the in-repo name).
 func Take(ctx context.Context, root string) (*Snapshot, error) {
 	if root == "" {
 		return nil, errors.New("repofiles: empty root")
@@ -225,6 +228,7 @@ func Take(ctx context.Context, root string) (*Snapshot, error) {
 		return nil, fmt.Errorf("git ls-files: %w", err)
 	}
 	snap := &Snapshot{Root: root, Truncated: capped}
+	dirOK := map[string]bool{} // intermediate prefix -> real directory
 	seen := map[string]bool{}
 	names := []string{}
 	for _, name := range strings.Split(string(out), "\x00") {
@@ -245,7 +249,7 @@ func Take(ctx context.Context, root string) (*Snapshot, error) {
 				return nil, err
 			}
 		}
-		if !validRel(rel) {
+		if !validRel(rel) || !componentsOK(root, rel, dirOK) {
 			snap.Skipped++
 			continue
 		}
@@ -272,6 +276,50 @@ func Take(ctx context.Context, root string) (*Snapshot, error) {
 		})
 	}
 	return snap, nil
+}
+
+// componentsOK reports whether every intermediate directory
+// component of rel (all but the final element) is a real directory
+// under root, not a symlink or another non-directory. cache memoizes
+// prefix results within one snapshot; pass nil for a one-off check.
+// There is a residual TOCTOU window between this check and a later
+// open of the path: callers that open must also verify the opened
+// file's identity against the snapshot entry, which catches a swap
+// to a different file on platforms exposing inode/ctime.
+func componentsOK(root, rel string, cache map[string]bool) bool {
+	parts := strings.Split(rel, "/")
+	prefix := ""
+	for _, part := range parts[:len(parts)-1] {
+		if prefix == "" {
+			prefix = part
+		} else {
+			prefix += "/" + part
+		}
+		if ok, hit := cache[prefix]; hit {
+			if !ok {
+				return false
+			}
+			continue
+		}
+		info, err := os.Lstat(filepath.Join(root, filepath.FromSlash(prefix)))
+		ok := err == nil && info.Mode().IsDir()
+		if cache != nil {
+			cache[prefix] = ok
+		}
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
+
+// ComponentsOK is componentsOK for callers about to open a snapshot
+// path (the code index re-checks before reading content and before
+// reading a snippet, so a directory swapped for a symlink after the
+// snapshot is not followed). Same TOCTOU note as componentsOK: pair
+// it with an identity check on the opened file.
+func ComponentsOK(root, rel string) bool {
+	return componentsOK(root, rel, nil)
 }
 
 // Identity returns the ctime (nanoseconds) and inode of an already

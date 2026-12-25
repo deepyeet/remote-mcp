@@ -348,3 +348,45 @@ func TestWorktreeIsItsOwnRepository(t *testing.T) {
 		t.Fatalf("worktree files = %q", rels(snap))
 	}
 }
+
+// B4 (REVIEW-U5): a tracked path whose intermediate directory was
+// replaced by a symlink to outside the repo must be skipped, not
+// recorded with the outside file's identity. The untracked symlink
+// itself is also skipped.
+func TestSnapshotSkipsTrackedPathThroughDirSymlink(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation needs privilege on Windows")
+	}
+	root := makeRepo(t, map[string]string{
+		"a/f.txt":  "inside\n",
+		"real.txt": "real\n",
+	})
+	runGitT(t, root, "add", "a/f.txt")
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(outside, "f.txt"),
+		[]byte("outside\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(root, "a")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "a")); err != nil {
+		t.Fatal(err)
+	}
+	snap, err := Take(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rels(snap); len(got) != 1 || got[0] != "real.txt" {
+		t.Fatalf("files = %q, want only real.txt", got)
+	}
+	if snap.Skipped == 0 {
+		t.Fatalf("skipped = 0, want the dir-symlink path counted")
+	}
+	if ComponentsOK(root, "a/f.txt") {
+		t.Fatal("ComponentsOK(a/f.txt) = true through dir symlink")
+	}
+	if !ComponentsOK(root, "real.txt") {
+		t.Fatal("ComponentsOK(real.txt) = false")
+	}
+}
