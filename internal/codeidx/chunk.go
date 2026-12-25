@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"path"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -97,19 +98,18 @@ type definition struct {
 }
 
 // symbolForWindow: first definition inside the window, else the
-// nearest above it.
+// nearest above it. Binary search: a linear scan per window is
+// quadratic on a file with many definitions and many windows.
 func symbolForWindow(defs []definition, start, end int) string {
-	above := ""
-	for _, d := range defs {
-		if d.line > end {
-			break
-		}
-		if d.line >= start {
-			return d.name
-		}
-		above = d.name
+	// First definition at or after start.
+	i := sort.Search(len(defs), func(i int) bool { return defs[i].line >= start })
+	if i < len(defs) && defs[i].line <= end {
+		return defs[i].name
 	}
-	return above
+	if i > 0 {
+		return defs[i-1].name
+	}
+	return ""
 }
 
 // definitionPatterns by extension. Each pattern has exactly one

@@ -17,6 +17,7 @@ package codeidx
 
 import (
 	"bytes"
+	"context"
 	"math"
 	"os"
 	"path"
@@ -38,16 +39,21 @@ type Hit struct {
 	Snippet   string  `json:"snippet"`
 }
 
-// segment is one file's index entry. Term frequencies are keyed by
-// interned token id (repoIndex.dict) to keep the resident size down.
+// segment is one file's index entry. Term frequencies are sorted
+// (term id, count) slices keyed by interned token id
+// (repoIndex.dict): a map per chunk cost several times the heap of
+// the data itself (measured 3.5x the old estimate on a real repo),
+// while a sorted slice is 8 bytes per entry and binary-searches
+// fast enough for the handful of query terms scored per chunk.
 type segment struct {
 	rel      string
 	file     repofiles.File // identity the content was read from
 	chunks   []*chunk
-	pathTF   map[uint32]int
+	pathTF   []termCount
 	pathLen  int
 	testFile bool
 	estBytes int64
+	retained bool // dictionary refcounts include this segment
 
 	// Aggregates for corpus averages, maintained by repoIndex.
 	bodyLenTotal   int
@@ -57,30 +63,82 @@ type segment struct {
 type chunk struct {
 	start, end int
 	symbol     string
-	bodyTF     map[uint32]int
+	bodyTF     []termCount
 	bodyLen    int
-	symbolTF   map[uint32]int
+	symbolTF   []termCount
 	symbolLen  int
 }
 
-// secretName reports whether a file name is excluded from the index
-// by name: .env*, *.pem, *.key, *.p12, id_rsa*, id_ed25519*,
-// *credentials*, *secret* (case-insensitive, base name only). This
-// limits accidental exposure through snippets; it is not a security
-// boundary, since read and search already have the account's full
-// access. Excluded files are counted in files_skipped.
+// termCount is one term's frequency in one field.
+type termCount struct {
+	id uint32
+	n  int32
+}
+
+// count returns id's frequency in a sorted termCount slice.
+func tfCount(tf []termCount, id uint32) int {
+	i := sort.Search(len(tf), func(i int) bool { return tf[i].id >= id })
+	if i < len(tf) && tf[i].id == id {
+		return int(tf[i].n)
+	}
+	return 0
+}
+
+// secretName reports whether a path is excluded from the index by
+// name. Every path component is checked, not just the base name, so
+// secrets/db.txt and credentials/prod.json are excluded like
+// mysecret.txt. Patterns (case-insensitive, per component): .env*
+// and *.env, *.pem / *.pem.*, *.key / *.key.*, *.p12, *.pfx, *.jks,
+// *.keystore, *.kdbx, id_rsa / id_ed25519 / id_ecdsa / id_dsa (also
+// after a _/-/. prefix, e.g. my_id_rsa), *credential*, *secret*,
+// creds / creds.* / creds_* / creds-*, .netrc, .npmrc, .pypirc,
+// auth.json, *service-account* / *service_account*, and the .aws /
+// .ssh / .gnupg directories. Generic names like token.txt are
+// deliberately not excluded: token is ordinary code vocabulary.
+// This limits accidental exposure through snippets; it is not a
+// security boundary, since read and search already have the
+// account's full access, and a copy or hardlink under an innocuous
+// name is indexed. Excluded files are counted in files_skipped.
 func secretName(rel string) bool {
-	base := strings.ToLower(path.Base(rel))
+	for _, comp := range strings.Split(rel, "/") {
+		if secretComponent(strings.ToLower(comp)) {
+			return true
+		}
+	}
+	return false
+}
+
+func secretComponent(c string) bool {
 	switch {
-	case strings.HasPrefix(base, ".env"),
-		strings.HasSuffix(base, ".pem"),
-		strings.HasSuffix(base, ".key"),
-		strings.HasSuffix(base, ".p12"),
-		strings.HasPrefix(base, "id_rsa"),
-		strings.HasPrefix(base, "id_ed25519"),
-		strings.Contains(base, "credentials"),
-		strings.Contains(base, "secret"):
+	case strings.HasPrefix(c, ".env"),
+		strings.HasSuffix(c, ".env"),
+		strings.HasSuffix(c, ".pem"), strings.Contains(c, ".pem."),
+		strings.HasSuffix(c, ".key"), strings.Contains(c, ".key."),
+		strings.HasSuffix(c, ".p12"),
+		strings.HasSuffix(c, ".pfx"),
+		strings.HasSuffix(c, ".jks"),
+		strings.HasSuffix(c, ".keystore"),
+		strings.HasSuffix(c, ".kdbx"),
+		strings.Contains(c, "credential"),
+		strings.Contains(c, "secret"),
+		strings.Contains(c, "service-account"),
+		strings.Contains(c, "service_account"):
 		return true
+	}
+	switch c {
+	case ".netrc", ".npmrc", ".pypirc", "auth.json",
+		".aws", ".ssh", ".gnupg", "creds":
+		return true
+	}
+	if strings.HasPrefix(c, "creds.") || strings.HasPrefix(c, "creds_") ||
+		strings.HasPrefix(c, "creds-") {
+		return true
+	}
+	for _, key := range []string{"id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"} {
+		if strings.HasPrefix(c, key) || strings.Contains(c, "_"+key) ||
+			strings.Contains(c, "-"+key) || strings.Contains(c, "."+key) {
+			return true
+		}
 	}
 	return false
 }
@@ -99,45 +157,61 @@ const (
 	readTransient
 )
 
-// buildSegment reads one file and indexes it. The content is checked
+// buildSegment reads one file and indexes it, honouring ctx (the
+// build budget) in the read loop, per chunk and inside tokenize, so
+// a single pathological file cannot overrun the budget. The content
+// is checked
 // against the snapshot identity before and after the read: a file
 // that changed since the snapshot is not indexed from its new bytes
 // under the old snapshot (results reflect the snapshot taken in the
 // same call); it is retried next query, when the snapshot sees it.
-func (r *repoIndex) buildSegment(root string, file repofiles.File, maxFileBytes int64) (*segment, readOutcome) {
+func (r *repoIndex) buildSegment(ctx context.Context, root string, file repofiles.File, maxFileBytes int64) (*segment, readOutcome, error) {
 	if secretName(file.Rel) || file.Size > maxFileBytes {
-		return nil, readRejected
+		return nil, readRejected, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, readTransient, err
+	}
+	if !repofiles.ComponentsOK(root, file.Rel) {
+		// An intermediate directory is a symlink (swapped in after
+		// the snapshot, or the snapshot raced it): never follow it
+		// outside the root. Transient, so a restored real directory
+		// is indexed on the next query.
+		return nil, readTransient, nil
 	}
 	full := filepath.Join(root, filepath.FromSlash(file.Rel))
 	f, err := os.Open(full)
 	if err != nil {
-		return nil, readTransient
+		return nil, readTransient, nil
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || !sameIdentity(info, file) {
-		return nil, readTransient
+		return nil, readTransient, nil
 	}
 	content := make([]byte, 0, file.Size)
 	buf := make([]byte, 32<<10)
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, readTransient, err
+		}
 		n, rerr := f.Read(buf)
 		content = append(content, buf[:n]...)
 		if int64(len(content)) > maxFileBytes {
-			return nil, readRejected
+			return nil, readRejected, nil
 		}
 		if rerr != nil {
 			break
 		}
 	}
 	if int64(len(content)) != file.Size {
-		return nil, readTransient
+		return nil, readTransient, nil
 	}
 	if after, err := f.Stat(); err != nil || !sameIdentity(after, file) {
-		return nil, readTransient
+		return nil, readTransient, nil
 	}
 	if isBinary(content) {
-		return nil, readRejected
+		return nil, readRejected, nil
 	}
 	text := string(content)
 	if !utf8.ValidString(text) {
@@ -148,20 +222,35 @@ func (r *repoIndex) buildSegment(root string, file repofiles.File, maxFileBytes 
 	}
 	lines := splitLines(text)
 	seg := &segment{rel: file.Rel, file: file, testFile: isTestPath(file.Rel)}
-	seg.pathTF, seg.pathLen = r.termFreq(tokenize(file.Rel))
+	pathTokens, err := tokenizeCtx(ctx, file.Rel)
+	if err != nil {
+		return nil, readTransient, err
+	}
+	seg.pathTF, seg.pathLen = r.termFreq(pathTokens)
 	for _, rc := range chunkFile(file.Rel, lines) {
+		if err := ctx.Err(); err != nil {
+			return nil, readTransient, err
+		}
 		c := &chunk{start: rc.start, end: rc.end, symbol: rc.symbol}
 		body := strings.Join(lines[rc.start-1:rc.end], "\n")
-		c.bodyTF, c.bodyLen = r.termFreq(tokenize(body))
+		bodyTokens, err := tokenizeCtx(ctx, body)
+		if err != nil {
+			return nil, readTransient, err
+		}
+		c.bodyTF, c.bodyLen = r.termFreq(bodyTokens)
 		if rc.symbol != "" {
-			c.symbolTF, c.symbolLen = r.termFreq(tokenize(rc.symbol))
+			symbolTokens, err := tokenizeCtx(ctx, rc.symbol)
+			if err != nil {
+				return nil, readTransient, err
+			}
+			c.symbolTF, c.symbolLen = r.termFreq(symbolTokens)
 		}
 		seg.chunks = append(seg.chunks, c)
 		seg.bodyLenTotal += c.bodyLen
 		seg.symbolLenTotal += c.symbolLen
 	}
 	seg.estBytes = seg.estimate()
-	return seg, readOK
+	return seg, readOK, nil
 }
 
 // sameIdentity compares an open file against the snapshot entry.
@@ -182,13 +271,28 @@ func sameIdentity(info os.FileInfo, file repofiles.File) bool {
 	return true
 }
 
-// estimate is the segment's share of the resident-size budget: map
-// entries and chunk records at rough Go sizes. It is an accounting
-// number for eviction, not a measurement.
+// estimate is the segment's share of the resident-size budget,
+// calibrated against measured live heap (runtime.MemStats after GC)
+// on real and synthetic repositories; see the manager's dictionary
+// and snapshot accounting for the other shares. Coefficients cover
+// the segment/chunk structs, slice headers and growth waste, the
+// segments-map entry, and termCount slice backing + allocation
+// rounding. It is an accounting number for eviction and caps, kept
+// within roughly 1.5x of heap by the calibration tests/probes, not
+// a measurement of any one segment.
 func (s *segment) estimate() int64 {
-	est := int64(128 + len(s.rel) + len(s.pathTF)*24)
+	est := int64(384 + len(s.pathTF)*16)
+	if len(s.pathTF) > 0 {
+		est += 64
+	}
 	for _, c := range s.chunks {
-		est += int64(96 + len(c.symbol) + (len(c.bodyTF)+len(c.symbolTF))*24)
+		est += int64(192 + len(c.symbol) + (len(c.bodyTF)+len(c.symbolTF))*16)
+		if len(c.bodyTF) > 0 {
+			est += 64
+		}
+		if len(c.symbolTF) > 0 {
+			est += 64
+		}
 	}
 	return est
 }
@@ -222,8 +326,14 @@ type scoredChunk struct {
 
 // score ranks every chunk matching the glob/prefix filter. Ties
 // break by path, then start line, so results are deterministic and
-// an incremental index ranks exactly like a fresh one.
-func (r *repoIndex) score(terms []string, glob, prefix string) []scoredChunk {
+// an incremental index ranks exactly like a fresh one. ctx is
+// checked periodically through the document-frequency and scoring
+// scans, so a cancelled query does not hold the repository lock for
+// a full scan of a large index.
+func (r *repoIndex) score(ctx context.Context, terms []string, glob, prefix string) ([]scoredChunk, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	termIDs := make([]uint32, 0, len(terms))
 	for _, term := range terms {
 		if id, ok := r.dict[term]; ok {
@@ -231,8 +341,9 @@ func (r *repoIndex) score(terms []string, glob, prefix string) []scoredChunk {
 		}
 	}
 	if len(termIDs) == 0 || r.totalChunks == 0 {
-		return nil
+		return nil, nil
 	}
+	matcher := compileGlob(glob)
 	avgBody := float64(r.bodyLenTotal) / float64(r.totalChunks)
 	avgSymbol := float64(r.symbolLenTotal) / float64(r.totalChunks)
 	avgPath := float64(r.pathLenTotal) / float64(r.totalChunks)
@@ -242,10 +353,17 @@ func (r *repoIndex) score(terms []string, glob, prefix string) []scoredChunk {
 	idf := make(map[uint32]float64, len(termIDs))
 	for _, id := range termIDs {
 		df := 0
+		seen := 0
 		for _, seg := range r.segments {
-			inPath := seg.pathTF[id] > 0
+			seen++
+			if seen%256 == 0 {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+			}
+			inPath := tfCount(seg.pathTF, id) > 0
 			for _, c := range seg.chunks {
-				if inPath || c.bodyTF[id] > 0 || c.symbolTF[id] > 0 {
+				if inPath || tfCount(c.bodyTF, id) > 0 || tfCount(c.symbolTF, id) > 0 {
 					df++
 				}
 			}
@@ -257,11 +375,18 @@ func (r *repoIndex) score(terms []string, glob, prefix string) []scoredChunk {
 	}
 
 	var out []scoredChunk
+	seen := 0
 	for _, seg := range r.segments {
+		seen++
+		if seen%256 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
 		if prefix != "" && seg.rel != prefix && !strings.HasPrefix(seg.rel, prefix+"/") {
 			continue
 		}
-		if glob != "" && !matchGlob(glob, seg.rel) {
+		if !matcher.match(seg.rel) {
 			continue
 		}
 		for _, c := range seg.chunks {
@@ -271,9 +396,9 @@ func (r *repoIndex) score(terms []string, glob, prefix string) []scoredChunk {
 				if !ok {
 					continue
 				}
-				tf := weightSymbol*normTF(c.symbolTF[id], c.symbolLen, avgSymbol) +
-					weightPath*normTF(seg.pathTF[id], seg.pathLen, avgPath) +
-					weightBody*normTF(c.bodyTF[id], c.bodyLen, avgBody)
+				tf := weightSymbol*normTF(tfCount(c.symbolTF, id), c.symbolLen, avgSymbol) +
+					weightPath*normTF(tfCount(seg.pathTF, id), seg.pathLen, avgPath) +
+					weightBody*normTF(tfCount(c.bodyTF, id), c.bodyLen, avgBody)
 				if tf > 0 {
 					score += termIDF * tf * (bm25K1 + 1) / (tf + bm25K1)
 				}
@@ -295,7 +420,7 @@ func (r *repoIndex) score(terms []string, glob, prefix string) []scoredChunk {
 		}
 		return out[i].chunk.start < out[j].chunk.start
 	})
-	return out
+	return out, nil
 }
 
 // normTF is BM25 length normalization for one field. A field that is
@@ -309,47 +434,77 @@ func normTF(tf, length int, avg float64) float64 {
 
 // --- glob ---
 
+// globMatcher is a compiled glob, matched against every segment in
+// a score scan, so the pattern is split once per query.
+type globMatcher struct {
+	pattern []string // slash segments; nil matches everything
+	base    string   // no-"/" pattern: match base name at any depth
+}
+
+func compileGlob(g string) globMatcher {
+	if g == "" {
+		return globMatcher{}
+	}
+	if !strings.Contains(g, "/") {
+		return globMatcher{base: g}
+	}
+	return globMatcher{pattern: strings.Split(strings.TrimPrefix(g, "/"), "/")}
+}
+
+func (m globMatcher) match(rel string) bool {
+	if m.base != "" {
+		ok, _ := path.Match(m.base, path.Base(rel))
+		return ok
+	}
+	if m.pattern == nil {
+		return true
+	}
+	return matchSegments(m.pattern, strings.Split(rel, "/"))
+}
+
 // matchGlob matches a slash-separated relative path, with the same
 // semantics as the search tool: a pattern without "/" matches the
 // base name at any depth; otherwise it matches the whole relative
 // path and "**" spans directories.
 func matchGlob(g, rel string) bool {
-	if g == "" {
-		return true
-	}
-	if !strings.Contains(g, "/") {
-		ok, _ := path.Match(g, path.Base(rel))
-		return ok
-	}
-	return matchSegments(strings.Split(strings.TrimPrefix(g, "/"), "/"),
-		strings.Split(rel, "/"))
+	return compileGlob(g).match(rel)
 }
 
+// matchSegments matches pattern segments against name segments,
+// "**" spanning zero or more whole segments. It is the classic
+// greedy wildcard scan with last-"**" backtracking: O(len(pattern)
+// x len(name)) segment matches worst case, never exponential. The
+// previous recursion on every "**" made a crafted glob
+// (**/x repeated) exponential in path depth, under the repo lock.
 func matchSegments(pattern, name []string) bool {
-	for len(pattern) > 0 {
-		if pattern[0] == "**" {
-			for len(pattern) > 1 && pattern[1] == "**" {
-				pattern = pattern[1:]
-			}
-			if len(pattern) == 1 {
-				return true
-			}
-			for i := 0; i <= len(name); i++ {
-				if matchSegments(pattern[1:], name[i:]) {
-					return true
-				}
-			}
+	p, n := 0, 0
+	star, starName := -1, 0 // last "**" position and the name index it had consumed up to
+	for n < len(name) {
+		switch {
+		case p < len(pattern) && pattern[p] != "**" && segmentMatch(pattern[p], name[n]):
+			p++
+			n++
+		case p < len(pattern) && pattern[p] == "**":
+			star, starName = p, n
+			p++
+		case star >= 0:
+			// Let the last "**" consume one more segment and retry.
+			p = star + 1
+			starName++
+			n = starName
+		default:
 			return false
 		}
-		if len(name) == 0 {
-			return false
-		}
-		if ok, _ := path.Match(pattern[0], name[0]); !ok {
-			return false
-		}
-		pattern, name = pattern[1:], name[1:]
 	}
-	return len(name) == 0
+	for p < len(pattern) && pattern[p] == "**" {
+		p++
+	}
+	return p == len(pattern)
+}
+
+func segmentMatch(pattern, name string) bool {
+	ok, _ := path.Match(pattern, name)
+	return ok
 }
 
 func validGlob(g string) error {

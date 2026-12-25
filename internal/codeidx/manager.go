@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,8 +45,15 @@ type Result struct {
 // Options bounds a Manager. The zero value takes every default from
 // PLAN2-OPUS 5.3.
 type Options struct {
-	MaxRepos      int           // repositories held at once (default 4)
-	MaxTotalBytes int64         // estimated bytes across repos (default 64 MiB)
+	MaxRepos int // repositories held at once (default 4)
+	// MaxTotalBytes is the estimated-bytes eviction target across
+	// repos (default 64 MiB): over it, other repos are evicted
+	// LRU-first, but a single repo over the total still answers
+	// (bounded by MaxRepoBytes). With the calibrated estimate a
+	// large real repo can exceed 64 MiB on its own; it then evicts
+	// everything else rather than refusing queries. Raising the
+	// total is an owner decision per instance size (Pi vs VM).
+	MaxTotalBytes int64
 	MaxRepoBytes  int64         // hard per-repo estimate cap (default 256 MiB)
 	MaxFileBytes  int64         // largest indexed file (default 1 MiB)
 	IdleTimeout   time.Duration // drop a repo after this idle (default 30m)
@@ -109,9 +117,26 @@ func (m *Manager) Close() {
 	m.repos = map[string]*repoIndex{}
 }
 
+// repoLock serializes snapshot+update+score for one repository.
+// A one-slot channel rather than sync.Mutex so a query cancelled
+// while queued behind another query's build returns promptly
+// instead of waiting out the holder.
+type repoLock chan struct{}
+
+func (l repoLock) Lock()   { l <- struct{}{} }
+func (l repoLock) Unlock() { <-l }
+func (l repoLock) lockCtx(ctx context.Context) error {
+	select {
+	case l <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
 // repoIndex is one repository's resident index.
 type repoIndex struct {
-	mu   sync.Mutex // serializes snapshot+update+score for this repo
+	mu   repoLock
 	root string
 
 	snapshot *repofiles.Snapshot
@@ -125,6 +150,20 @@ type repoIndex struct {
 
 	dict  map[string]uint32
 	terms []string
+	// termRefs counts, per term id, the termCount entries across all
+	// resident segments referencing it. A term whose count reaches
+	// zero is removed from dict and its id recycled via freeIDs, so
+	// churn (generated files, lockfiles, hash-heavy fixtures) cannot
+	// grow the dictionary without bound while the repo stays active.
+	// Terms interned by a build that then aborted before its segment
+	// was retained sit at zero until sweepOrphans; orphanTerms
+	// counts those.
+	termRefs    []int32
+	freeIDs     []uint32
+	orphanTerms int
+	// overheadEst is the snapshot+rejected share of estBytes,
+	// adjusted by delta when a snapshot commits.
+	overheadEst int64
 
 	totalChunks    int
 	bodyLenTotal   int
@@ -138,29 +177,134 @@ type repoIndex struct {
 	refs     int // guarded by Manager.mu
 }
 
+// Estimate shares for the dictionary, calibrated with segment
+// estimates against measured heap: a retained term costs its bytes
+// plus the dict map entry, terms-slice header and allocation
+// rounding; an allocated id slot (terms header, refcount, free-list
+// share, slice growth waste) is charged once and kept until the
+// dictionary resets, so peak churn stays visible to eviction.
+const (
+	dictTermOverhead = 56
+	dictSlotEst      = 24
+	repoBaseEst      = 8192
+)
+
 func (r *repoIndex) intern(term string) uint32 {
 	if id, ok := r.dict[term]; ok {
 		return id
 	}
-	id := uint32(len(r.terms))
+	var id uint32
+	if n := len(r.freeIDs); n > 0 {
+		id = r.freeIDs[n-1]
+		r.freeIDs = r.freeIDs[:n-1]
+		r.terms[id] = term
+		r.termRefs[id] = 0
+	} else {
+		id = uint32(len(r.terms))
+		r.terms = append(r.terms, term)
+		r.termRefs = append(r.termRefs, 0)
+		r.estBytes.Add(dictSlotEst)
+	}
 	r.dict[term] = id
-	r.terms = append(r.terms, term)
-	r.estBytes.Add(int64(len(term) + 24))
+	r.orphanTerms++ // until a retained segment references it
 	return id
 }
 
-func (r *repoIndex) termFreq(tokens []string) (map[uint32]int, int) {
+// retainTerms/releaseTerms adjust dictionary refcounts for every
+// termCount entry in seg. Retaining a term's first reference charges
+// its dictionary estimate; releasing its last removes it from the
+// dictionary and recycles the id.
+func (r *repoIndex) retainTerms(seg *segment) {
+	for _, tf := range segTermCounts(seg) {
+		for _, tc := range tf {
+			if r.termRefs[tc.id] == 0 {
+				r.orphanTerms--
+				r.estBytes.Add(int64(len(r.terms[tc.id]) + dictTermOverhead))
+			}
+			r.termRefs[tc.id]++
+		}
+	}
+}
+
+func (r *repoIndex) releaseTerms(seg *segment) {
+	for _, tf := range segTermCounts(seg) {
+		for _, tc := range tf {
+			r.termRefs[tc.id]--
+			if r.termRefs[tc.id] == 0 {
+				term := r.terms[tc.id]
+				delete(r.dict, term)
+				r.terms[tc.id] = ""
+				r.freeIDs = append(r.freeIDs, tc.id)
+				r.estBytes.Add(-int64(len(term) + dictTermOverhead))
+			}
+		}
+	}
+}
+
+func segTermCounts(seg *segment) [][]termCount {
+	out := make([][]termCount, 0, len(seg.chunks)*2+1)
+	out = append(out, seg.pathTF)
+	for _, c := range seg.chunks {
+		out = append(out, c.bodyTF, c.symbolTF)
+	}
+	return out
+}
+
+// sweepOrphans removes dictionary terms no retained segment
+// references (interned by an aborted build). Called when orphans
+// dominate or after an aborted update, never on the warm path:
+// the scan is O(dictionary).
+func (r *repoIndex) sweepOrphans() {
+	if r.orphanTerms == 0 {
+		return
+	}
+	for term, id := range r.dict {
+		if r.termRefs[id] == 0 {
+			delete(r.dict, term)
+			r.terms[id] = ""
+			r.freeIDs = append(r.freeIDs, id)
+		}
+	}
+	r.orphanTerms = 0
+}
+
+// resetDictionary drops the dictionary slices entirely. Only valid
+// with no resident segments; releases peak-churn slice capacity and
+// its slot estimate instead of holding it for the repo's lifetime.
+func (r *repoIndex) resetDictionary() {
+	if len(r.segments) > 0 {
+		return
+	}
+	r.estBytes.Add(-int64(len(r.terms)) * dictSlotEst)
+	r.dict = map[string]uint32{}
+	r.terms = nil
+	r.termRefs = nil
+	r.freeIDs = nil
+	r.orphanTerms = 0
+}
+
+func (r *repoIndex) termFreq(tokens []string) ([]termCount, int) {
 	if len(tokens) == 0 {
 		return nil, 0
 	}
-	tf := make(map[uint32]int, len(tokens))
+	counts := make(map[uint32]int32, len(tokens))
 	for _, tok := range tokens {
-		tf[r.intern(tok)]++
+		counts[r.intern(tok)]++
 	}
+	tf := make([]termCount, 0, len(counts))
+	for id, n := range counts {
+		tf = append(tf, termCount{id: id, n: n})
+	}
+	sort.Slice(tf, func(i, j int) bool { return tf[i].id < tf[j].id })
 	return tf, len(tokens)
 }
 
 func (r *repoIndex) addSegment(seg *segment) {
+	// Retain the new segment's terms before removing the old one:
+	// terms shared by both must never transiently reach zero and be
+	// freed out from under the new segment.
+	r.retainTerms(seg)
+	seg.retained = true
 	if old := r.segments[seg.rel]; old != nil {
 		r.removeSegment(old)
 	}
@@ -179,6 +323,10 @@ func (r *repoIndex) removeSegment(seg *segment) {
 	r.symbolLenTotal -= seg.symbolLenTotal
 	r.pathLenTotal -= seg.pathLen * len(seg.chunks)
 	r.estBytes.Add(-seg.estBytes)
+	if seg.retained {
+		seg.retained = false
+		r.releaseTerms(seg)
+	}
 }
 
 // Search answers one query against root, which must be a repository
@@ -215,7 +363,9 @@ func (m *Manager) Search(ctx context.Context, root string, q Query) (*Result, er
 	}
 	defer m.release(repo)
 
-	repo.mu.Lock()
+	if err := repo.mu.lockCtx(ctx); err != nil {
+		return nil, err
+	}
 	defer repo.mu.Unlock()
 
 	indexStart := time.Now()
@@ -225,7 +375,10 @@ func (m *Manager) Search(ctx context.Context, root string, q Query) (*Result, er
 	indexMS := time.Since(indexStart).Milliseconds()
 	m.evictOverBudget(repo)
 
-	candidates := repo.score(terms, q.Glob, strings.TrimSuffix(q.Prefix, "/"))
+	candidates, err := repo.score(ctx, terms, q.Glob, strings.TrimSuffix(q.Prefix, "/"))
+	if err != nil {
+		return nil, err
+	}
 	hits := make([]Hit, 0, maxResults)
 	bytesLeft := maxBytes
 	for _, cand := range candidates {
@@ -265,8 +418,16 @@ func (m *Manager) Search(ctx context.Context, root string, q Query) (*Result, er
 
 // update snapshots the repository and brings the segments in line.
 // On error the previous snapshot stays committed, so the next query
-// redoes the diff; segments already rebuilt are identity-checked
-// content and harmless to keep.
+// redoes the diff. Segments already rebuilt are kept, but a segment
+// is only ever reused when its recorded identity equals the current
+// snapshot file (seg.file == file): after a failed update the next
+// diff reports those files as added, not unchanged, and reusing a
+// segment merely because one exists would commit the new snapshot
+// over stale content and bypass the estimate cap on retry. The cap
+// is therefore also re-checked after the loop, before committing,
+// and a cap error drops the whole repository index so resident
+// memory is not held by an index that can never answer; the next
+// query rebuilds and errors again while the repo stays over cap.
 func (m *Manager) update(ctx context.Context, repo *repoIndex) error {
 	buildCtx, cancel := context.WithTimeout(ctx, m.opts.BuildTimeout)
 	defer cancel()
@@ -274,11 +435,9 @@ func (m *Manager) update(ctx context.Context, repo *repoIndex) error {
 	if err != nil {
 		return m.buildError(ctx, err)
 	}
-	_, changed, removed := repofiles.Diff(repo.snapshot, snap)
-	changedSet := make(map[string]bool, len(changed))
-	for _, rel := range changed {
-		changedSet[rel] = true
-	}
+	// Added/changed need no set: reuse is decided per file by
+	// segment identity (seg.file == file), which covers both.
+	_, _, removed := repofiles.Diff(repo.snapshot, snap)
 	for _, rel := range removed {
 		if seg := repo.segments[rel]; seg != nil {
 			repo.removeSegment(seg)
@@ -286,22 +445,25 @@ func (m *Manager) update(ctx context.Context, repo *repoIndex) error {
 		delete(repo.rejected, rel)
 	}
 	built := 0
-	for i, file := range snap.Files {
-		if i%256 == 0 {
-			if err := buildCtx.Err(); err != nil {
-				return m.buildError(ctx, err)
-			}
+	for _, file := range snap.Files {
+		if err := buildCtx.Err(); err != nil {
+			repo.sweepOrphans()
+			return m.buildError(ctx, err)
 		}
 		if m.skipRel != nil && m.skipRel(file.Rel) {
 			continue
 		}
-		if seg := repo.segments[file.Rel]; seg != nil && !changedSet[file.Rel] {
-			continue // unchanged and indexed
+		if seg := repo.segments[file.Rel]; seg != nil && seg.file == file {
+			continue // unchanged and indexed at this exact identity
 		}
 		if prev, ok := repo.rejected[file.Rel]; ok && prev == file {
 			continue // still unindexable at this identity
 		}
-		seg, outcome := repo.buildSegment(repo.root, file, m.opts.MaxFileBytes)
+		seg, outcome, err := repo.buildSegment(buildCtx, repo.root, file, m.opts.MaxFileBytes)
+		if err != nil {
+			repo.sweepOrphans()
+			return m.buildError(ctx, err)
+		}
 		switch outcome {
 		case readOK:
 			repo.addSegment(seg)
@@ -313,14 +475,25 @@ func (m *Manager) update(ctx context.Context, repo *repoIndex) error {
 			}
 			repo.rejected[file.Rel] = file
 		case readTransient:
-			if old := repo.segments[file.Rel]; old != nil && changedSet[file.Rel] {
+			if old := repo.segments[file.Rel]; old != nil && old.file != file {
 				// The indexed bytes are no longer the file's bytes.
 				repo.removeSegment(old)
 			}
 		}
 		if repo.estBytes.Load() > m.opts.MaxRepoBytes {
-			return fmt.Errorf("code index for this repository exceeds the %d MiB estimate cap; use search, or narrow the repository", m.opts.MaxRepoBytes>>20)
+			m.dropRepo(repo)
+			return m.capError()
 		}
+	}
+	// Snapshot+rejected share of the estimate, by delta so warm
+	// queries do not drift. Applied before the final cap check so
+	// the check sees the full resident estimate.
+	overhead := snapshotEst(snap) + int64(len(repo.rejected))*128
+	repo.estBytes.Add(overhead - repo.overheadEst)
+	repo.overheadEst = overhead
+	if repo.estBytes.Load() > m.opts.MaxRepoBytes {
+		m.dropRepo(repo)
+		return m.capError()
 	}
 	if built > 0 && m.onBuild != nil {
 		m.onBuild(repo.root)
@@ -334,7 +507,39 @@ func (m *Manager) update(ctx context.Context, repo *repoIndex) error {
 		}
 	}
 	repo.skipped = skipped
+	if len(repo.segments) == 0 {
+		repo.resetDictionary()
+	} else if repo.orphanTerms > 1024 && repo.orphanTerms > len(repo.dict)/4 {
+		repo.sweepOrphans()
+	}
 	return nil
+}
+
+// snapshotEst estimates a snapshot's resident share: the Files slice
+// (48 B per File), the ls-files output backing the Rel strings
+// share, and map-entry share per file.
+func snapshotEst(snap *repofiles.Snapshot) int64 {
+	est := int64(256)
+	for _, f := range snap.Files {
+		est += int64(96 + len(f.Rel) + 1)
+	}
+	return est
+}
+
+func (m *Manager) capError() error {
+	return fmt.Errorf("code index for this repository exceeds the %d MiB estimate cap; use search, or narrow the repository", m.opts.MaxRepoBytes>>20)
+}
+
+// dropRepo removes repo from the cache (cap error: free the resident
+// index instead of holding an unanswerable one). The caller still
+// holds its acquire reference and repo.mu; the object is garbage
+// once the query returns.
+func (m *Manager) dropRepo(repo *repoIndex) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.repos[repo.root] == repo {
+		delete(m.repos, repo.root)
+	}
 }
 
 // buildError distinguishes the caller's cancellation from the build
@@ -354,6 +559,11 @@ func (m *Manager) buildError(ctx context.Context, err error) error {
 // still the one that was indexed. ok is false when it changed (or
 // vanished) since the snapshot.
 func readSnippet(root string, cand scoredChunk, budget int) (string, bool) {
+	if !repofiles.ComponentsOK(root, cand.seg.rel) {
+		// Intermediate directory swapped for a symlink since the
+		// snapshot: never read through it outside the root.
+		return "", false
+	}
 	full := filepath.Join(root, filepath.FromSlash(cand.seg.rel))
 	info, err := os.Lstat(full)
 	if err != nil || !info.Mode().IsRegular() || !sameIdentity(info, cand.seg.file) {
@@ -413,11 +623,13 @@ func (m *Manager) acquire(root string) (*repoIndex, error) {
 	repo := m.repos[root]
 	if repo == nil {
 		repo = &repoIndex{
+			mu:       make(repoLock, 1),
 			root:     root,
 			segments: map[string]*segment{},
 			rejected: map[string]repofiles.File{},
 			dict:     map[string]uint32{},
 		}
+		repo.estBytes.Store(repoBaseEst)
 		m.repos[root] = repo
 	}
 	repo.refs++
