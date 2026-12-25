@@ -1,3 +1,5 @@
 #!/bin/sh
-# vm = mcp vm (juju-vm). See ~/workspace/bin/mcp -h via: vm help
-exec "$HOME/workspace/bin/mcp" vm "$@"
+# vm = mcp vm (juju-vm). Installed opt-in as vm2 -> mcp2 by install_cli.py.
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ -x "$dir/mcp2" ]; then exec "$dir/mcp2" vm "$@"; fi
+exec "$dir/mcp" vm "$@"

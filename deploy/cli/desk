@@ -1,0 +1,8 @@
+#!/bin/sh
+# desk wraps deskgw.py (host RDP / vm desktop). Override with $DESKGW_PY.
+DESKGW_PY=${DESKGW_PY:-"$HOME/workspace/custom-connectors/custom.deskgw/bin/deskgw.py"}
+if [ ! -f "$DESKGW_PY" ]; then
+  echo "desk: deskgw.py not found at $DESKGW_PY (set DESKGW_PY)" >&2
+  exit 2
+fi
+exec python3 "$DESKGW_PY" "$@"
