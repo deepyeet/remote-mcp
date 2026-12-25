@@ -40,7 +40,7 @@ def plan(mode, dest, deskgw_py):
     items = []
     with open(os.path.join(SRC, "mcp"), "rb") as fh:
         items.append((mcp_name, fh.read(), 0o755))
-    for lib in ("mcp_lib.py", "mcp_shortcuts.py"):
+    for lib in ("mcp_lib.py", "mcp_shortcuts.py", "mcp_wait.py"):
         path = os.path.join(SRC, lib)
         if os.path.exists(path):
             with open(path, "rb") as fh:
