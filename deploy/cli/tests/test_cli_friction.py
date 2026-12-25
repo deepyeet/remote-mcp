@@ -111,7 +111,7 @@ class TestUnknownTool(T0aBase):
         with self.with_connector():
             code, out, err, fake = self.run_main(["vm", "serach"])
         self.assertEqual(code, 2)
-        self.assertIn("closest: search", err)
+        self.assertIn("closest: search;", err)
 
     def test_allowed_tool_still_dispatches(self):
         with self.with_connector():

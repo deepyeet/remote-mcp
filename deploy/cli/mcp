@@ -271,8 +271,9 @@ def _allowed_tools(host):
 
 
 def _unknown_tool_msg(host, cmd, tools=None):
-    candidates = list(SUBCOMMANDS) + list(ALIASES.values()) + list(
-        tools or sorted(CWD_TOOLS))
+    candidates = list(dict.fromkeys(
+        list(SUBCOMMANDS) + list(ALIASES.values())
+        + list(tools or sorted(CWD_TOOLS))))
     close = difflib.get_close_matches(cmd, candidates, n=3, cutoff=0.6)
     msg = f"unknown tool/subcommand {cmd!r}"
     if close:
