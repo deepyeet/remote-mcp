@@ -12,6 +12,15 @@
     -h/--help.
     -C N is context lines for search/read only. Cwd precedence: @repo/--cwd >
     VM_CWD/PI_CWD > MCP_CWD > host default. No sticky cwd.
+  @repo divergence: a git_status check beside the first command
+    (cached 5 min per repo) warns on stderr when the @repo tree
+    is behind its upstream as of the last fetch -- no fetch is
+    done. Warm cache warns before the output; cold cache warns
+    after it (waiting at most 1s for the check), also for
+    writes, since a warning cannot stop a command already
+    given. Silent on a detached HEAD, a branch without
+    upstream, or when nobody has fetched. MCP_REPO_CHECK=0,
+    -q or --raw disables it.
   Full words lead; single letters are aliases (same token count for an
   AI, less overloaded): exec=x read=r search=s git=g batch=b edit=e
   write=w overwrite=wf append=wa patch=p image=img.
@@ -1210,6 +1219,253 @@ def _maybe_local_cwd_hint(ctx):
         print(f"[{ctx.label}] hint: {hint}", file=sys.stderr)
 
 
+# --- @repo divergence warning (F5) -----------------------------------
+# One git_status beside the first real tool call per @repo, cached
+# 300s (60s after a failure) in mcp_lib's repo-state.json, keyed by
+# host + registry path so @repo and @repo/sub share it. Warm cache
+# warns before the command's output; cold cache warns after it,
+# waiting at most 1.0s at the end -- the first search in a stale
+# tree is the one that misleads, so never-wait was rejected, and a
+# warning printed before a write would not stop the write either.
+# Invariants: never change the exit code, stdout, or the arguments
+# sent; a crash anywhere in the check is swallowed.
+# REVIEW-PLAN B1: the check runs in a daemon thread with
+# subprocess.run(capture_output=True), which drains both pipes via
+# communicate() -- a dirty-tree reply larger than the pipe buffer
+# cannot deadlock it -- and a late/failed check is negative-cached
+# for 60s, so a slow repo pays the 1s wait once a minute, not per
+# call. The server-side call is not killed when we stop waiting;
+# it ends by itself (git_status observe timeout 8s, thread
+# subprocess timeout 10s).
+# REVIEW-PLAN B2: git_status is one short-lane call per repo per
+# TTL, which is what that lane is for; server-side it runs with
+# GIT_OPTIONAL_LOCKS=0 (repofiles.GitEnv), so it neither writes
+# the index nor contends for index.lock with the user's own git
+# command (pinned by internal/host git_hardening tests).
+REPO_CHECK_SKIP = frozenset(
+    {"repos", "tools", "wait", "bridge", "attach", "img"})
+REPO_CHECK_WAIT_SECONDS = 1.0
+REPO_CHECK_TIMEOUT_SECONDS = 10
+_GIT_MUTATION_RE = re.compile(
+    r"\bgit\b.*\b(pull|fetch|merge|rebase|reset|checkout|switch|"
+    r"commit|push|branch|worktree)\b", re.DOTALL)
+
+
+class RepoCheck:
+    """Divergence check for one CLI invocation. Created in main,
+    started lazily by call()/batch_call() at the first real tool
+    call (so usage errors and local-only commands pay nothing and
+    spawn nothing), finished in main after the command."""
+
+    def __init__(self, ctx, cmd):
+        self.ctx = ctx
+        self.cmd = cmd
+        target = ctx.target
+        self.repo_path = getattr(target, "repo_path", None) \
+            or target.cwd
+        self.key = (mcp_lib.repo_state_key(ctx.host, self.repo_path)
+                    if self.repo_path else None)
+        self.enabled = bool(
+            target.repo and self.repo_path
+            and cmd not in REPO_CHECK_SKIP
+            and not ctx.raw and not ctx.quiet
+            and os.environ.get("MCP_REPO_CHECK") != "0"
+            and os.environ.get("MCP_RAW") != "1")
+        self.started = False
+        self.refresh_only = False
+        self.git_status_attempted = False
+        self.refreshed = False
+        self.fresh = None
+        self.entry = None
+        self.thread = None
+        self.settled = False
+        self.invalidated = False
+        self._warned = False
+        self._lock = threading.Lock()
+
+    def _warning(self, entry):
+        if not entry or entry.get("failed"):
+            return None
+        branch, upstream = entry.get("branch"), entry.get("upstream")
+        try:
+            ahead = int(entry.get("ahead") or 0)
+            behind = int(entry.get("behind") or 0)
+        except (TypeError, ValueError):
+            return None
+        if behind <= 0 or not branch or not upstream:
+            return None
+        return (f"[{HOST_LABEL[self.ctx.host]}] warning: "
+                f"@{self.ctx.target.repo} ({branch}) is {behind} "
+                f"behind, {ahead} ahead of {upstream} as of the "
+                f"last fetch; results may be stale. Other trees: "
+                f"{self.ctx.host} repos list")
+
+    def _print_warning(self, entry):
+        text = self._warning(entry)
+        if text and not self._warned:
+            self._warned = True
+            try:
+                print(text, file=sys.stderr, flush=True)
+            except Exception:
+                pass
+
+    def before_call(self, tool=None, git_status_refresh=False):
+        """First tool call of the command: warn from a fresh cache,
+        else start the beside-check thread. A git_status call that
+        describes this repo refreshes the cache itself (one call
+        in total, no duplicate warning over its own counts)."""
+        if not self.enabled or self.started:
+            return
+        self.started = True
+        try:
+            if tool == "git_status" and git_status_refresh:
+                self.refresh_only = True
+                self.git_status_attempted = True
+                return
+            self.fresh = mcp_lib.cached_repo_state(self.key)
+            if self.fresh is not None:
+                self._print_warning(self.fresh)
+                return
+            self.thread = threading.Thread(
+                target=self._run, daemon=True, name="repo-check")
+            self.thread.start()
+        except Exception:
+            pass  # finish() negative-caches a check that never ran
+
+    def _run(self):
+        entry = None
+        try:
+            proc = subprocess.run(
+                [sys.executable, client_path(self.ctx.host),
+                 "call-tool", "--name", "git_status",
+                 "--arguments-stdin"],
+                input=json.dumps({"cwd": self.repo_path}),
+                capture_output=True, text=True,
+                timeout=REPO_CHECK_TIMEOUT_SECONDS)
+            if proc.stdout.strip():
+                result = json.loads(proc.stdout)
+                if isinstance(result, dict) \
+                        and not result.get("isError"):
+                    entry = mcp_lib.repo_state_entry(
+                        result.get("structuredContent"))
+        except Exception:
+            entry = None
+        if entry is None:
+            entry = mcp_lib.failed_repo_state()
+        with self._lock:
+            self.entry = entry
+            if not self.settled and not self.invalidated:
+                mcp_lib.save_repo_state_entry(self.key, entry)
+
+    def observe_git_status(self, sc):
+        """Refresh the cache from the user's own git status answer.
+        No warning: that command prints the counts itself."""
+        if not self.enabled:
+            return
+        try:
+            entry = mcp_lib.repo_state_entry(sc)
+            with self._lock:
+                if self.settled or self.invalidated:
+                    return
+                self.refreshed = entry is not None
+                if entry is not None:
+                    self.entry = entry
+                    mcp_lib.save_repo_state_entry(self.key, entry)
+        except Exception:
+            pass
+
+    def _mutation(self):
+        text = getattr(self.ctx, "_exec_text", None)
+        return bool(text and _GIT_MUTATION_RE.search(text))
+
+    def _drop_for_mutation(self):
+        # A git pull/fetch/... in vm x may have moved the branch:
+        # drop the entry so the next call rechecks, and invalidate
+        # a still-running beside-check so its pre-mutation answer
+        # cannot resurrect the stale entry after the drop. The
+        # lock serializes this against the thread's cache write.
+        with self._lock:
+            self.invalidated = True
+            self.settled = True
+            mcp_lib.drop_repo_state_entry(self.key)
+
+    def abandon(self):
+        """Interrupt/SystemExit: never wait, never negative-cache;
+        the daemon thread dies with the process. A mutation still
+        drops the entry (one quick file write)."""
+        try:
+            if self.enabled and self._mutation():
+                self._drop_for_mutation()
+            elif self.enabled:
+                with self._lock:
+                    self.invalidated = True
+                    self.settled = True
+        except Exception:
+            pass
+
+    def finish(self):
+        try:
+            self._finish()
+        except Exception:
+            pass
+
+    def _finish(self):
+        if not self.enabled:
+            return
+        if self._mutation():
+            # No cold warning after a pull: its counts predate it.
+            # A warm warning already printed before the command.
+            self._drop_for_mutation()
+            return
+        if not self.started:
+            return
+        if self.refresh_only:
+            if self.refreshed:
+                return
+            # git status itself failed/was unusable: negative-cache
+            # unless a fresh entry already covers the next calls.
+            if self.git_status_attempted \
+                    and mcp_lib.cached_repo_state(self.key) is None:
+                mcp_lib.save_repo_state_entry(
+                    self.key, mcp_lib.failed_repo_state())
+            return
+        if self.fresh is not None:
+            return  # warned (or negative-cache suppression) at start
+        if self.thread is not None and self.thread.is_alive():
+            self.thread.join(REPO_CHECK_WAIT_SECONDS)
+        if self.thread is not None and self.thread.is_alive():
+            with self._lock:
+                if self.entry is not None:
+                    entry = self.entry  # finished under the lock
+                else:
+                    # Late: settle now so the thread's eventual
+                    # answer cannot overwrite the negative cache
+                    # (in the real CLI the process exits here and
+                    # the daemon thread dies with it anyway).
+                    self.settled = True
+                    mcp_lib.save_repo_state_entry(
+                        self.key, mcp_lib.failed_repo_state())
+                    return
+            self._print_warning(entry)
+            return
+        entry = self.entry
+        if entry is None:
+            # Thread crashed before recording an answer.
+            with self._lock:
+                self.settled = True
+                mcp_lib.save_repo_state_entry(
+                    self.key, mcp_lib.failed_repo_state())
+            return
+        self._print_warning(entry)
+
+
+def _repo_check(ctx):
+    check = getattr(ctx, "_repo_check", None)
+    # copy.copy(ctx) for a sibling-host hint shares the attribute;
+    # only the original ctx's calls drive the check.
+    return check if check is not None and check.ctx is ctx else None
+
+
 def call(ctx, tool, args, timeout=None):
     """Return (structuredContent, content); ToolError on isError.
     An argument-validation failure raises ArgumentError (a
@@ -1220,6 +1476,16 @@ def call(ctx, tool, args, timeout=None):
     or an internal probe that swallows it, pays no lookup and
     gets no annotation (PLAN F4b)."""
     args = dict(args)
+    check = _repo_check(ctx)
+    # A git_status describing this @repo refreshes the F5 cache
+    # from its own answer; one aimed elsewhere does not, and the
+    # beside-check still runs for the @repo tree.
+    git_status_refresh = (
+        tool == "git_status" and "path" not in args
+        and args.get("cwd") in (None, ctx.target.cwd,
+                                check.repo_path if check else None))
+    if check is not None:
+        check.before_call(tool, git_status_refresh)
     if tool in CWD_TOOLS and ctx.target.cwd and "cwd" not in args:
         args["cwd"] = ctx.target.cwd
     if timeout is None:
@@ -1254,7 +1520,10 @@ def call(ctx, tool, args, timeout=None):
         raise ToolError(text,
                         result.get("structuredContent"))
     sc = result.get("structuredContent")
-    return (sc if isinstance(sc, dict) else {}), result.get("content") or []
+    sc = sc if isinstance(sc, dict) else {}
+    if check is not None and git_status_refresh:
+        check.observe_git_status(sc)
+    return sc, result.get("content") or []
 
 
 def batch_call(ctx, calls, fail_fast=False):
@@ -1262,6 +1531,9 @@ def batch_call(ctx, calls, fail_fast=False):
 
     fail_fast is enforced inside client.py/the daemon in one
     sequential run -- never one subprocess per call."""
+    check = _repo_check(ctx)
+    if check is not None:
+        check.before_call()
     prepared = []
     for item in calls:
         args = dict(item.get("arguments") or {})
@@ -1317,6 +1589,10 @@ def do_exec(ctx, rest):
         argv, cmd = ["bash", "-c", script], script
     if not cmd.strip():
         die("x: no command (args or stdin)")
+    # F5: a git pull/fetch/... here drops the divergence cache
+    # entry in RepoCheck.finish (original text, before any
+    # env_script wrapping).
+    ctx._exec_text = cmd
     if mcp_shortcuts is not None:
         mcp_shortcuts.sleep_warn(ctx, cmd)
     if ctx.target.env_script:
@@ -1348,6 +1624,7 @@ def do_exec(ctx, rest):
                 resume_line(ctx, pos.session_id)
             return read_to_end(ctx, pos, capper)
     except KeyboardInterrupt as err:
+        ctx._interrupted = True
         check = (f"attach --request {args['request_id']}"
                  if "request_id" in args else "list_processes")
         print("[interrupted before the server answered; the command may be "
@@ -1579,6 +1856,7 @@ def read_to_end(ctx, pos, capper, first=None):
                 or first.get("has_more_output")):
             first = follow(ctx, pos, capper)
     except KeyboardInterrupt as err:
+        ctx._interrupted = True
         resume_line(ctx, pos.session_id, pos.offset)
         return interrupt_status(err)
     finally:
@@ -2649,6 +2927,26 @@ def _main(argv):
     data = mcp_lib.load_repos()
     target = mcp_lib.resolve_target(host, at_repo, cwd_arg, data)
     ctx = Ctx(target=target, data=data, **opts)
+    check = RepoCheck(ctx, cmd)
+    ctx._repo_check = check
+    try:
+        code = _dispatch(ctx, cmd, rest, host)
+    except (CliError, ToolError):
+        check.finish()
+        raise
+    except BaseException:
+        check.abandon()
+        raise
+    # An interrupt caught inside exec/attach returns 130/143
+    # normally; do not add the cold-check wait to that exit.
+    if getattr(ctx, "_interrupted", False):
+        check.abandon()
+    else:
+        check.finish()
+    return code
+
+
+def _dispatch(ctx, cmd, rest, host):
     if cmd == "x":
         return do_exec(ctx, rest)
     if cmd == "attach":
