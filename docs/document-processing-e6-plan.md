@@ -1,13 +1,13 @@
 # remote-mcp Document / Image / PDF Pack — E6 Implementation Plan
 
-- **Version:** v2 (post-Spark design review adjudication)
+- **Version:** v2.1 (post-U0.3/U0.4 E6 gate adjudication)
 - **Date:** 2026-12-25 (HKT)
 - **Owner:** Yiyang
 - **Author / Design Authority:** E6 Principal Engineer session (`agy-bridge` on `juju-vm`)
 - **Coordinator:** Muse
-- **Adjudication Record:** `docs/document-processing-e6-adjudication.md` (adjudicating `docs/document-processing-design-review.md`, sha256 `2c1f0d46...`)
-- **Target Repository:** `~/workspace/dev/repos/remote-mcp` (`github.com/deepyeet/remote-mcp`, baseline commit `51b82c3`, branch `main`)
-- **Status:** v2 — Design-authorized for Phase 0 (`U0.1`–`U0.3` + synthetic-only `U0.4`) and Phase 1 (`U1.1`–`U1.4`, gated on E6 sign-off of `U0.3` schemas before `U1.3`) **pending owner's standing build approval for `juju-vm`**. Phase 2 container deployment gated on owner approval of Rootless Docker Ansible prerequisites. **No implementation, package/model install, deployment, commit, or push performed in this turn.**
+- **Adjudication Record:** `docs/document-processing-e6-adjudication.md` (design review §1–§3 + 2026-12-25 gate adjudication A–F §4)
+- **Target Repository:** `~/workspace/dev/repos/remote-mcp` (`github.com/deepyeet/remote-mcp`, gate baseline `a549196`, branch `main`)
+- **Status:** v2.1 — Owner approvals on record (*"Approve all complete all items autonomously"* + *"Roll out on VM too remember"* + `juju-vm` standing build approval). U0.3 **FROZEN WITH CONDITIONS (`C-A1`, `C-A2`)**; U0.4 FAIL 673/675 blocks ONLY `U2.3`/`U2.4` pending fresh held-out unit `U2.0`; `U1.3` → `U1.4` and parallel `U2.0a` authorized, followed by `U2.1` → `U2.2`/`U2.5`/`U2.0b` → E6 lock (`Plan v3`) → `U2.3`/`U2.4` → `U2.6` → `U2.7` (incl. live `juju-vm` production rollout verification).
 
 ---
 
@@ -444,34 +444,37 @@ No engine becomes a default from README claims. Phase 0 retires technical risk o
 Stack commits by default grouped by architectural layer. Branch ONLY for strictly file-disjoint parallel tracks:
 
 ```text
-Phase 0 (Contract & Synthetic Benchmark Foundation — authorized pending juju-vm build approval):
-  U0.1 (ledger) ──┐
-  U0.2 (fixtures) ├──> U0.4 (synthetic Phase 0 prototypes) ──> [E6 Phase 0 Gate]
-  U0.3 (exact 2020-12 tool/op/wire schemas) ──> [E6 Schema Freeze Gate] ──┐
-                                                                          v
-Phase 1 (Go Control Plane + Transfer + Client — file-disjoint from benchmarks/):
-  U1.1 (registry/annotations/OutputSchema/*Caller access/session binding)
-   └─> U1.2 (flock+atomic JSON jobs/artifacts/grants/lifecycle/quota)
-        └─> U1.3 (/docstore/v1/artifacts + openat2 roots + UDS client + docpack + audit)
-             └─> U1.4 (deploy/client.py upload/download + 57 tools + stdin/ack/error tests)
-                  │
-                  v  (Owner Gate: privileged play-01-host-prereqs.yml for Rootless Docker)
-Phase 2 — v1.0 MVP (`juju-vm`, `vm-doc`):
-  U2.1 (Rootless Docker image + supervisor + registry + 3-play Ansible)
-   ├──> U2.2 (read/inspect/find/search[doc]/extract/render/compare)  [disjoint files]
-   ├──> U2.3 (scan_process: receipt/photo/form/manual) [post P0 gate][disjoint files]
-   ├──> U2.4 (document_ocr + PDF/A + receipt KV)       [post P0 gate][disjoint files]
-   ├──> U2.5 (document_transform + document_sanitize)                [disjoint files]
-   └──> U2.6 (core 5 document_pipeline recipes + review-resume)      [after U2.2-U2.5]
-         └─> U2.7 [HARD GATE: Pre-v1.0 MVP Security, Isolation, E2E & Clean-VM Ansible Gate]
-                  │
-                  v  (v1.0 MVP ships on juju-vm; private receipts eligible ONLY if Owner approves Q-03)
-Phase 3 — v1.1 Expansion (`juju-vm`):
+Phase 0 (MERGED on main):
+  U0.1 (ledger c048b68 + cls rename f7c0f4f)
+  U0.2 (synthetic fixtures 231b8d1)
+  U0.3 (schemas 22b0dab/fcebfac) ──> [E6 FREEZE WITH CONDITIONS C-A1/C-A2]
+  U0.4 (prototypes 5590ee1, FAIL 673/675) ──> [PARTIAL GATE: blocks ONLY U2.3/U2.4; defaults expire before U2.3/U2.4]
+
+Phase 1 (U1.1 8e55b8c & U1.2 a549196 MERGED; U1.3 -> U1.4 AUTHORIZED):
+  U1.1 (registry/annotations/OutputSchema/*Caller/session binding) [MERGED]
+   └─> U1.2 (internal/docstore atomic jobs+artifacts+grants+lifecycle) [MERGED]
+        └─> U1.3 (/docstore/v1/artifacts + openat2 + UDS + docpack + C-A1/C-A2 + audit) [Neon High]
+             └─> U1.4 (deploy/client.py upload/download + 57 tools + loopback E2E) [Spark]
+  [Parallel track, file-disjoint]:
+  U2.0a (Spark: v1.0 model ledger pins + pre-registered fresh heldout_v2/ amendment)
+
+Phase 2 — v1.0 MVP (`juju-vm`, `vm-doc`, first-class production rollout target):
+  U2.1 (Neon High: Rootless Docker image [incl. pinned Tesseract/OCRmyPDF] + supervisor + 3-play Ansible)
+   ├──> U2.0b (Spark: one-shot heldout_v2/ run inside U2.1 container) ──> [E6 Lock Defaults Gate -> Plan v3]
+   │       ├──> U2.3 (Neon High: scan_process, DocAligner+classical+EdgeSnap) [disjoint files]
+   │       └──> U2.4 (Spark + Neon High rev: document_ocr + PDF/A + KV)       [disjoint files]
+   ├──> U2.2 (Spark: read/inspect/find/search[doc]/extract/render/compare)    [starts after U2.1]
+   └──> U2.5 (Spark: document_transform + document_sanitize)                  [starts after U2.1]
+         └─> U2.6 (Spark + Neon High rev: core 5 document_pipeline recipes + review-resume) [after U2.2-U2.5]
+              └─> U2.7 [HARD GATE: Part 1 Pre-Deploy Security/Recreation + Part 2 LIVE juju-vm v1.0 Rollout Verification]
+                   │
+                   v  (v1.0 MVP live on juju-vm; unlocks G-3 blind validation of 7 private receipts in Rootless Docker)
+Phase 3 — v1.1 Expansion (`juju-vm`, live VM rollout gated in U3.5):
   U3.1 (image_process + image_stitch)                                [disjoint files]
   U3.2 (form_inspect + form_fill CJK/flat/signed-form policy)        [disjoint files]
   U3.3 (document_redact fresh-PDF rebuild + full residue proof)      [disjoint files]
   U3.4 (corpus_ingest per-principal FTS5 + remaining 5 recipes)      [after U3.1-U3.3]
-   └─> U3.5 [HARD GATE: Pre-v1.1 Security, Redaction Sentinel & Corpus ACL Gate]
+   └─> U3.5 [HARD GATE: Pre-v1.1 Security/Redaction/Corpus Gate + Live juju-vm v1.1 Rollout]
 
 Phase 4 — v1.2 Pi Rollout & Optional Escalations:
   U4.1 (ARM64 build + Pi cgroup/RAM soak + coexistence proof + Ansible pi-doc)
@@ -497,7 +500,7 @@ Phase 4 — v1.2 Pi Rollout & Optional Escalations:
 
 ### 7.2 Detailed Unit Specifications & Rebalanced Implementer/Reviewer Pairings (`M-09`)
 
-*(Quota-aware pairing: Gemini weekly is 97% remaining; agy Claude/GPT is 5% remaining. Use Spark for bounded/mechanical units, Gemini Neon High for invariant-dense/algorithmic units and high-tier reviews, and reserve cross-model Claude review for security gates `U2.7`/`U3.5`. Escalation trigger: any failed review loop escalates implementer one tier.)*
+*(Quota-aware pairing updated 2026-12-25: Gemini weekly 69% remaining, 5h 78% remaining; agy Claude/GPT weekly 5% remaining — **zero routing to agy Claude/GPT**. Use Spark for bounded/mechanical units and reviews, Gemini Neon High for invariant-dense/algorithmic units and independent security reviews, and E6 Neon XHigh for gate sign-offs. Escalation trigger: any failed review loop escalates implementer one tier.)*
 
 ---
 
@@ -549,23 +552,32 @@ Phase 4 — v1.2 Pi Rollout & Optional Escalations:
 - **Acceptance:** `go test -race -count=3 ./internal/jobs/... ./internal/artifacts/... && go test -bench=BenchmarkStartup10k ./internal/artifacts/...`.
 - **Implementer / Reviewer:** **Gemini Neon High** / **Spark** — state-machine atomicity, crash recovery, and ACL invariants.
 
-##### `U1.3` — `/docstore/v1/artifacts` Transfer, `openat2` Roots, UDS Client, `docpack` & Sanitized Audit (`B-01`, `B-05`, `B-06`, `M-01`, `M-04`, `M-20`)
-- **Dependencies:** `U0.3` (E6-approved), `U1.1`, `U1.2`.
-- **Files:** `internal/artifacts/http_transfer.go`, `internal/worker/{client,pool,fake_worker_test}.go`, `internal/docpack/{pack_linux,pack_other,roots_linux,router,handlers,passwords,docpack_test}.go`, `internal/server/audit.go`.
-- **Invariants:** Streaming `/docstore/v1/artifacts` upload/download + resumable `/docstore/v1/uploads` behind `server.Auth` with SHA-256 verification and principal ACL checks; `os.OpenRoot` + `unix.Openat2(RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS|RESOLVE_NO_XDEV, O_NONBLOCK)` for `allowed_roots` (`fstat` regular + `nlink == 1` default) and `O_CREAT|O_EXCL` for `export_roots`; UDS client handles `accepted`, `pre_cancelled`, 15s heartbeat / 30s read deadline, `<=2 Hz` progress cap, 25s end-to-end sync deadline (cancels worker on timeout, fail-fast `<5s` remaining), `2.4 MiB` total render image cap, ephemeral UDS `secrets` (zero `.pw` files); audit logs ONLY structured `error_code` + validated enum tokens (`^[a-z0-9_-]{1,64}$`), zero host paths in outputs/review items.
-- **Acceptance:** `go test -race ./internal/worker/... ./internal/docpack/... ./internal/artifacts/... ./internal/server/...` (incl. symlink-swap, hardlink, FIFO, root-is-home, cross-principal artifact-ID, progress-flood, cancel-race, supervisor-crash, and audit sentinel-leak tests).
-- **Implementer / Reviewer:** **Gemini Neon High** / **Spark** — enforces every host security, transfer, and UDS concurrency invariant.
+##### `U1.3` — `/docstore/v1/artifacts` Transfer, `openat2` Roots, UDS Client, `docpack` & Sanitized Audit (`B-01`, `B-05`, `B-06`, `M-01`, `M-04`, `M-20`, `C-A1`, `C-A2`)
+- **Dependencies:** `U0.3` (FROZEN WITH CONDITIONS `C-A1`/`C-A2`), `U1.1` (merged `8e55b8c`), `U1.2` (merged `a549196`, landed as `internal/docstore`).
+- **Files:** `internal/docstore/http_transfer.go`, `internal/worker/{client,pool,fake_worker_test}.go`, `internal/docpack/{pack_linux,pack_other,roots_linux,router,handlers,passwords,docpack_test}.go`, `internal/server/{audit.go,server_test.go}`, `cmd/remote-mcp/main.go`.
+- **Invariants:** Integrates merged `internal/docstore`; streaming `/docstore/v1/artifacts` upload/download + resumable `/docstore/v1/uploads` behind `server.Auth` with SHA-256 verification and principal ACL checks; `os.OpenRoot` + `unix.Openat2(RESOLVE_BENEATH|RESOLVE_NO_SYMLINKS|RESOLVE_NO_XDEV, O_NONBLOCK)` for `allowed_roots` (`fstat` regular + `nlink == 1` default) and `O_CREAT|O_EXCL` for `export_roots`; **`C-A1`:** every inbound tool call and UDS frame passes full bundled JSON Schema 2020-12 validation (`additionalProperties: false`) + `ValidateWorkerArgs` (never `NormalizeToolArgs`/denylist alone); **`C-A2`:** audit redaction and error sanitization never log or echo whitelisted form-field map values (`values`, `records`, `field_overrides`), logging ONLY structured `error_code` + validated enum tokens (`^[a-z0-9_-]{1,64}$`) and zero host paths; UDS client handles `accepted`, `pre_cancelled`, 15s heartbeat / 30s read deadline, `<=2 Hz` progress cap, 25s end-to-end sync deadline (cancels worker on timeout, fail-fast `<5s` remaining), `2.4 MiB` total render image cap, ephemeral UDS `secrets` (zero `.pw` files); fixes `internal/server/server_test.go` `t.TempDir()` chmod (`0700`) so `go test ./...` passes under `umask 0002` without weakening production `checkParentSafety`.
+- **Acceptance:** `umask 0002 && go test -race -count=1 ./...` + `go vet ./...` + `CGO_ENABLED=0` builds (`linux/amd64`, `linux/arm64`, `windows/amd64`) + adversarial tests (symlink-swap, hardlink, FIFO, root-is-home, cross-principal artifact-ID, `C-A1` unvalidated-args reject, `C-A2` form-field sentinel leak, progress-flood, cancel-race, supervisor-crash, upload SHA-256 mismatch & quota refusal).
+- **Implementer / Reviewer:** **Gemini Neon High** / **Spark** — enforces every host security, transfer, schema-gate, and UDS concurrency invariant.
 
 ##### `U1.4` — Unified Client (`deploy/client.py`) Transfer, 57-Tool Allowlist & Compatibility Tests (`B-01`, `B-03`, `M-17`, `M-19`)
-- **Dependencies:** `U1.1`, `U1.3`.
+- **Dependencies:** `U1.1`, `U1.3` (sequential — tests against live `U1.3` endpoints).
 - **Files:** `deploy/{client.py,connector.example.json,install_client.py,test_client_batch.py}`.
 - **Invariants:** Adds `upload` / `download` subcommands targeting `/docstore/v1/artifacts` (SHA-256 verified, `0600` atomic write, refuses symlinks); updates `ALL_TOOLS` to 57 (existing 36-tool `connector.json` configs keep working untouched); tests stdin JSON (`--arguments-stdin`), `--ack` on success & `StructuredError` (`ok: false`, error_code preserved), multi-image `/tmp` `0600` saving, `resource_link` passthrough, M5 no-replay preservation, and old-client↔new-server compatibility.
-- **Acceptance:** `python3 deploy/test_client_batch.py`.
-- **Implementer / Reviewer:** **Gemini Neon High** / **Spark** — streaming transfer, M5 no-replay, and structured-error `_ack` wire semantics.
+- **Acceptance:** `python3 deploy/test_client_batch.py` + loopback E2E test against compiled `remote-mcp --listen 127.0.0.1:<port>`.
+- **Implementer / Reviewer:** **Spark** / **Spark** (escalate to Gemini Neon High only if review fails twice) — bounded Python stdlib CLI update against frozen U0.3 wire vectors and merged `U1.3` endpoints.
 
 ---
 
-#### Phase 2 — v1.0 MVP (`juju-vm`, `deployment_profile: vm-doc`)
+#### Phase 2 — v1.0 MVP (`juju-vm`, `deployment_profile: vm-doc`, First-Class Production Rollout)
+
+##### `U2.0` — Fresh Held-Out Benchmark Amendment & v1.0 Model Pinning Gate (`U2.0a` + `U2.0b`, Decision B/E/F)
+- **Dependencies:** `U2.0a` has no Phase 1 code dependency (runs **in parallel** with `U1.3`/`U1.4`, file-disjoint); `U2.0b` depends on `U2.0a` + `U2.1` container build and **gates `U2.3` & `U2.4`**.
+- **Files:** `deploy/doc-worker/{ledger.json,models/MANIFEST.sha256,licenses/}`, `docs/license-ledger.md`, `benchmarks/{preregistration-v2-amendment.json,generate_fixtures.py,prototypes/}`, `docs/u20-heldout-amendment-report.md`.
+- **Invariants:**
+  - `U2.0a`: Pins exact URLs + commits + SHA-256 + license-text hashes + real attributions in `ledger.json` for `docaligner-lcnet100`, `docaligner-fastvit-t8`, `rapidocr-ppocrv6-small`, `rapidocr-ppocrv4-cls` (separately), `verapdf` + `verapdf-profiles` (host/CI gate only), and records `tesseract`/`tesseract-traineddata` Debian bookworm pin plan (`DocQuadNet-256` & `UVDoc` deferred to v1.1/post-`U2.7`; `GC-Net` rejected/dropped; `rapidocr-dicts-fonts` excluded); commits `benchmarks/preregistration-v2-amendment.json` + fresh disjoint `heldout_v2/` (`N >= 25`/class, all 27 classes, fixed `encrypted_leak_evidence`) BEFORE any model executes on `heldout_v2/`.
+  - `U2.0b`: Tunes DocAligner/RapidOCR/Tesseract thresholds strictly on existing `tune/` (committed frozen), then executes **one-shot** offline inside the `U2.1` `--network=none` container against `heldout_v2/` (harness refuses `--sweeps`/`--summary-out`/`--contact-sheet` on `heldout_v2`; spent U0.4 `test/` never rescored) + verifies `pikepdf.pdfa` vs host `veraPDF` agreement.
+- **Acceptance:** `python3 deploy/doc-worker/gen_notice.py --check` + `U2.0b` report passes preregistered gates + **E6 Default-Lock Sign-Off (`Plan v3`)**.
+- **Implementer / Reviewer:** **Spark** (escalate to Neon High only if DocAligner heatmap wrapper hits snags) / **Spark** + **E6 Gate**.
 
 ##### `U2.1` — Rootless Docker Multi-Arch Image, Supervisor, Model Manifest & 3-Play Ansible (`B-05`, `B-09`, `M-04`, `M-05`, `M-21`, `Q-01`)
 - **Dependencies:** `U0.1`, `U0.3`, `U1.3` *(Ansible `play-01-host-prereqs.yml` execution gated on Owner approval).*
@@ -582,16 +594,16 @@ Phase 4 — v1.2 Pi Rollout & Optional Escalations:
 - **Implementer / Reviewer:** **Spark** / **Spark** — bounded read-only library integrations against frozen `U0.3` schemas.
 
 ##### `U2.3` — `scan_process` MVP (`receipt`, `photo`, `form`, `manual` profiles)
-- **Dependencies:** `U2.1`, **E6 Phase 0 Gate (`U0.4`)**.
+- **Dependencies:** `U2.1`, **E6 `U2.0b` Default-Lock Gate (`Plan v3`)** *(U0.4 provisional defaults expire before this unit)*.
 - **Files:** `worker/ops/scan_process.py`, `worker/engines/{corners,geometry,enhance}.py`, `worker/tests/test_scan_process.py`.
-- **Invariants:** Phase 0 calibrated corner ensemble + `EdgeSnapCornerRefiner`; low confidence / disagreement emits `review_items` (`overlay_artifact_id`, no host path); no-doc returns `no_document`; single composed `cv2.remap`; curvature-gated UVDoc (`Jacobian > 0`); archival color preserves stamps; Sauvola via `cv2.boxFilter` (derivative only); tall receipt aspect preserved in lossless JPEG PDF; `quad_overrides` in canonical normalized pixels.
+- **Invariants:** Locked `U2.0b` DocAligner (`lcnet100`/`fastvit_t8`) + classical + `EdgeSnapCornerRefiner` corner ensemble (`DocQuadNet-256` & `UVDoc` deferred to v1.1/post-`U2.7`; `GC-Net` rejected); low confidence / disagreement emits `review_items` (`overlay_artifact_id`, no host path); no-doc returns `no_document`; single composed `cv2.remap`; `dewarp` defaults `"off"`/perspective-only in v1.0; archival color luminance-ratio division preserves stamps; Sauvola via `cv2.boxFilter` (derivative only); tall receipt aspect preserved in lossless JPEG PDF; `quad_overrides` in canonical normalized pixels.
 - **Acceptance:** `python3 -m pytest worker/tests/test_scan_process.py && python3 benchmarks/score.py --suite scan`.
 - **Implementer / Reviewer:** **Gemini Neon High** / **Spark** — algorithmic CV ensemble and composed remap math.
 
 ##### `U2.4` — `document_ocr` MVP (OCRmyPDF + RapidOCR + PDF/A + Receipt KV)
-- **Dependencies:** `U2.1`, **E6 Phase 0 Gate (`U0.4`)**.
+- **Dependencies:** `U2.1`, **E6 `U2.0b` Default-Lock Gate (`Plan v3`)** *(U0.4 provisional defaults expire before this unit)*.
 - **Files:** `worker/ops/ocr.py`, `worker/engines/{ocr_rapid,ocr_tesseract,pdfa,receipt_kv}.py`, `worker/tests/test_ocr.py`.
-- **Invariants:** Hard-reject `rapidocr_tiny` for `ja`/`zh`/`auto`; offline pinned models; OCRmyPDF `--jobs 1` with `TMPDIR` inside `jobs/<id>/tmp`; `skip_text` default; `pikepdf.pdfa.check()` (`not_checked` never `pass`); receipt KV validates JP 8%/10% tax arithmetic and masks card digits everywhere; low-confidence totals emit `review_items`.
+- **Invariants:** Hard-reject `rapidocr_tiny` for `ja`/`zh`/`auto`; offline pinned `rapidocr-ppocrv6-small` + `rapidocr-ppocrv4-cls` (zero standalone dict/font files); pinned Debian Tesseract fallback + `jpn_vert`; OCRmyPDF `--jobs 1` with `TMPDIR` inside `jobs/<id>/tmp`; `skip_text` default; `pikepdf.pdfa.check()` (`not_checked` never `pass`, agreement verified against pinned host `veraPDF` in CI); receipt KV validates JP 8%/10% tax arithmetic, handles en merchant/label line-joining, and masks card digits everywhere; low-confidence totals emit `review_items`.
 - **Acceptance:** `python3 -m pytest worker/tests/test_ocr.py && python3 benchmarks/score.py --suite ocr_pdfa`.
 - **Implementer / Reviewer:** **Spark** / **Gemini Neon High** — integration with mandatory high-tier review of Japanese routing, PDF/A verdicts, and card masking.
 
@@ -609,12 +621,14 @@ Phase 4 — v1.2 Pi Rollout & Optional Escalations:
 - **Acceptance:** `python3 -m pytest worker/tests/test_pipeline_mvp.py && go test -race ./internal/docpack/...`.
 - **Implementer / Reviewer:** **Spark** / **Gemini Neon High** — composition over verified ops with mandatory high-tier review of resume/lineage/partial-failure invariants.
 
-##### `U2.7` — **HARD GATE:** Pre-v1.0 MVP Security, Isolation, Clean-VM Recreation & E2E Gate (`B-07`, `B-09`, `M-22`)
+##### `U2.7` — **HARD GATE:** Pre-v1.0 MVP Security, Isolation, Clean-VM Recreation & **Live `juju-vm` Production Rollout Gate** (`B-07`, `B-09`, `M-22`)
 - **Dependencies:** `U1.4`, `U2.1`–`U2.6`.
 - **Files:** `tests/security/test_mvp_security.py`, `tests/e2e/test_mvp_e2e.py`, `docs/document-processing-v10-security-review.md`.
-- **Invariants:** Must pass BEFORE v1.0 MVP ships (and before any private receipt staging): (1) container `--network=none` egress block + RO `artifacts/`/`models/` tamper block + `os.pipe` secret isolation + cross-job staging check, (2) symlink-swap/hardlink/FIFO/home-root/cross-principal artifact-ID/session-mismatch attacks, (3) audit log sentinel leak test, (4) `light` p95 latency benchmark while `heavy` OCR runs, (5) full US-01/US-02/US-07/US-08/US-13/US-14 E2E via `client.py upload` → `document_pipeline` → `client.py download` + SHA-256 check, (6) clean-VM/snapshot Ansible recreation + rollback test, (7) `pi-muse2` `off` verification, (8) `gen_notice.py --check`.
-- **Acceptance:** Full gate matrix green (§8.3) + **Cross-model security review (Claude Sonnet/Opus) + E6 Sign-Off**.
-- **Implementer / Reviewer:** **Spark** (test harness) + **Cross-Model Security Reviewer** + **E6 Sign-Off**.
+- **Invariants:**
+  - *Part 1 (Pre-Deploy Security & Recreation):* (1) container `--network=none` egress block + RO `artifacts/`/`models/` tamper block + `os.pipe` secret isolation + cross-job staging check + `C-A1`/`C-A2`, (2) symlink-swap/hardlink/FIFO/home-root/cross-principal artifact-ID/session-mismatch attacks, (3) audit log sentinel leak = 0, (4) `light` p95 latency benchmark while `heavy` OCR runs, (5) full US-01/US-02/US-07/US-08/US-13/US-14 E2E via `client.py upload` → `document_pipeline` → `client.py download` + SHA-256 check, (6) clean-VM/snapshot Ansible recreation + rollback test, (7) `pi-muse2` `off` verification, (8) `gen_notice.py --check`.
+  - *Part 2 (Live `juju-vm` Production Rollout Verification — per owner "Roll out on VM too remember"):* Execute `play-01-host-prereqs.yml` (diff/check first, rollback recorded) + `play-02-doc-pack-user.yml` + `play-03-client-rollout.yml` live on `juju-vm` & Muse VM connector; verify live `vm document_capabilities` (expected pinned digest + verified models), live `client.py upload` → `vm document_pipeline(receipt_archive)` synthetic batch → `client.py download` SHA-256 parity, live `systemctl --user restart remote-mcp-doc-worker remote-mcp` clean recovery + existing 30 host tools intact, and rollback drill. **Unlocks G-3 blind validation of the 7 private Fukuoka receipts inside Rootless Docker.**
+- **Acceptance:** Full gate matrix green (§8.3) + **Fresh Gemini Neon High Security Reviewer + E6 Sign-Off** *(no agy Claude/GPT routing while weekly pool at 5%)*.
+- **Implementer / Reviewer:** **Spark** (test harness) + **Fresh Gemini Neon High Security Reviewer** + **E6 Sign-Off**.
 
 ---
 
@@ -648,11 +662,11 @@ Phase 4 — v1.2 Pi Rollout & Optional Escalations:
 - **Acceptance:** `python3 -m pytest worker/tests/test_corpus_v11.py`.
 - **Implementer / Reviewer:** **Spark** / **Gemini Neon High** — FTS5 + recipes with mandatory high-tier review of principal ACL & cursor snapshot invariants.
 
-##### `U3.5` — **HARD GATE:** Pre-v1.1 Security, Redaction Sentinel & Corpus ACL Gate (`B-07`, `M-22`)
+##### `U3.5` — **HARD GATE:** Pre-v1.1 Security, Redaction Sentinel, Corpus ACL & **Live `juju-vm` v1.1 Rollout Gate** (`B-07`, `M-22`)
 - **Dependencies:** `U3.1`–`U3.4`.
 - **Files:** `tests/security/test_v11_security.py`, `docs/document-processing-v11-security-review.md`.
-- **Acceptance:** All 10 redaction sentinel channels verified zero-residue, preview auto-delete verified, cross-principal corpus isolation verified, prompt-injection stripping verified across all channels, signed-form protection verified, US-03/04/05/06/09/10/12 E2E green + **Cross-Model Security Review + E6 Sign-Off**.
-- **Implementer / Reviewer:** **Spark** + **Cross-Model Security Reviewer** + **E6 Sign-Off**.
+- **Acceptance:** All 10 redaction sentinel channels verified zero-residue, preview auto-delete verified, cross-principal corpus isolation verified, prompt-injection stripping verified across all channels, signed-form protection verified, US-03/04/05/06/09/10/12 E2E green, plus live `juju-vm` v1.1 rollout + service restart verification + **Fresh Gemini Neon High Security Reviewer + E6 Sign-Off**.
+- **Implementer / Reviewer:** **Spark** + **Fresh Gemini Neon High Security Reviewer** + **E6 Sign-Off**.
 
 ---
 
@@ -740,13 +754,13 @@ Phase 4 — v1.2 Pi Rollout & Optional Escalations:
 
 ## 10. Open Owner Decisions, Safe Defaults & Do-Nothing Outcome
 
-### 10.1 Owner-Only Gates (No Safe Default — Require Explicit Owner Action)
+### 10.1 Owner Gates (Recorded Status as of 2026-12-25)
 
-| # | Owner Gate | Options | What Happens If Yiyang Does Nothing |
+| # | Owner Gate | Status | Notes |
 |---|---|---|---|
-| **G-1** | **Standing build approval for `juju-vm`** | Grant standing build/dev approval naming `juju-vm` (replacing retired `juju-wsl`) | Design is complete and frozen; **no implementation code, commits, or builds start**. |
-| **G-2** | **Privileged Ansible Rootless Docker setup on `juju-vm` (`play-01-host-prereqs.yml`)** | Approve running privileged play installing `docker-ce-rootless-extras` + `uidmap` + `slirp4netns` + subuid/subgid + cgroup delegation + linger for `muse` | Phase 0 synthetic (`uv` venv) and Phase 1 Go control plane complete; **Phase 2 production container cutover (`U2.1`/`U2.7`) pauses at gate**. |
-| **G-3** | **Private 7-receipt staging, retention & erasure (`Q-03`)** | Approve staging receipts into Rootless Docker container AFTER `U2.7` passes, with retention/erasure policy (recommended: explicit `artifact_manage(delete)` after validation; 1h TTL previews/overlays) | Pipeline validates on synthetic corpus (`N>=50`/class) only; **private 7-receipt blind validation does not run**. |
+| **G-1** | **Standing build approval for `juju-vm`** | **APPROVED** | Autonomous build/test/sign on `juju-vm` until revoked (*"Approve all complete all items autonomously"*). |
+| **G-2** | **Privileged Ansible Rootless Docker setup on `juju-vm` (`play-01-host-prereqs.yml`)** | **APPROVED** | Execute with `--check --diff` first and rollback recorded when Phase 2 (`U2.1`/`U2.7`) requires it. |
+| **G-3** | **Private 7-receipt staging, retention & erasure (`Q-03`)** | **APPROVED IN ADVANCE (EXECUTION GATED)** | Strictly forbidden in Phase 0 `uv` venv; eligible ONLY inside Rootless Docker AFTER `U2.7` Part 1 + Part 2 live-VM gate pass. |
 
 ### 10.2 E6-Decided Defaults (Owner-Overridable; Safe If Yiyang Does Nothing)
 
@@ -805,10 +819,18 @@ Phase 4 — v1.2 Pi Rollout & Optional Escalations:
 - **E6 design turn v1 (2026-12-25, Gemini Neon XHigh via `agy-bridge`):** runtime ~11m48s; 52 tool calls; input 213,986, output 72,072, cached read 2,279,496, thought 25,967, total 2,565,554 tokens. Post-v1 Gemini weekly `97%` remaining, five-hour `91%` remaining; agy Claude/GPT unchanged (`5%` / `100%`).
 - **E6 adjudication & v2 turn (2026-12-25, Gemini Neon XHigh via `agy-bridge`):** runtime ~9m05s; 20 tool calls; input 305,684, output 73,056, cached read 2,508,478, thought 20,893, total 2,887,218 tokens. Gemini weekly `97% → 95%` remaining, five-hour `91% → 84%` remaining; agy Claude/GPT unchanged (`5%` weekly / `100%` five-hour).
 
+- **E6 gate adjudication turn v2.1 (2026-12-25, Gemini Neon via `agy-bridge`):** Pre-turn coordinator preflight Gemini weekly `69%` remaining (reset 2026-12-27T03:51:46Z), five-hour `78%` remaining; agy Claude/GPT weekly `5%` remaining (not used). *[Coordinator placeholder: fill exact token usage, runtime, and post-turn delta from bridge reply JSON.]*
+
 ---
 
 ## 14. Changelog
 
+- **v2.1 (2026-12-25 HKT):** E6 gate adjudication (Decisions A–F in `docs/document-processing-e6-adjudication.md` §4) on baseline `a549196`:
+  1. **U0.3 (`fcebfac`/`22b0dab`):** `FREEZE WITH CONDITIONS` (`C-A1` full bundled JSON Schema + `ValidateWorkerArgs` gate; `C-A2` audit/error non-leak of whitelisted form-field maps), plus `internal/server` `umask 0002` test-dir chmod hygiene in `U1.3`.
+  2. **U0.4 (`5590ee1`, FAIL 673/675):** Partial gate blocking ONLY `U2.3`/`U2.4` engine-default lock-in; provisional defaults expire before `U2.3`/`U2.4`; inserted named unit **`U2.0` (`U2.0a` ∥ `U1.3`/`U1.4`, `U2.0b` one-shot inside `U2.1` container → E6 lock in `Plan v3`)**.
+  3. **`U1.3` → `U1.4`:** Authorized sequentially (`U1.3` Neon High integrating merged `internal/docstore`; `U1.4` rebalanced to Spark against live `U1.3` endpoints).
+  4. **Models (Decision F):** Pin DocAligner (`lcnet100`/`fastvit_t8`), RapidOCR `ppocrv6-small` + `ppocrv4-cls`, Debian bookworm Tesseract (`U2.1`), host/CI-only veraPDF (waive worker JVM); defer DocQuadNet-256 & UVDoc to v1.1/post-`U2.7`; reject GC-Net; exclude amber `rapidocr-dicts-fonts`.
+  5. **Rollout & Quota:** Made live `juju-vm` production rollout + restart/rollback verification explicit Part 2 of `U2.7`/`U3.5` (per *"Roll out on VM too remember"*), updated Owner Gates G-1..G-3 to approved status, and switched `U2.7`/`U3.5` independent security review from 5%-remaining agy Claude/GPT to fresh Gemini Neon High + E6.
 - **v2 (2026-12-25 HKT):** Adjudicated all 46 findings (`B-01`..`B-10`, `M-01`..`M-24`, `m-01`..`m-06`, `Q-01`..`Q-06`) from Spark design review (`docs/document-processing-design-review.md`; full record in `docs/document-processing-e6-adjudication.md`). Major architectural upgrades:
   1. Added authenticated streaming binary transfer route `/docstore/v1/artifacts` + resumable `/docstore/v1/uploads` and `deploy/client.py upload`/`download` (`B-01`).
   2. Split `deployment_profile` vs `document_access` (fail-closed `off`), matched against `*server.Caller` via `Caller.Allowed()`, added `Mcp-Session-Id → principal` binding middleware, and documented honest host-tool authority (`B-02`, `M-24`).
