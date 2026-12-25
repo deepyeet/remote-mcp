@@ -937,5 +937,442 @@ class TestInstallerPrev(unittest.TestCase):
                 old_connector)
 
 
+class TestReserveComposition(DaemonBase):
+    """M1: reserve lane survives batch + long + short composition."""
+
+    def _handler(self):
+        def handler(shared, lane, name, arguments):
+            if name in ("read", "wait_for"):
+                shared.gate(name).wait(10)
+            return {"content": [],
+                    "structuredContent": {"name": name, "lane": lane}}
+        return handler
+
+    def _stop(self, shared, thread):
+        shared.release_all()
+        client.daemon_request({"command": "stop"}, timeout=5)
+        thread.join(10)
+        self.assertFalse(thread.is_alive())
+
+    def test_parallel_batch_plus_wait_leaves_reserve(self):
+        # B2/B2b shape, both orders, 9-call and 8-call batches.
+        for count in (9, 8):
+            shared = Shared(handler=self._handler())
+            shared, stubs, thread = self.start_daemon(shared, lanes=4)
+            calls = [{"name": "read",
+                      "arguments": {"paths": ["."], "marker": i}}
+                     for i in range(count)]
+            batch_box, batch_thread = self.call_async(
+                {"command": "batch", "calls": calls})
+            # Primary + 2 extra workers, all counted long; the
+            # fourth lane stays free as the reserve.
+            self.assertTrue(shared.wait_calls(3))
+            time.sleep(0.3)
+            self.assertEqual(len(shared.calls), 3)
+            wait_box, wait_thread = self.call_async(
+                {"name": "wait_for",
+                 "arguments": {"timeout_ms": 60000}})
+            time.sleep(0.4)
+            # wait_for queues on the long cap instead of taking
+            # the reserve lane.
+            self.assertNotIn("wait_for", shared.call_names())
+            status = client.daemon_request(
+                {"command": "status"}, timeout=5)
+            self.assertEqual(status["lanes"]["busy"], 3)
+            self.assertEqual(status["lanes"]["long_busy"], 3)
+            started = time.monotonic()
+            reply = client.daemon_request(
+                {"name": "device_info", "arguments": {}}, timeout=5)
+            self.assertLess(time.monotonic() - started, 2)
+            self.assertIn("result", reply)
+            # Pre-create the wait_for gate: its handler has not
+            # started yet, so release_all would not see it.
+            shared.gate("wait_for")
+            shared.release_all()
+            batch_thread.join(10)
+            wait_thread.join(10)
+            self.assertFalse(batch_thread.is_alive())
+            self.assertFalse(wait_thread.is_alive())
+            self.assertEqual(len(batch_box["reply"]["results"]),
+                             count)
+            self.assertIn("result", wait_box["reply"])
+            self._stop(shared, thread)
+
+    def test_wait_first_then_parallel_batch_leaves_reserve(self):
+        shared = Shared(handler=self._handler())
+        shared, stubs, thread = self.start_daemon(shared, lanes=4)
+        wait_box, wait_thread = self.call_async(
+            {"name": "wait_for", "arguments": {"timeout_ms": 60000}})
+        self.assertTrue(shared.wait_calls(1))
+        calls = [{"name": "read",
+                  "arguments": {"paths": ["."], "marker": i}}
+                 for i in range(8)]
+        batch_box, batch_thread = self.call_async(
+            {"command": "batch", "calls": calls})
+        # wait (long) + batch primary + 1 extra = long cap 3;
+        # a second extra would fill the reserve, so only 2 reads
+        # start.
+        self.assertTrue(shared.wait_calls(3))
+        time.sleep(0.3)
+        self.assertEqual(shared.call_names().count("read"), 2)
+        status = client.daemon_request({"command": "status"},
+                                       timeout=5)
+        self.assertEqual(status["lanes"]["busy"], 3)
+        self.assertEqual(status["lanes"]["long_busy"], 3)
+        reply = client.daemon_request(
+            {"name": "device_info", "arguments": {}}, timeout=5)
+        self.assertIn("result", reply)
+        shared.release_all()
+        batch_thread.join(10)
+        wait_thread.join(10)
+        self.assertEqual(len(batch_box["reply"]["results"]), 8)
+        self.assertIn("result", wait_box["reply"])
+        self._stop(shared, thread)
+
+    def test_payload_lease_is_long(self):
+        reads = [{"name": "read", "arguments": {}}] * 8
+        self.assertFalse(client.is_long(
+            {"command": "batch", "calls": reads}))
+        self.assertTrue(client.payload_lease_is_long(
+            {"command": "batch", "calls": reads}))
+        self.assertFalse(client.payload_lease_is_long(
+            {"command": "batch", "calls": reads,
+             "fail_fast": True}))
+        self.assertFalse(client.payload_lease_is_long(
+            {"command": "batch",
+             "calls": [{"name": "read"}, {"name": "exec_command"}]}))
+        self.assertFalse(client.payload_lease_is_long(
+            {"command": "batch", "calls": [{"nope": 1}, None]}))
+        self.assertTrue(client.payload_lease_is_long(
+            {"name": "wait_for", "arguments": {}}))
+
+
+class TestLanePoolReserve(unittest.TestCase):
+    """M1: usable-lane reserve counting and waiter fairness."""
+
+    def make_pool(self, size=4, ready=(), cold=(), busy=()):
+        shared = Shared()
+        stubs = []
+
+        def factory():
+            stub = LaneStub(len(stubs), shared)
+            stubs.append(stub)
+            return stub
+
+        pool = client.LanePool(factory, size)
+        for lane in pool._lanes:
+            lane.ready = lane.index in ready
+            if lane.index in cold:
+                lane.cold_until = time.monotonic() + 60
+            lane.busy = lane.index in busy
+        return pool
+
+    def test_cold_lane_is_not_the_reserve(self):
+        # B3 shape: two ready idle lanes, one cold init-failed,
+        # one busy. First extra takes a ready lane; the second
+        # must not take the last ready lane leaving only the
+        # cold lane as "reserve".
+        pool = self.make_pool(ready={0, 1}, cold={2}, busy={3})
+        extra = pool.try_lease_extra()
+        self.assertIsNotNone(extra)
+        self.assertIn(extra.index, (0, 1))
+        self.assertIsNone(pool.try_lease_extra())
+        free_ready = [lane for lane in pool._lanes
+                      if lane.ready and not lane.busy]
+        self.assertEqual(len(free_ready), 1)
+        pool.release(extra)
+
+    def test_keepalive_never_takes_last_ready_lane(self):
+        # B4 shape: one ready idle lane plus cold lanes; the
+        # ready-only keepalive lease must leave it for short
+        # calls.
+        pool = self.make_pool(ready={0}, cold={1, 2}, busy={3})
+        self.assertIsNone(pool.try_lease_extra(
+            leave_one_free=True, ready_only=True))
+        self.assertFalse(pool._lanes[0].busy)
+        # With two ready idle lanes it may take one.
+        pool = self.make_pool(ready={0, 1}, cold={2}, busy={3})
+        lane = pool.try_lease_extra(leave_one_free=True,
+                                    ready_only=True)
+        self.assertIsNotNone(lane)
+        pool.release(lane)
+
+    def test_long_lease_yields_last_lane_to_short_waiter(self):
+        # Deterministic guard check (B6): with a short waiter
+        # queued, a long pick must not take the last usable lane.
+        pool = self.make_pool(size=2, ready={0, 1}, busy={1})
+        pool._short_waiters = 1
+        with pool._cond:
+            self.assertIsNone(pool._pick_locked(True))
+            lane = pool._pick_locked(False)
+        self.assertEqual(lane.index, 0)
+        pool.release(lane)
+        pool._short_waiters = 0
+
+        # Behavioural shape: both lanes busy, short waiter queued,
+        # a lane frees and a long lease arrives; the short waiter
+        # gets the lane and the long lease waits for the next.
+        pool = self.make_pool(size=2, ready={0, 1})
+        first = pool.lease(False)
+        second = pool.lease(False)
+        boxes = {}
+
+        def lease_into(key, long):
+            try:
+                boxes[key] = pool.lease(long)
+            except Exception as error:  # surfaced by assertions
+                boxes[key] = error
+
+        short_thread = threading.Thread(
+            target=lease_into, args=("short", False), daemon=True)
+        short_thread.start()
+        deadline = time.time() + 5
+        while pool._short_waiters < 1 and time.time() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(pool._short_waiters, 1)
+        pool.release(first)
+        long_thread = threading.Thread(
+            target=lease_into, args=("long", True), daemon=True)
+        long_thread.start()
+        short_thread.join(5)
+        self.assertFalse(short_thread.is_alive())
+        self.assertEqual(boxes["short"].index, first.index)
+        time.sleep(0.3)
+        self.assertNotIn("long", boxes)
+        pool.release(boxes["short"])
+        long_thread.join(5)
+        self.assertFalse(long_thread.is_alive())
+        self.assertEqual(boxes["long"].index, first.index)
+        pool.release(boxes["long"])
+        pool.release(second)
+
+
+class TestDeadlineBudget(PoolBase):
+    """M2/M3: shared send deadline, connect deadline, stale
+    session cleared before re-initialize."""
+
+    def trickle_peer(self, conn):
+        stop = threading.Event()
+
+        def trickle():
+            while not stop.is_set():
+                try:
+                    conn._peer.sendall(b"x")
+                except OSError:
+                    return
+                stop.wait(0.05)
+
+        thread = threading.Thread(target=trickle, daemon=True)
+        thread.start()
+        self.addCleanup(stop.set)
+        return stop, thread
+
+    def test_pooled_connect_trickle_hits_deadline(self):
+        # E2 shape: CONNECT response trickles inside every
+        # per-recv timeout; the watchdog armed before connect
+        # ends it at the deadline and no urllib fallback is sent
+        # after the budget expired.
+        conn = FakeConn([])
+
+        def connect():
+            while True:
+                if not conn.sock.recv(1):
+                    raise ConnectionResetError("shutdown")
+
+        conn.connect = connect
+        stop, thread = self.trickle_peer(conn)
+        c = self.pooled_client([conn])
+        c.opener = FakeOpener([json_result(1, {"ran": True})])
+        try:
+            started = time.monotonic()
+            with self.assertRaises(client.McpError):
+                c.send("tools/call",
+                       {"name": "exec_command",
+                        "arguments": {"cmd": "true"}},
+                       timeout=0.3)
+            elapsed = time.monotonic() - started
+        finally:
+            stop.set()
+            thread.join(5)
+        self.assertGreaterEqual(elapsed, 0.25)
+        self.assertLess(elapsed, 1.0)
+        self.assertEqual(c.opener.calls, [])  # nothing sent late
+
+    def test_retry_shares_send_budget(self):
+        # E8 shape: safe call trickles to its pooled deadline;
+        # the urllib retry gets only the remaining budget, not a
+        # fresh full timeout.
+        conn = FakeConn([])
+
+        def getresponse():
+            while True:
+                if not conn.sock.recv(1):
+                    raise ConnectionResetError("shutdown")
+
+        conn.getresponse = getresponse
+        stop, thread = self.trickle_peer(conn)
+        c = self.pooled_client([conn])
+        timeouts = []
+
+        class SlowOpener:
+            def open(self, request, timeout=None):
+                timeouts.append(timeout)
+                time.sleep(timeout or 0)
+                raise TimeoutError("slow")
+
+        c.opener = SlowOpener()
+        try:
+            started = time.monotonic()
+            with self.assertRaises(client.McpError):
+                c.send("tools/call",
+                       {"name": "read",
+                        "arguments": {"paths": ["."]}},
+                       timeout=0.3)
+            elapsed = time.monotonic() - started
+        finally:
+            stop.set()
+            thread.join(5)
+        self.assertLess(elapsed, 0.55)
+        self.assertTrue(all(t < 0.15 for t in timeouts))
+
+    def test_urllib_retry_shares_send_budget(self):
+        c = client.Client(CONFIG, keepalive=False)
+        timeouts = []
+
+        class FlakyOpener:
+            def open(self, request, timeout=None):
+                timeouts.append(timeout)
+                if len(timeouts) == 1:
+                    time.sleep(0.2)
+                    raise ConnectionResetError("reset")
+                return json_result(2, {"via": "retry"})
+
+        c.opener = FlakyOpener()
+        started = time.monotonic()
+        result = c.send("tools/call",
+                        {"name": "device_info", "arguments": {}},
+                        timeout=0.3)
+        elapsed = time.monotonic() - started
+        self.assertEqual(result, {"via": "retry"})
+        self.assertLess(elapsed, 0.45)
+        self.assertEqual(len(timeouts), 2)
+        self.assertLess(timeouts[1], 0.15)
+        self.assertGreater(timeouts[1], 0)
+
+    def test_initialize_leg_shares_budget(self):
+        # E9 shape: pooled initialize fails after consuming most
+        # of the leg cap; its urllib retry gets the remainder.
+        # The notification leg is a separate send with its own
+        # cap, so it still gets the full leg timeout.
+        conn = FakeConn([])
+
+        def request(method, path, body=None, headers=None):
+            time.sleep(0.2)
+            raise ConnectionResetError("reset")
+
+        conn.request = request
+        c = self.pooled_client([conn])
+        c.opener = FakeOpener([
+            json_result(2, {"protocolVersion": "2025-11-25",
+                            "capabilities": {"tools": {}}},
+                        session="s2"),
+            FakeResponse(202, b""),
+        ])
+        c.initialize(timeout=0.3)
+        self.assertEqual(c.session, "s2")
+        timeouts = [timeout for _req, timeout in c.opener.calls]
+        self.assertEqual(len(timeouts), 2)
+        self.assertLess(timeouts[0], 0.15)
+        self.assertGreater(timeouts[1], 0.2)
+
+    def test_urllib_sse_trickle_hits_deadline(self):
+        # E3 shape: SSE comments trickle inside every per-recv
+        # timeout on the urllib path; the body-read watchdog ends
+        # the call at the overall deadline.
+        sock, peer = socket.socketpair()
+        self.addCleanup(sock.close)
+        self.addCleanup(peer.close)
+        stop = threading.Event()
+
+        def trickle():
+            while not stop.is_set():
+                try:
+                    peer.sendall(b": x\n")
+                except OSError:
+                    return
+                stop.wait(0.05)
+
+        thread = threading.Thread(target=trickle, daemon=True)
+        thread.start()
+        self.addCleanup(stop.set)
+
+        class Obj:
+            pass
+
+        class TrickleResponse:
+            status = 200
+            headers = make_headers(
+                {"Content-Type": "text/event-stream"})
+            fp = Obj()
+
+            def readline(self):
+                while True:
+                    if not sock.recv(1):
+                        raise ConnectionResetError("shutdown")
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        TrickleResponse.fp.raw = Obj()
+        TrickleResponse.fp.raw._sock = sock
+        c = client.Client(CONFIG, keepalive=False)
+        c.opener = FakeOpener([TrickleResponse()])
+        try:
+            started = time.monotonic()
+            with self.assertRaises(client.McpError):
+                c.send("tools/call",
+                       {"name": "read",
+                        "arguments": {"paths": ["."]}},
+                       timeout=0.3)
+            elapsed = time.monotonic() - started
+        finally:
+            stop.set()
+            thread.join(5)
+        self.assertGreaterEqual(elapsed, 0.25)
+        self.assertLess(elapsed, 1.0)
+        self.assertEqual(len(c.opener.calls), 1)  # no late retry
+
+    def test_reinitialize_clears_stale_session(self):
+        # F6 shape: initialize adopts s2, notification leg fails,
+        # the next initialize must send no session header.
+        c = client.Client(CONFIG, keepalive=False)
+        c.session = "s1"
+        c.opener = FakeOpener([
+            json_result(1, {"protocolVersion": "2025-11-25",
+                            "capabilities": {"tools": {}}},
+                        session="s2"),
+            FakeResponse(500, b""),
+            json_result(3, {"protocolVersion": "2025-11-25",
+                            "capabilities": {"tools": {}}},
+                        session="s3"),
+            FakeResponse(202, b""),
+        ])
+        with self.assertRaises(client.McpError):
+            c.initialize(timeout=5)
+        self.assertEqual(c.session, "s2")  # adopted, then failed
+        c.initialize(timeout=5)
+        self.assertEqual(c.session, "s3")
+        requests = [req for req, _timeout in c.opener.calls]
+        self.assertIsNone(
+            requests[0].get_header("Mcp-session-id"))
+        self.assertEqual(
+            requests[1].get_header("Mcp-session-id"), "s2")
+        self.assertIsNone(
+            requests[2].get_header("Mcp-session-id"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
