@@ -31,6 +31,15 @@ class CliError(Exception):
     """User-facing error; main prints it and exits 2."""
 
 
+class ToolError(Exception):
+    """Remote tool returned isError; main prints it and exits 1."""
+
+    def __init__(self, text, sc=None):
+        super().__init__(text)
+        self.text = text
+        self.sc = sc or {}
+
+
 @dataclass
 class Target:
     host: str
