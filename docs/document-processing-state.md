@@ -4,7 +4,7 @@ Last updated: 2026-12-25 CST, after owner approved all gates and autonomous comp
 
 ## Current step
 
-Execution in progress on juju-vm. Docs baseline `10d15a7`, VM-rollout clarification `a7bb178`. U0.1 implemented, independently reviewed, fixed, merged to main as `905c501` + merge `c048b68` (50 ledger tests passed). U0.2 implemented at `14dae50`; Neon High review found 5 blocking/4 major, fix loop running. U0.3 implemented by Neon High at `a49db60`; Spark review found 6 blocking schema gaps, fix delta running, E6 schema freeze still required before U1.3/Phase 2. Gemini quota after U0.3/U0.2 review: weekly 90-91% remaining, five-hour 67-69% remaining; agy Claude/GPT preserved at 5% weekly. VM-first: edit remote files only through `~/workspace/bin/vm` low-token CLI, never local mirror. Final acceptance includes live juju-vm v1.0/v1.1 rollout plus Pi v1.2.
+Execution in progress on juju-vm. U0.1 merged (`905c501`, merge `c048b68`, cls provenance corrected `f7c0f4f`). U0.2 merged (`7aefd79`, merge `231b8d1`, 38 tests, 1350 fixtures). U0.4 merged (`194ae36`, merge `5590ee1`): synthetic gate FAIL as scored 673/675, defaults provisional expiring before U2.3/U2.4, fresh held-out amendment required, spent test split must not be rescored. U0.3 Neon High fix round 3 running after Spark DO-NOT-FREEZE at `346d640` (size parity, state payload validation, hash/preview binding, worker scan); E6 schema freeze required before U1.3/Phase 2. VM-first: edit remote files only through `~/workspace/bin/vm` full-path low-token CLI, never local mirror. Final acceptance includes live juju-vm v1.0/v1.1 rollout plus Pi v1.2.
 
 ## Owner approvals and scope (Owner-Only Gates)
 
