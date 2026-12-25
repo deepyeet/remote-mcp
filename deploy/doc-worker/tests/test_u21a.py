@@ -614,6 +614,14 @@ def test_image_content_gate_pass_and_failures(tmp_path):
     assert any("forbidden" in p for p in _verify(root))
     verapdf.unlink()
 
+    # Allowlisted exact path with wrong hash fails (U2.1b).
+    allowed = next(iter(verify_image._ALLOWED_EXACT))
+    drift = root / allowed
+    drift.parent.mkdir(parents=True, exist_ok=True)
+    drift.write_bytes(b"drift")
+    assert any("hash drift" in p for p in _verify(root))
+    drift.unlink()
+
     # Ghostscript presence must match the build arg.
     assert any("ghostscript" in p for p in _verify(root, expect_ghostscript=True))
     (root / "usr/bin/gs").write_text("#!/bin/sh\n")

@@ -53,6 +53,25 @@ _FORBIDDEN_NAME_PARTS = (
     "openjdk",
 )
 
+# Exact path+hash exceptions inside allowed packages (U2.1b, found
+# on the first real build). These are not the excluded artifacts:
+# pikepdf ships PDF/A rule data named after veraPDF and OCRmyPDF
+# ships a veraPDF wrapper module; neither is the veraPDF runtime
+# (host/CI-only waiver), and no JVM ships. OCRmyPDF also bundles
+# two fonts for its text layer (Occulta, NotoSans-Regular); the
+# Decision F exclusion targets RapidOCR dict/font files. Any other
+# dict/font or forbidden-name file, or a hash drift here, fails.
+_ALLOWED_EXACT = {
+    "opt/remote-mcp/.venv/lib/python3.12/site-packages/pikepdf/pdfa/data/verapdf_rules.json":
+        "ea54900fe991a93bb1363dc14c27e7f8938fbacfabc86dadf6c5977996506772",
+    "opt/remote-mcp/.venv/lib/python3.12/site-packages/ocrmypdf/_exec/verapdf.py":
+        "55466570e9a089cf864cfd7c78ed550243e654af90c6786378fc8d5da6cd653c",
+    "opt/remote-mcp/.venv/lib/python3.12/site-packages/ocrmypdf/data/Occulta.ttf":
+        "f0a57abcf96ba8ace19281c3b6699e4f0602847410bf95f87abff7aebac219b6",
+    "opt/remote-mcp/.venv/lib/python3.12/site-packages/ocrmypdf/data/NotoSans-Regular.ttf":
+        "2ec33f84606cbaa0a1a944488e14f97faf2f6a25ecdd8354f5358f06da13c7d9",
+}
+
 
 def _sha256(path: Path) -> str:
     h = hashlib.sha256()
@@ -133,6 +152,10 @@ def verify(
                 continue
             seen.add(path)
             rel = str(path.relative_to(root))
+            if rel in _ALLOWED_EXACT:
+                if _sha256(path) != _ALLOWED_EXACT[rel]:
+                    problems.append(f"allowlisted file hash drift: {rel}")
+                continue
             if path.suffix.lower() in _DICT_FONT_SUFFIXES:
                 problems.append(f"standalone dict/font file ships: {rel}")
             lowered = path.name.lower()
