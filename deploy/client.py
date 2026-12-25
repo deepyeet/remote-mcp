@@ -90,8 +90,9 @@ TOOL_TIMEOUTS = {
     "code_search": 45,      # 20s index build budget + margin, floor 45
     "http_probe": 45,       # 30s timeout_ms cap + 15, floor 45
 }
-# Daemon layer: a caller may queue behind one in-flight long call
-# (execution is serialized on the session), so its wait budget is the
+# Daemon layer: a caller may queue behind in-flight calls when
+# every lane is busy (or the long-lane cap is reached), so its
+# wait budget is the
 # tool timeout plus a queue allowance covering one max-length call
 # (165s docker_control < 180s). A queued request that has waited
 # longer than the allowance, whose caller has disconnected, or that
@@ -133,11 +134,40 @@ DAEMON_REPLY_TIMEOUT = 30
 # Status handshake: ensure_daemon only trusts a daemon reporting
 # this version; a mismatched (older/newer) daemon is stopped and
 # replaced instead of being sent payloads it may not understand.
-DAEMON_PROTOCOL_VERSION = 2
+DAEMON_PROTOCOL_VERSION = 3
 # Methods safe to retry on a fresh connection after a transport
-# failure that may have delivered the request. tools/call is never
-# in this set: a mutating call that may have run is outcome-unknown.
+# failure that may have delivered the request. A tools/call is
+# retryable only when its tool is in PARALLEL_SAFE_TOOLS below;
+# every other call that may have run is outcome-unknown.
 SAFE_RETRY_METHODS = frozenset({"ping", "initialize", "tools/list"})
+# Daemon lanes (U1B): up to LANES independent MCP sessions, one
+# leased per request, so a long call no longer blocks short calls.
+# MCP_LANES is read once when the daemon starts, clamped 1..8 (the
+# server allows 32 concurrent calls in total); MCP_LANES=1
+# reproduces the serialized U1A behaviour. At most LANES-1 lanes
+# may run long work, so a short call always has somewhere to go.
+LANES = 4
+LONG_CALL_SECONDS = 10
+# Tools safe to run in parallel in one batch and to retry after a
+# lost reply: read-only with no side effects. Deliberately absent
+# although read-only: http_probe (a GET can have side effects),
+# view_image and wait_for. A Go consistency test requires every
+# entry to be ReadOnly in the server Tools() table.
+PARALLEL_SAFE_TOOLS = frozenset({
+    "read", "read_multiple_files", "tail_file", "file_info",
+    "directory_tree", "search", "code_search",
+    "git_status", "git_diff", "git_log", "git_show", "git_blame",
+    "device_info", "host_overview", "gpu_status", "list_processes",
+    "unit_status", "unit_logs", "journal_search",
+    "docker_ps", "docker_logs", "docker_stats", "docker_inspect"})
+# A pooled socket idle longer than this is not reused for a tool
+# outside PARALLEL_SAFE_TOOLS: a stale-socket failure after send
+# would surface as a false outcome-unknown for a mutation that
+# never ran. Safe tools keep the wider POOL_IDLE_EVICT_SECONDS.
+POOL_MUTATING_MAX_IDLE_SECONDS = 5
+# A lane whose initialize fails stays cold this long before the
+# daemon retries it; requests are served from another lane.
+LANE_INIT_RETRY_SECONDS = 30
 
 
 def _bounded_number(value, default, lo, hi):
@@ -201,12 +231,25 @@ class McpError(RuntimeError):
         self.http_status = http_status
 
 
+_SURROGATE_LOCK = threading.Lock()
+_surrogate_fn = None
+
+
 def _add_surrogate(request, provider, host):
     # Imported lazily: only present on the Muse VM, so offline
-    # tests run anywhere (R2).
-    sys.path.insert(0, "/opt/muse/skills/custom-connector-setup/bin")
-    from dynamic_credentials import add_surrogate_to_request
-    add_surrogate_to_request(request, provider, allowed_hosts=[host])
+    # tests run anywhere (R2). Third-party code of unknown thread
+    # safety, and lanes call it concurrently: load it once (path
+    # inserted once, not per request) and call it under a module
+    # lock.
+    global _surrogate_fn
+    with _SURROGATE_LOCK:
+        if _surrogate_fn is None:
+            path = "/opt/muse/skills/custom-connector-setup/bin"
+            if path not in sys.path:
+                sys.path.insert(0, path)
+            from dynamic_credentials import add_surrogate_to_request
+            _surrogate_fn = add_surrogate_to_request
+        _surrogate_fn(request, provider, allowed_hosts=[host])
 
 
 def connector_config_path():
@@ -285,10 +328,21 @@ class _AfterSendError(Exception):
     delivery is unknown."""
 
 
+def _connection_lost(error):
+    """True for a connection dropped under a request (reset, broken
+    pipe, remote disconnect, truncated body), as opposed to a
+    timeout or a refusal before anything was sent."""
+    reason = getattr(error, "reason", error)
+    return isinstance(reason, (
+        ConnectionResetError, BrokenPipeError,
+        http.client.RemoteDisconnected, http.client.IncompleteRead))
+
+
 class Client:
-    """One MCP session. Not thread-safe by itself: the daemon
-    serializes every call on its lock (status/stop bypass it), and
-    direct use is single-threaded. Keep-alive pooling is opt-in
+    """One MCP session, i.e. one daemon lane. Not thread-safe by
+    itself: the daemon leases a lane to exactly one request at a
+    time (status/stop bypass lanes), and direct use is
+    single-threaded. Keep-alive pooling is opt-in
     (MCP_KEEPALIVE=1) until the :3130 probe passes on the Muse VM;
     the urllib path remains the default and the fallback."""
 
@@ -330,7 +384,7 @@ class Client:
             except Exception:
                 pass
 
-    def _new_pool_conn(self, timeout):
+    def _new_pool_conn(self, timeout, on_conn=None):
         if self._pool_conn_factory is not None:
             conn = self._pool_conn_factory()
         else:
@@ -338,6 +392,12 @@ class Client:
                 self.proxy_host, self.proxy_port,
                 timeout=min(timeout, POOL_CONNECT_TIMEOUT),
                 context=ssl.create_default_context())
+        # Hand the connection to the deadline watchdog before
+        # connect(): a trickling CONNECT/TLS handshake must be
+        # shut down at the send deadline, not merely bounded by
+        # per-recv socket timeouts a trickle can reset (M2).
+        if on_conn is not None:
+            on_conn(conn)
         # CONNECT tunnel to the origin; surrogate material is added
         # only to the tunneled request below, never to CONNECT, so
         # the proxy never sees it. TLS SNI/verification use the
@@ -375,31 +435,144 @@ class Client:
         # either way this connection must not be reused.
         return True
 
-    def _acquire_pool_conn(self, timeout):
+    def _acquire_pool_conn(self, timeout, max_idle=None,
+                           on_conn=None):
+        if max_idle is None:
+            max_idle = POOL_IDLE_EVICT_SECONDS
         conn = self._pool_conn
         if conn is not None:
             idle = time.monotonic() - self._pool_last_used
-            if idle > POOL_IDLE_EVICT_SECONDS or self._peer_closed(conn):
+            if idle > max_idle or self._peer_closed(conn):
                 self._close_pool()
                 conn = None
         if conn is not None:
+            if on_conn is not None:
+                on_conn(conn)
             return conn, True
-        conn = self._new_pool_conn(timeout)
+        conn = self._new_pool_conn(timeout, on_conn=on_conn)
         self._pool_conn = conn
         return conn, False
 
-    def _send_pooled(self, method, encoded, headers, request_id,
-                     notification, timeout):
-        # Overall monotonic deadline for request+response: the tool
-        # timeout is a budget, not a per-recv idle allowance that a
-        # trickling stream could extend indefinitely (M2).
-        deadline = time.monotonic() + timeout
-        conn, reused = self._acquire_pool_conn(timeout)
-        if getattr(conn, "sock", None) is not None:
+    @staticmethod
+    def _shutdown_conn(conn):
+        sock = getattr(conn, "sock", None)
+        if sock is not None:
             try:
-                conn.sock.settimeout(timeout)
+                sock.shutdown(socket.SHUT_RDWR)
             except OSError:
                 pass
+
+    @staticmethod
+    def _start_deadline_watchdog(deadline, get_sock):
+        """Shut the socket down at `deadline`; return a done Event
+        the caller sets when the operation finishes.
+
+        Polls get_sock() after the deadline because the socket may
+        not exist yet when the watchdog is armed (pooled connect
+        creates it inside connect()). A per-recv timeout alone
+        cannot bound a trickle: each byte inside the timeout
+        resets it. Shutdown is what ends the blocked recv."""
+        done = threading.Event()
+
+        def watch():
+            if done.wait(max(0.0, deadline - time.monotonic())):
+                return
+            while not done.is_set():
+                try:
+                    sock = get_sock()
+                except Exception:
+                    sock = None
+                if sock is not None:
+                    try:
+                        sock.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                done.wait(0.02)
+
+        thread = threading.Thread(target=watch, daemon=True)
+        thread.start()
+        return done
+
+    @staticmethod
+    def _response_sock(response):
+        """Best-effort socket under a urllib/http.client response
+        (addinfourl -> HTTPResponse.fp -> BufferedReader.raw ->
+        SocketIO._sock), or None for fakes. Used only to enforce
+        the overall deadline on the response-body read; the
+        urllib connect/header phase exposes no socket handle, so
+        a trickle there remains bounded only by the per-recv
+        timeout (known residual, recorded in STATE)."""
+        seen = set()
+        queue = [response]
+        while queue:
+            obj = queue.pop(0)
+            if obj is None or id(obj) in seen:
+                continue
+            seen.add(id(obj))
+            for attr in ("_sock", "sock"):
+                sock = getattr(obj, attr, None)
+                if sock is not None and hasattr(sock, "shutdown"):
+                    return sock
+            for attr in ("fp", "raw", "_fp"):
+                child = getattr(obj, attr, None)
+                if child is not None:
+                    queue.append(child)
+        return None
+
+    def _send_pooled(self, method, encoded, headers, request_id,
+                     notification, timeout, tool=None,
+                     deadline=None):
+        # Overall monotonic deadline for connect+request+response:
+        # the tool timeout is a budget, not a per-recv idle
+        # allowance that a trickling stream could extend
+        # indefinitely (M2). send() computes one deadline shared
+        # by the pooled attempt and any retry; the watchdog is
+        # armed before connect so a trickling CONNECT/TLS phase
+        # ends at the same deadline as headers/body/stream.
+        if deadline is None:
+            deadline = time.monotonic() + timeout
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise _PreSendError("pooled send deadline exceeded")
+        # Reuse a pooled socket for a tool outside
+        # PARALLEL_SAFE_TOOLS only while it is freshly idle;
+        # otherwise connect fresh, so a silently dropped idle
+        # socket cannot turn a never-run mutation into a false
+        # outcome-unknown.
+        max_idle = (POOL_IDLE_EVICT_SECONDS
+                    if tool is None or tool in PARALLEL_SAFE_TOOLS
+                    else POOL_MUTATING_MAX_IDLE_SECONDS)
+        holder = {}
+        done = self._start_deadline_watchdog(
+            deadline,
+            lambda: getattr(holder.get("conn"), "sock", None))
+        try:
+            conn, reused = self._acquire_pool_conn(
+                remaining, max_idle,
+                on_conn=lambda c: holder.__setitem__("conn", c))
+            if time.monotonic() >= deadline:
+                # Connect consumed the whole budget; nothing was
+                # written, so this is pre-send, not
+                # outcome-unknown. send() will not fall back to
+                # urllib past the shared deadline.
+                self._close_pool()
+                raise _PreSendError(
+                    "pooled connect exceeded deadline")
+            if getattr(conn, "sock", None) is not None:
+                try:
+                    conn.sock.settimeout(
+                        max(0.0, deadline - time.monotonic()))
+                except OSError:
+                    pass
+            return self._send_pooled_inner(
+                conn, reused, method, encoded, headers, request_id,
+                notification, deadline)
+        finally:
+            done.set()
+
+    def _send_pooled_inner(self, conn, reused, method, encoded,
+                           headers, request_id, notification,
+                           deadline):
         try:
             conn.request("POST", "/mcp", body=encoded, headers=headers)
             response = conn.getresponse()
@@ -477,9 +650,21 @@ class Client:
              timeout=None):
         # timeout override caps housekeeping (daemon keepalive ping,
         # daemon-start initialize) well under the tool budget so it
-        # cannot hold the session lock / cold start for ~135s (M5/M6).
+        # cannot hold a lane / cold start for ~135s (M5/M6).
         if timeout is None:
             timeout = method_timeout(method, params)
+        # One monotonic deadline for the whole send() (M2): the
+        # pooled attempt, a pre-send urllib fallback, and a
+        # safe-call retry all share this budget, passing remaining
+        # time rather than a fresh full timeout. Each initialize
+        # leg is its own send(), so a leg cap bounds that leg
+        # including its retry. Nothing is (re)sent once the
+        # deadline has passed.
+        deadline = time.monotonic() + timeout
+
+        def remaining():
+            return deadline - time.monotonic()
+
         self.sequence += 1
         request_id = None if notification else self.sequence
         body = {"jsonrpc": "2.0", "method": method, "params": params}
@@ -493,12 +678,23 @@ class Client:
         }
         if self.session:
             headers["Mcp-Session-Id"] = self.session
+        tool = (params.get("name")
+                if method == "tools/call" and isinstance(params, dict)
+                else None)
+        # A lost reply may be retried automatically only for safe
+        # methods and PARALLEL_SAFE_TOOLS calls (invariant 7);
+        # everything else stays outcome-unknown. One retry total
+        # across the pooled and urllib paths.
+        retryable = (method in SAFE_RETRY_METHODS
+                     or tool in PARALLEL_SAFE_TOOLS)
+        retried = False
         if self._pool_available():
             try:
                 pooled = self._surrogate_headers(headers, encoded)
                 return self._send_pooled(
                     method, encoded, pooled, request_id,
-                    notification, timeout)
+                    notification, timeout, tool=tool,
+                    deadline=deadline)
             except _PreSendError:
                 self._pool_disabled = True
                 self._close_pool()
@@ -506,18 +702,28 @@ class Client:
                     raise McpError(
                         "keep-alive probe: pooled connection failed "
                         "before send; do not enable MCP_KEEPALIVE") from None
+                if remaining() <= 0:
+                    # Connect consumed the budget; a urllib
+                    # fallback now would send after the deadline.
+                    # Nothing was written, so this is not
+                    # outcome-unknown.
+                    raise McpError(
+                        "MCP request exceeded its overall deadline "
+                        "before send; not executed") from None
                 # Nothing reached the origin: fall through to urllib.
             except _AfterSendError:
                 self._pool_disabled = True
                 self._close_pool()
-                if self.strict_pool or method not in SAFE_RETRY_METHODS:
+                if (self.strict_pool or not retryable
+                        or remaining() <= 0):
                     raise McpError(
                         "MCP request did not complete; check any "
                         "write before retrying") from None
                 if method == "initialize":
                     self.session = None
-                # Safe method: retry once on the urllib path below
-                # with a fresh request id.
+                # Safe call: retry once on the urllib path below
+                # with a fresh request id and the remaining budget.
+                retried = True
                 self.sequence += 1
                 request_id = self.sequence
                 body["id"] = request_id
@@ -526,25 +732,85 @@ class Client:
                     headers["Mcp-Session-Id"] = self.session
                 else:
                     headers.pop("Mcp-Session-Id", None)
-        request = urllib.request.Request(self.endpoint, data=encoded, headers=headers, method="POST")
-        _add_surrogate(request, self.provider, self.host)
-        try:
-            with self.opener.open(request, timeout=timeout) as response:
-                if method == "initialize" and 200 <= response.status < 300:
-                    if session := response.headers.get("Mcp-Session-Id"):
-                        if not all(33 <= ord(c) <= 126 for c in session):
-                            raise McpError("MCP server returned an invalid session header")
-                        self.session = session
-                if notification and response.status == 202:
-                    return None
-                if notification:
-                    raise McpError("MCP server did not accept the initialization notification")
-                return self.read_result(response, request_id)
-        except urllib.error.HTTPError as error:
-            raise McpError(f"MCP returned HTTP {error.code}; the operation was not replayed",
-                           http_status=error.code) from None
-        except (urllib.error.URLError, TimeoutError, OSError):
-            raise McpError("MCP request did not complete; check any write before retrying") from None
+        while True:
+            if remaining() <= 0:
+                raise McpError(
+                    "MCP request exceeded its overall deadline; "
+                    "check any write before retrying")
+            request = urllib.request.Request(
+                self.endpoint, data=encoded, headers=headers,
+                method="POST")
+            _add_surrogate(request, self.provider, self.host)
+            if remaining() <= 0:
+                # Generic wording: on a retry iteration an earlier
+                # attempt may already have reached the origin.
+                raise McpError(
+                    "MCP request exceeded its overall deadline "
+                    "before send; check any write before retrying")
+            try:
+                with self.opener.open(request,
+                                      timeout=remaining()) as response:
+                    if (method == "initialize"
+                            and 200 <= response.status < 300):
+                        if session := response.headers.get(
+                                "Mcp-Session-Id"):
+                            if not all(33 <= ord(c) <= 126
+                                       for c in session):
+                                raise McpError(
+                                    "MCP server returned an invalid "
+                                    "session header")
+                            self.session = session
+                    if notification and response.status == 202:
+                        return None
+                    if notification:
+                        raise McpError(
+                            "MCP server did not accept the "
+                            "initialization notification")
+                    # Overall deadline on the body/event-stream
+                    # read: the watchdog shuts the socket at the
+                    # deadline so an SSE/JSON trickle inside every
+                    # per-recv timeout cannot pin the lane. The
+                    # urllib connect/header phase before this
+                    # point exposes no socket handle and stays
+                    # per-recv bounded only (known residual).
+                    done = self._start_deadline_watchdog(
+                        deadline,
+                        lambda: self._response_sock(response))
+                    try:
+                        return self.read_result(
+                            response, request_id, deadline=deadline)
+                    finally:
+                        done.set()
+            except urllib.error.HTTPError as error:
+                raise McpError(
+                    f"MCP returned HTTP {error.code}; the operation "
+                    "was not replayed",
+                    http_status=error.code) from None
+            except (urllib.error.URLError, TimeoutError, OSError,
+                    http.client.HTTPException) as error:
+                # Retry only a connection lost under a safe call,
+                # never a timeout (the server may still be working
+                # and a retry would double the wait) and never a
+                # call outside PARALLEL_SAFE_TOOLS. The retry
+                # shares this send()'s deadline (M2).
+                if (retryable and not retried
+                        and _connection_lost(error)
+                        and remaining() > 0):
+                    retried = True
+                    if method == "initialize":
+                        self.session = None
+                    self.sequence += 1
+                    request_id = self.sequence
+                    body["id"] = request_id
+                    encoded = json.dumps(body).encode()
+                    if self.session:
+                        headers["Mcp-Session-Id"] = self.session
+                    else:
+                        headers.pop("Mcp-Session-Id", None)
+                    continue
+                raise McpError(
+                    "MCP request did not complete; check any write "
+                    "before retrying") from None
 
     @staticmethod
     def decode(payload, request_id):
@@ -561,10 +827,12 @@ class Client:
 
     @staticmethod
     def _arm_deadline(conn, deadline):
-        """Set the pooled socket timeout to the time left until the
+        """Set the socket timeout to the time left until the
         overall deadline; raise McpError once it has passed. The
         per-recv timeout alone would let a trickling stream extend
-        a call past its budget indefinitely."""
+        a call past its budget indefinitely, so this pairs with
+        the deadline watchdog's shutdown. `conn` is a pooled
+        connection or a bare socket (urllib response)."""
         if deadline is None:
             return
         remaining = deadline - time.monotonic()
@@ -573,6 +841,9 @@ class Client:
                 "MCP request exceeded its overall deadline; "
                 "check any write before retrying")
         sock = getattr(conn, "sock", None) if conn is not None else None
+        if sock is None and conn is not None and hasattr(
+                conn, "settimeout"):
+            sock = conn
         if sock is not None:
             try:
                 sock.settimeout(remaining)
@@ -585,11 +856,15 @@ class Client:
         """(result, fully_consumed). A pooled connection is reusable
         only when the response was consumed to EOF/framing end,
         including trailing SSE notifications after the result."""
+        # Urllib path passes no conn; arm against the response's
+        # own socket so the deadline bounds body reads there too.
+        arm = conn if conn is not None else cls._response_sock(
+            response)
         content_type = response.headers.get_content_type()
         if content_type == "application/json":
-            cls._arm_deadline(conn, deadline)
+            cls._arm_deadline(arm, deadline)
             result = cls.decode(response.read(), request_id)
-            cls._arm_deadline(conn, deadline)
+            cls._arm_deadline(arm, deadline)
             if result is None:
                 raise McpError("MCP returned the wrong request ID")
             return result, True
@@ -597,7 +872,7 @@ class Client:
             raise McpError("MCP returned an unsupported content type")
         data = []
         while True:
-            cls._arm_deadline(conn, deadline)
+            cls._arm_deadline(arm, deadline)
             line = response.readline()
             if not line:
                 raise McpError("MCP event stream ended before the matching result")
@@ -646,8 +921,9 @@ class Client:
                     pass
 
     @classmethod
-    def read_result(cls, response, request_id):
-        result, _consumed = cls._read_result(response, request_id)
+    def read_result(cls, response, request_id, deadline=None):
+        result, _consumed = cls._read_result(
+            response, request_id, deadline=deadline)
         return result
 
     def call_tool(self, name, arguments):
@@ -713,6 +989,14 @@ class Client:
             pass
 
     def initialize(self, timeout=None):
+        # Clear any stale session first (M3): if a previous
+        # initialize adopted a session but its notification leg
+        # or protocol validation then failed, the retry must not
+        # send the old Mcp-Session-Id on the new initialize --
+        # a server rejecting that would wedge the lane forever.
+        # Each leg is a send() capped at `timeout` including its
+        # own retry (M2).
+        self.session = None
         result = self.send("initialize", {
             "protocolVersion": self.protocol,
             "capabilities": {},
@@ -834,9 +1118,9 @@ def load_calls(path):
 
 
 def run_batch(client, calls, fail_fast=False, should_continue=None):
-    """Run calls sequentially on one session -- never in parallel
-    (parallel read-only batching waits for the session/concurrency
-    adjudication). A failed call becomes an error entry; without
+    """Run calls sequentially on one session (one lane). Parallel
+    read batches go through run_parallel_reads instead. A failed
+    call becomes an error entry; without
     fail_fast the rest still run, with fail_fast execution stops
     after the first error entry (isError result or exception) and
     later calls are not sent. should_continue, when given, is
@@ -850,19 +1134,7 @@ def run_batch(client, calls, fail_fast=False, should_continue=None):
         if should_continue is not None and not should_continue():
             any_error = True
             break
-        try:
-            if hasattr(client, "call_tool"):
-                result = client.call_tool(call["name"],
-                                          call["arguments"])
-            else:
-                result = client.send("tools/call", {
-                    "name": call["name"],
-                    "arguments": call["arguments"]})
-            entry = {"name": call["name"], "result": result}
-            failed = bool(result.get("isError"))
-        except Exception as error:  # per-call isolation
-            entry = {"name": call["name"], "error": str(error)}
-            failed = True
+        entry, failed = _call_entry(client, call)
         results.append(entry)
         any_error = any_error or failed
         if failed and fail_fast:
@@ -870,17 +1142,504 @@ def run_batch(client, calls, fail_fast=False, should_continue=None):
     return results, any_error
 
 
+# --- daemon lanes ------------------------------------------------------
+# A lane is one Client with its own MCP session, protocol state,
+# request counter and optional pooled connection. The daemon owns
+# up to LANES lanes and a request leases exactly one, so a build or
+# vm wait no longer blocks other vm calls. Invariants: a Client is
+# used by one thread at a time; an HTTP 404 re-initializes only the
+# lane that saw it (call_tool is per-Client); once sent, a request
+# never moves to another lane; a batch with any call outside
+# PARALLEL_SAFE_TOOLS runs in order on one lane; results keep input
+# order and one failure does not hide the others; every U1A drop
+# rule still holds for work queued waiting for a lane.
+
+_LONG_TOOLS = frozenset({"wait_for", "docker_control", "unit_control"})
+_YIELD_TOOLS = frozenset({"exec_command", "write_stdin"})
+
+
+def _single_call_is_long(name, arguments):
+    if name in _LONG_TOOLS:
+        return True
+    if name in _YIELD_TOOLS and isinstance(arguments, dict):
+        ms = arguments.get("yield_time_ms")
+        return (isinstance(ms, (int, float))
+                and not isinstance(ms, bool)
+                and ms > LONG_CALL_SECONDS * 1000)
+    return False
+
+
+def is_long(payload):
+    """True if a daemon payload counts against the long-lane cap:
+    wait_for/docker_control/unit_control, exec_command/write_stdin
+    yielding over LONG_CALL_SECONDS, or a batch containing one of
+    those or more than 8 calls."""
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("command") == "batch":
+        calls = payload.get("calls")
+        if not isinstance(calls, list):
+            return False
+        return len(calls) > 8 or any(
+            isinstance(call, dict) and _single_call_is_long(
+                call.get("name"), call.get("arguments"))
+            for call in calls)
+    if payload.get("command") in ("status", "stop", "list-tools"):
+        return False
+    return _single_call_is_long(payload.get("name"),
+                                payload.get("arguments"))
+
+
+def lane_count_from_env(environ=None):
+    """MCP_LANES, read once when the daemon starts, clamped 1..8."""
+    raw = (os.environ if environ is None else environ).get("MCP_LANES")
+    try:
+        return min(8, max(1, int(raw)))
+    except (TypeError, ValueError):
+        return LANES
+
+
+class LeaseAborted(Exception):
+    """Queued work dropped unexecuted; .reason is "stopping",
+    "abandoned" or "expired" (the U1A drop rules)."""
+
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class LaneUnavailable(McpError):
+    """No lane could be initialized; nothing was executed."""
+
+
+class _Lane:
+    __slots__ = ("client", "index", "ready", "busy", "long",
+                 "cold_until")
+
+    def __init__(self, client, index):
+        self.client = client
+        self.index = index
+        self.ready = False
+        self.busy = False
+        self.long = False
+        self.cold_until = 0.0
+
+
+class LanePool:
+    """Up to `size` lanes from `factory` (one Client each).
+
+    Lane objects are created up front but only lane 0 is
+    initialized at daemon startup; the others initialize on first
+    use, capped at 20s per leg. A lane whose initialize fails
+    stays cold for LANE_INIT_RETRY_SECONDS and requests are served
+    from another lane; LaneUnavailable only if no lane is usable.
+    If the factory returns the same Client twice the pool
+    collapses to the distinct clients: one Client, one thread.
+    """
+
+    def __init__(self, factory, size):
+        self._factory = factory
+        self._cond = threading.Condition()
+        self._lanes = []
+        seen = set()
+        for index in range(min(8, max(1, int(size)))):
+            try:
+                client = factory()
+            except Exception:
+                if index == 0:
+                    raise
+                lane = _Lane(None, index)
+                lane.cold_until = (time.monotonic()
+                                   + LANE_INIT_RETRY_SECONDS)
+                self._lanes.append(lane)
+                continue
+            if id(client) in seen:
+                break
+            seen.add(id(client))
+            self._lanes.append(_Lane(client, index))
+        self.size = len(self._lanes)
+        # Short (non-long) requests currently queued in lease().
+        # A long lease (or an extra-lane lease) must not take the
+        # last usable lane while one is queued, or repeated long
+        # arrivals starve it to queue-allowance expiry (M1).
+        self._short_waiters = 0
+
+    @property
+    def long_cap(self):
+        # At most LANES-1 lanes run long work; a single lane must
+        # still run long calls (MCP_LANES=1 is today's behaviour).
+        return self.size - 1 if self.size > 1 else 1
+
+    def initialize_first(self, timeout=20):
+        """Initialize lane 0 at daemon startup (cold-start path)."""
+        lane = self._lanes[0]
+        with self._cond:
+            lane.busy = True
+        try:
+            self._initialize(lane, timeout=timeout)
+        finally:
+            self.release(lane)
+        return lane
+
+    def _initialize(self, lane, timeout=20):
+        """Initialize one leased lane; caller holds no pool lock.
+        On failure the lane goes cold and the error propagates."""
+        try:
+            if lane.client is None:
+                candidate = self._factory()
+                if any(other is not lane
+                       and other.client is candidate
+                       for other in self._lanes):
+                    raise LaneUnavailable(
+                        "lane factory returned a Client already "
+                        "in use by another lane")
+                lane.client = candidate
+            lane.client.initialize(timeout=timeout)
+        except Exception:
+            with self._cond:
+                lane.ready = False
+                lane.cold_until = (time.monotonic()
+                                   + LANE_INIT_RETRY_SECONDS)
+            raise
+        with self._cond:
+            lane.ready = True
+            lane.cold_until = 0.0
+
+    def try_mark_long(self, lane):
+        """Count an already-leased lane against the long cap.
+
+        Used when a parallel batch widens onto extra lanes: the
+        primary worker is long-duration work too, so it must be
+        inside the cap before extras are leased, or batch+wait
+        composition fills every lane (M1). False means the cap
+        is full and the batch must not widen."""
+        with self._cond:
+            if lane.long:
+                return True
+            long_busy = sum(1 for other in self._lanes
+                            if other.busy and other.long)
+            if long_busy >= self.long_cap:
+                return False
+            lane.long = True
+            return True
+
+    def _pick_locked(self, long, exclude=(), leave_one_free=False,
+                     ready_only=False, guard_short_waiters=False):
+        """Mark and return an idle lane, or None. Caller holds the
+        condition lock. Ready lanes first, then cold lanes whose
+        retry time has come."""
+        if long:
+            long_busy = sum(1 for lane in self._lanes
+                            if lane.busy and lane.long)
+            if long_busy >= self.long_cap:
+                return None
+        free = [lane for lane in self._lanes if not lane.busy]
+        now = time.monotonic()
+        # Usable = a short call could actually take it now: ready,
+        # or cold with its retry time reached. A cold init-failed
+        # lane is not a reserve (M1). ready_only pickers (keepalive)
+        # count only ready lanes, so they never take the last
+        # ready lane leaving a cold lane as the "reserve".
+        # Excluded lanes still count: exclusion binds only this
+        # picker (e.g. keepalive's visited set); a short lease can
+        # still take an excluded lane.
+        usable = [lane for lane in free
+                  if lane.ready
+                  or (not ready_only and lane.cold_until <= now)]
+        if leave_one_free and len(usable) <= 1:
+            return None
+        if ((long or guard_short_waiters)
+                and self._short_waiters > 0 and len(usable) <= 1):
+            # A queued short waiter gets the last usable lane;
+            # this lease queues instead of jumping it (M1).
+            return None
+        for want_ready in ((True,) if ready_only else (True, False)):
+            for lane in free:
+                if lane.index in exclude or lane.ready != want_ready:
+                    continue
+                if not lane.ready and lane.cold_until > now:
+                    continue
+                lane.busy = True
+                lane.long = bool(long)
+                return lane
+        return None
+
+    def lease(self, long, check=None):
+        """Lease one lane, blocking until one is free.
+
+        check(), when given, is called every 100ms while queued
+        and returns a LeaseAborted reason ("stopping", "abandoned"
+        or "expired") or None; queued work that aborts is never
+        executed. Raises LaneUnavailable if every lane failed to
+        initialize and none is busy serving other work."""
+        registered = False
+        try:
+            while True:
+                if check is not None:
+                    reason = check()
+                    if reason:
+                        raise LeaseAborted(reason)
+                with self._cond:
+                    if registered:
+                        # Deregister and pick under the same lock
+                        # hold: a newcomer cannot interleave, and
+                        # the guard in _pick_locked now counts
+                        # only other short waiters.
+                        self._short_waiters -= 1
+                        registered = False
+                    lane = self._pick_locked(long)
+                    if lane is None:
+                        if (not any(l.busy for l in self._lanes)
+                                and self._short_waiters == 0):
+                            raise LaneUnavailable(
+                                "no daemon lane could initialize; "
+                                "not executed")
+                        if not long and not registered:
+                            self._short_waiters += 1
+                            registered = True
+                        self._cond.wait(0.1)
+                        continue
+                if lane.ready:
+                    return lane
+                try:
+                    self._initialize(lane)
+                except Exception:
+                    self.release(lane)
+                    continue  # another lane may serve this request
+                return lane
+        finally:
+            if registered:
+                with self._cond:
+                    self._short_waiters -= 1
+                    self._cond.notify_all()
+
+    def try_lease_extra(self, exclude=(), leave_one_free=True,
+                        ready_only=False, long=False):
+        """A lane or None, without waiting for one to free up.
+        Never takes the last usable lane (leave_one_free), so a
+        parallel batch or the keepalive ping cannot starve a
+        short call. long=True counts the extra worker against
+        the long cap (parallel batch workers are long-duration
+        work, M1). A cold lane is initialized here; on failure
+        it goes cold and the next candidate is tried."""
+        while True:
+            with self._cond:
+                lane = self._pick_locked(
+                    long, exclude=exclude,
+                    leave_one_free=leave_one_free,
+                    ready_only=ready_only,
+                    guard_short_waiters=True)
+            if lane is None:
+                return None
+            if lane.ready:
+                return lane
+            try:
+                self._initialize(lane)
+            except Exception:
+                self.release(lane)
+                exclude = tuple(exclude) + (lane.index,)
+                continue
+            return lane
+
+    def release(self, lane):
+        with self._cond:
+            lane.busy = False
+            lane.long = False
+            self._cond.notify_all()
+
+    def status(self):
+        with self._cond:
+            return {
+                "total": self.size,
+                "ready": sum(1 for l in self._lanes if l.ready),
+                "busy": sum(1 for l in self._lanes if l.busy),
+                "long_busy": sum(1 for l in self._lanes
+                                 if l.busy and l.long),
+            }
+
+    def any_keepalive(self):
+        return any(getattr(l.client, "keepalive_enabled", False)
+                   for l in self._lanes if l.client is not None)
+
+    def any_session(self):
+        return any(getattr(l.client, "session", None)
+                   for l in self._lanes if l.client is not None)
+
+    def close_all(self, timeout=15):
+        """Close lanes in parallel inside one deadline, so daemon
+        shutdown stays inside ensure_daemon's 45s wait even with
+        eight lanes. Waits briefly for a busy lane (keepalive) to
+        release; a lane still busy at the deadline is left for
+        process exit rather than closed under its user."""
+        deadline = time.monotonic() + timeout
+        with self._cond:
+            while (any(l.busy for l in self._lanes)
+                   and time.monotonic() < deadline - 1):
+                self._cond.wait(0.1)
+            lanes = [l for l in self._lanes
+                     if not l.busy and l.client is not None]
+            for lane in lanes:
+                lane.ready = False
+        threads = []
+        for lane in lanes:
+            thread = threading.Thread(
+                target=self._close_lane, args=(lane,), daemon=True)
+            thread.start()
+            threads.append(thread)
+        for thread in threads:
+            thread.join(timeout=max(0.0, deadline - time.monotonic()))
+
+    @staticmethod
+    def _close_lane(lane):
+        try:
+            lane.client.close()
+        except Exception:
+            pass
+
+
+def _call_entry(client, call):
+    """One batch call as a result entry; (entry, failed)."""
+    try:
+        if hasattr(client, "call_tool"):
+            result = client.call_tool(call["name"],
+                                      call["arguments"])
+        else:
+            result = client.send("tools/call", {
+                "name": call["name"],
+                "arguments": call["arguments"]})
+        entry = {"name": call["name"], "result": result}
+        return entry, bool(result.get("isError"))
+    except Exception as error:  # per-call isolation
+        return {"name": call["name"], "error": str(error)}, True
+
+
+def batch_is_parallel(calls, fail_fast=False):
+    """A batch runs in parallel only with two or more calls, all
+    in PARALLEL_SAFE_TOOLS, and fail_fast off."""
+    return (not fail_fast and len(calls) >= 2 and all(
+        call["name"] in PARALLEL_SAFE_TOOLS for call in calls))
+
+
+def payload_lease_is_long(payload):
+    """Lease classification for a daemon payload: is_long(), plus
+    any parallel batch. A parallel batch's workers are
+    long-duration work in composition even at 8 calls (8 slow
+    reads block as long as a >8 batch), so the batch leases as
+    long and every worker counts against the long cap; otherwise
+    batch + wait_for fills every lane and a short call queues
+    behind both (M1). Malformed batches classify by is_long
+    alone and are rejected later in execute()."""
+    if is_long(payload):
+        return True
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("command") != "batch":
+        return False
+    if payload.get("fail_fast") is True:
+        return False
+    calls = payload.get("calls")
+    return (isinstance(calls, list) and len(calls) >= 2 and all(
+        isinstance(call, dict)
+        and call.get("name") in PARALLEL_SAFE_TOOLS
+        for call in calls))
+
+
+def run_parallel_reads(pool, lane, calls, should_continue=None):
+    """Run an all-PARALLEL_SAFE_TOOLS batch across lanes.
+
+    The leased lane and any extra lanes (never the last usable
+    one, and every worker counted against the long cap, M1)
+    pull the next index from a shared counter and store results
+    by index, so results keep input order and one failure does
+    not hide the others. should_continue is checked before each
+    call is pulled: an abandoned batch stops sending new calls,
+    in-flight calls finish, and the results are the completed
+    prefix. Extra lanes are released here; the leased lane is the
+    caller's to release. Returns (results, any_error)."""
+    workers = [lane]
+    # The primary worker counts against the long cap before any
+    # extra is leased. If the cap is already full (other long
+    # work), do not widen: run in order on the leased lane rather
+    # than taking lanes the reserve rule promised to short calls.
+    if pool.try_mark_long(lane):
+        while len(workers) < min(len(calls), pool.size):
+            extra = pool.try_lease_extra(long=True)
+            if extra is None:
+                break
+            workers.append(extra)
+    results = {}
+    state = {"next": 0, "any_error": False}
+    lock = threading.Lock()
+
+    def work(worker_lane):
+        while True:
+            if should_continue is not None and not should_continue():
+                with lock:
+                    state["any_error"] = True
+                return
+            with lock:
+                index = state["next"]
+                if index >= len(calls):
+                    return
+                state["next"] += 1
+            entry, failed = _call_entry(worker_lane.client,
+                                        calls[index])
+            with lock:
+                results[index] = entry
+                state["any_error"] = state["any_error"] or failed
+
+    threads = [threading.Thread(target=work, args=(extra,),
+                                 daemon=True)
+               for extra in workers[1:]]
+    try:
+        for thread in threads:
+            thread.start()
+        work(lane)
+        for thread in threads:
+            thread.join()
+    finally:
+        for extra in workers[1:]:
+            pool.release(extra)
+    return ([results[i] for i in sorted(results)],
+            state["any_error"])
+
+
 # --- persistent daemon -------------------------------------------------
-# One long-lived process holds the MCP session so interactive calls skip
-# initialize/close (~6s on a slow path). CLI talks to it over a Unix
-# socket in the workspace; if no daemon answers, calls go direct.
-# Dispatch is threaded: status/stop never wait behind an in-flight
-# call, while tool execution stays serialized on one lock (one
-# session, one request at a time -- no parallel batching yet).
-# Singleton correctness: an flock lockfile held for the daemon's
-# lifetime plus inode-verified socket cleanup, so a second daemon
-# can neither steal nor unlink the live socket.
+# One long-lived process holds up to LANES MCP sessions (lanes) so
+# interactive calls skip initialize/close (~6s on a slow path) and
+# a long call does not block short ones. CLI talks to it over a
+# Unix socket in the workspace; if no daemon answers, calls go
+# direct. Dispatch is threaded: status/stop never wait behind an
+# in-flight call. Singleton correctness: an flock lockfile held
+# for the daemon's lifetime plus inode-verified socket cleanup, so
+# a second daemon can neither steal nor unlink the live socket.
 DAEMON_SOCK = None  # set from connector.json in main()
+
+
+# write_stdin arguments that cannot change anything on the server. An
+# argument not listed here makes the call mutating.
+_POLL_READ_ARGS = frozenset({
+    "session_id", "since_offset", "coalesce_ms", "yield_time_ms",
+    "max_output_bytes", "wait_for_exit", "output_mode", "clean_ansi",
+    "_ack"})
+# Arguments that act on the process; harmless only when empty.
+_POLL_ACTION_ARGS = frozenset({
+    "chars", "signal", "close_stdin", "rows", "cols"})
+
+
+def _is_idempotent_poll(payload):
+    """True for a write_stdin that only reads from since_offset: the
+    server removes nothing, so repeating it is safe."""
+    args = payload.get("arguments")
+    if payload.get("name") != "write_stdin" or not isinstance(args, dict):
+        return False
+    offset = args.get("since_offset")
+    if (isinstance(offset, bool) or not isinstance(offset, int)
+            or offset < 0):
+        return False
+    if set(args) - _POLL_READ_ARGS - _POLL_ACTION_ARGS:
+        return False
+    return not any(args.get(key) for key in _POLL_ACTION_ARGS)
 
 
 def _payload_is_mutating(payload):
@@ -889,7 +1648,7 @@ def _payload_is_mutating(payload):
     if not isinstance(payload, dict):
         return True
     if "name" in payload:
-        return True
+        return not _is_idempotent_poll(payload)
     return payload.get("command") == "batch"
 
 
@@ -1092,8 +1851,11 @@ def _peer_gone(conn):
         return True
 
 
-def serve_daemon(config, idle_seconds=4 * 3600, client_factory=None):
-    """Hold one MCP session; serve calls until idle timeout or stop.
+def serve_daemon(config, idle_seconds=4 * 3600, client_factory=None,
+                 lanes=None):
+    """Hold up to LANES MCP sessions; serve until idle or stop.
+    Lane 0 initializes at startup; others on first use. MCP_LANES
+    is read once here (clamped 1..8) unless `lanes` is given.
 
     Returns 0 without disturbing anything if another daemon already
     owns the lock or a connectable socket (pre-flock daemon).
@@ -1107,25 +1869,28 @@ def serve_daemon(config, idle_seconds=4 * 3600, client_factory=None):
         except BlockingIOError:
             print("daemon already running (lock held)", flush=True)
             return 0
-        client = client_factory() if client_factory else Client(config)
+        factory = client_factory or (lambda: Client(config))
+        pool = LanePool(
+            factory,
+            lane_count_from_env() if lanes is None else lanes)
         # Cap each initialize leg at 20s (40s worst) so cold start
         # fits ensure_daemon's 45s wait instead of expiring into a
         # duplicate direct session (M6).
-        client.initialize(timeout=20)
+        pool.initialize_first(timeout=20)
         if DAEMON_SOCK.exists():
             if _socket_connectable(DAEMON_SOCK):
                 # A live daemon without the flock (older build):
                 # never unlink its socket.
                 print("daemon already running (socket live)",
                       flush=True)
-                client.close()
+                pool.close_all()
                 return 0
             st = os.stat(DAEMON_SOCK)
             if not _unlink_if_same_inode(
                     DAEMON_SOCK, (st.st_dev, st.st_ino)):
                 print("daemon socket changed under us; not "
                       "unlinking", flush=True)
-                client.close()
+                pool.close_all()
                 return 0
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         # Bind under a 0077 umask so the socket is never briefly
@@ -1140,7 +1905,6 @@ def serve_daemon(config, idle_seconds=4 * 3600, client_factory=None):
         server.settimeout(1)
         st = os.stat(DAEMON_SOCK)
         sock_identity = (st.st_dev, st.st_ino)
-        lock = threading.Lock()          # serializes session use
         stopping = threading.Event()
         workers = set()
         workers_lock = threading.Lock()
@@ -1154,36 +1918,44 @@ def serve_daemon(config, idle_seconds=4 * 3600, client_factory=None):
         last_used = [time.time()]
 
         def keepalive():
-            # Periodic ping keeps the session warm. Skipped while a
-            # call is in flight (the session is active anyway), so
-            # it never queues ahead of or races a real call. Every
-            # leg is timeout-capped (ping 10s, re-initialize 10s per
-            # leg) so housekeeping can hold the session lock for at
-            # most ~30s, not ~135s of a queued call's allowance (M5).
+            # Periodic ping keeps each lane's session warm. Visits
+            # only idle, initialized lanes and never waits for one:
+            # a busy lane's session is active anyway, and pinging
+            # the last free lane would block a short call, so with
+            # more than one lane the reserve lane is left alone
+            # (its session re-initializes on 404 if it expires).
+            # Every leg is timeout-capped (ping 10s, re-initialize
+            # 10s per leg) so housekeeping holds a lane for at most
+            # ~30s, not ~135s of a queued call's allowance (M5).
             while not stopping.wait(240):
-                if not lock.acquire(blocking=False):
-                    continue
-                try:
-                    if stopping.is_set():
-                        return
+                visited = ()
+                while not stopping.is_set():
+                    lane = pool.try_lease_extra(
+                        exclude=visited,
+                        leave_one_free=pool.size > 1,
+                        ready_only=True)
+                    if lane is None:
+                        break
+                    visited += (lane.index,)
                     try:
-                        client.send("ping", {}, timeout=10)
-                    except Exception:
                         try:
-                            client.session = None
-                            client.initialize(timeout=10)
+                            lane.client.send("ping", {}, timeout=10)
                         except Exception:
-                            pass
-                finally:
-                    lock.release()
+                            try:
+                                lane.client.session = None
+                                lane.client.initialize(timeout=10)
+                            except Exception:
+                                pass
+                    finally:
+                        pool.release(lane)
 
         def set_state(conn, state):
             with workers_lock:
                 conn_states[conn] = state
 
         def reply(conn, payload):
-            # Overall send deadline, always called WITHOUT the
-            # session lock: a slow/non-reading caller must not block
+            # Overall send deadline, always called after
+            # releasing the lane: a slow/non-reading caller must not block
             # the next call or pin this handler indefinitely (B1).
             set_state(conn, "replying")
             data = memoryview(json.dumps(payload).encode() + b"\n")
@@ -1243,9 +2015,9 @@ def serve_daemon(config, idle_seconds=4 * 3600, client_factory=None):
                     reply(conn, {
                         "ok": True, "pid": os.getpid(),
                         "version": DAEMON_PROTOCOL_VERSION,
-                        "keepalive": bool(getattr(
-                            client, "keepalive_enabled", False)),
-                        "session": bool(client.session)})
+                        "keepalive": pool.any_keepalive(),
+                        "session": pool.any_session(),
+                        "lanes": pool.status()})
                     return
                 if command == "stop":
                     reply(conn, {"ok": True, "stopping": True,
@@ -1265,50 +2037,63 @@ def serve_daemon(config, idle_seconds=4 * 3600, client_factory=None):
                 try:
                     set_state(conn, "queued")
                     queued_since = time.monotonic()
-                    # Wait for the session without ever starting
-                    # stale work (B1): drop, unexecuted, if the
-                    # daemon stops, the caller disconnects, or the
-                    # queue allowance (the caller's wait budget
-                    # beyond its own tool timeout) expires. Poll
-                    # the lock so each condition is rechecked.
-                    while not lock.acquire(timeout=0.1):
+
+                    def drop_reason():
+                        # U1A drop rules, checked while queued for
+                        # a lane and again after leasing: work that
+                        # was abandoned, expired, or queued when the
+                        # daemon stops is never executed (B1).
                         if stopping.is_set():
-                            reply(conn, {"error": "daemon stopping; "
-                                                  "not executed"})
-                            return
+                            return "stopping"
                         if _peer_gone(conn):
-                            return  # abandoned; never execute
+                            return "abandoned"
                         if (time.monotonic() - queued_since
                                 > DAEMON_QUEUE_ALLOWANCE):
+                            return "expired"
+                        return None
+
+                    try:
+                        lane = pool.lease(payload_lease_is_long(payload),
+                                          check=drop_reason)
+                    except LeaseAborted as aborted:
+                        if aborted.reason == "stopping":
+                            reply(conn, {"error": "daemon stopping; "
+                                                  "not executed"})
+                        elif aborted.reason == "expired":
                             reply(conn, {
                                 "error": "daemon queue allowance "
                                          "expired; not executed"})
-                            return
+                        # abandoned: caller is gone, no reply.
+                        return
+                    except LaneUnavailable as error:
+                        reply(conn, {"error": str(error)})
+                        return
                     try:
-                        # Recheck under the lock: stop/disconnect
-                        # may have raced the acquire.
-                        if stopping.is_set():
+                        # Recheck after leasing: stop/disconnect
+                        # may have raced the lease.
+                        reason = drop_reason()
+                        if reason == "abandoned":
+                            return
+                        if reason == "stopping":
                             result = {"error": "daemon stopping; "
                                                "not executed"}
-                        elif _peer_gone(conn):
-                            return
-                        elif (time.monotonic() - queued_since
-                                > DAEMON_QUEUE_ALLOWANCE):
+                        elif reason == "expired":
                             result = {
                                 "error": "daemon queue allowance "
                                          "expired; not executed"}
                         else:
                             set_state(conn, "executing")
-                            result = execute(payload, conn)
+                            result = execute(payload, conn, lane)
                     finally:
-                        lock.release()
-                    # Reply outside the session lock (B1).
+                        pool.release(lane)
+                    # Reply after releasing the lane (B1): a slow
+                    # reader must not block the next call on it.
                     reply(conn, result)
                 finally:
                     worker_slots.release()
 
-        def execute(payload, conn):
-            """One tool/batch/list request; caller holds the lock."""
+        def execute(payload, conn, lane):
+            """One tool/batch/list request on its leased lane."""
             command = payload.get("command")
             try:
                 if command == "batch":
@@ -1316,11 +2101,21 @@ def serve_daemon(config, idle_seconds=4 * 3600, client_factory=None):
                     fail_fast = payload.get("fail_fast", False)
                     if not isinstance(fail_fast, bool):
                         return {"error": "fail_fast must be a boolean"}
-                    results, any_error = run_batch(
-                        client, calls, fail_fast=fail_fast,
-                        should_continue=lambda: (
-                            not stopping.is_set()
-                            and not _peer_gone(conn)))
+
+                    def should_continue():
+                        return (not stopping.is_set()
+                                and not _peer_gone(conn))
+
+                    if batch_is_parallel(calls, fail_fast):
+                        results, any_error = run_parallel_reads(
+                            pool, lane, calls,
+                            should_continue=should_continue)
+                    else:
+                        # Any call outside PARALLEL_SAFE_TOOLS (or
+                        # fail_fast): in order, on this one lane.
+                        results, any_error = run_batch(
+                            lane.client, calls, fail_fast=fail_fast,
+                            should_continue=should_continue)
                     return {"results": results,
                             "any_error": any_error}
                 if command == "list-tools":
@@ -1328,7 +2123,7 @@ def serve_daemon(config, idle_seconds=4 * 3600, client_factory=None):
                     if cursor is not None and not isinstance(
                             cursor, str):
                         return {"error": "cursor must be a string"}
-                    return {"result": client.list_tools(cursor)}
+                    return {"result": lane.client.list_tools(cursor)}
                 name = payload.get("name")
                 if name not in ALLOWED_TOOLS:
                     return {"error": f"{name!r} is not in "
@@ -1336,11 +2131,14 @@ def serve_daemon(config, idle_seconds=4 * 3600, client_factory=None):
                 arguments = payload.get("arguments", {})
                 if not isinstance(arguments, dict):
                     return {"error": "arguments must be a JSON object"}
-                return {"result": client.call_tool(name, arguments)}
+                return {"result": lane.client.call_tool(name,
+                                                       arguments)}
             except Exception as error:
                 return {"error": str(error)}
 
-        threading.Thread(target=keepalive, daemon=True).start()
+        keepalive_thread = threading.Thread(target=keepalive,
+                                            daemon=True)
+        keepalive_thread.start()
         print(f"daemon ready pid={os.getpid()} sock={DAEMON_SOCK}",
               flush=True)
         try:
@@ -1403,11 +2201,15 @@ def serve_daemon(config, idle_seconds=4 * 3600, client_factory=None):
                     break
                 for worker in alive:
                     worker.join(timeout=1)
-            with lock:
-                try:
-                    client.close()
-                finally:
-                    _unlink_if_same_inode(DAEMON_SOCK, sock_identity)
+            # Keepalive wakes on stopping; give a mid-ping visit a
+            # bounded chance to release its lane, then close lanes
+            # in parallel inside one deadline (not 15s per lane),
+            # so shutdown stays inside ensure_daemon's 45s wait.
+            keepalive_thread.join(timeout=5)
+            try:
+                pool.close_all(timeout=15)
+            finally:
+                _unlink_if_same_inode(DAEMON_SOCK, sock_identity)
         return 0
     finally:
         os.close(lock_fd)  # releases the flock
@@ -1479,6 +2281,185 @@ def probe_keepalive(config, idle_seconds=PROBE_IDLE_SECONDS):
     return 0 if honored else 1
 
 
+# GET /mcp sends ": ok" immediately from the server, so whether it
+# arrives promptly measures proxy buffering on :3130 with no server
+# change. Pass within 2s; give up after 10s.
+PROBE_STREAM_PASS_SECONDS = 2
+PROBE_STREAM_GIVE_UP_SECONDS = 10
+
+
+def probe_stream(config, pass_seconds=PROBE_STREAM_PASS_SECONDS,
+                 give_up_seconds=PROBE_STREAM_GIVE_UP_SECONDS,
+                 client_factory=None):
+    """Time the first line of GET /mcp (the ": ok" comment).
+
+    Prints JSON with timings only -- never headers, tokens or
+    session ids. Exit 0 only if ": ok" arrives within
+    pass_seconds; a buffering proxy delays it past the pass line
+    (or to the give-up deadline) and fails."""
+    client = (client_factory() if client_factory
+              else Client(config, keepalive=False))
+    started = time.monotonic()
+    initialize_ms = None
+    first_line_ms = None
+    first_line_ok = False
+    status = None
+    error = None
+    try:
+        client.initialize()
+        initialize_ms = round((time.monotonic() - started) * 1000, 1)
+        headers = {
+            "Accept": "text/event-stream",
+            "MCP-Protocol-Version": client.protocol,
+        }
+        if client.session:
+            headers["Mcp-Session-Id"] = client.session
+        request = urllib.request.Request(
+            client.endpoint, headers=headers, method="GET")
+        _add_surrogate(request, client.provider, client.host)
+        get_started = time.monotonic()
+        try:
+            with client.opener.open(
+                    request, timeout=give_up_seconds) as response:
+                status = response.status
+                line = response.readline()
+                first_line_ms = round(
+                    (time.monotonic() - get_started) * 1000, 1)
+                first_line_ok = line.strip() == b": ok"
+        except urllib.error.HTTPError as exc:
+            status = exc.code
+            first_line_ms = round(
+                (time.monotonic() - get_started) * 1000, 1)
+            error = "http_error"
+        except Exception as exc:
+            first_line_ms = round(
+                (time.monotonic() - get_started) * 1000, 1)
+            error = type(exc).__name__
+    except Exception as exc:
+        error = type(exc).__name__
+    finally:
+        try:
+            client.close()
+        except Exception:
+            pass
+    ok = (error is None and first_line_ok
+          and first_line_ms is not None
+          and first_line_ms <= pass_seconds * 1000)
+    print(json.dumps({
+        "ok": ok,
+        "stream_unbuffered": ok,
+        "initialize_ms": initialize_ms,
+        "first_line_ms": first_line_ms,
+        "first_line_is_ok": first_line_ok,
+        "pass_within_ms": pass_seconds * 1000,
+        "give_up_ms": give_up_seconds * 1000,
+        "status": status,
+        "error": error,
+        "verdict": ("GET /mcp first line arrived promptly; the "
+                    "proxy does not buffer the event stream"
+                    if ok else
+                    "first line delayed or missing; the proxy "
+                    "buffers the event stream (or GET /mcp is "
+                    "unavailable)"),
+    }, ensure_ascii=False))
+    return 0 if ok else 1
+
+
+def _percentile(values, pct):
+    """Nearest-rank percentile of a nonempty list."""
+    ordered = sorted(values)
+    rank = max(1, -(-len(ordered) * pct // 100))
+    return ordered[min(rank, len(ordered)) - 1]
+
+
+def probe_latency(config, calls=10, client_factory=None, lanes=None):
+    """Measure call latency and parallel-read benefit.
+
+    p50/p95 for `calls` sequential device_info calls on one lane,
+    then wall time for the same eight read calls run in order on
+    that lane and in parallel across lanes (the daemon batch path:
+    leased lane plus extra lanes, reserve lane left free, lanes
+    warmed before the parallel leg). Prints JSON timings only."""
+    if calls < 1:
+        raise McpError("probe-latency --calls must be at least 1")
+    for tool in ("device_info", "read"):
+        if tool not in config["tools"]:
+            print(json.dumps({
+                "ok": False, "error": f"{tool} not in allowlist"}))
+            return 1
+    factory = client_factory or (lambda: Client(config))
+    pool = LanePool(
+        factory, lane_count_from_env() if lanes is None else lanes)
+    error = None
+    device_ms = []
+    read_sequential_ms = None
+    read_parallel_ms = None
+    parallel_workers = None
+    try:
+        pool.initialize_first(timeout=20)
+        lane = pool.lease(False)
+        try:
+            for _ in range(calls):
+                started = time.monotonic()
+                result = lane.client.call_tool("device_info", {})
+                device_ms.append(
+                    (time.monotonic() - started) * 1000)
+                if result.get("isError"):
+                    raise McpError("device_info returned isError")
+            read_calls = [{"name": "read",
+                           "arguments": {"paths": ["."],
+                                         "max_bytes": 1024}}
+                          for _ in range(8)]
+            started = time.monotonic()
+            results, any_error = run_batch(lane.client, read_calls)
+            read_sequential_ms = round(
+                (time.monotonic() - started) * 1000, 1)
+            if any_error:
+                raise McpError("sequential read batch failed")
+            # Warm extra lanes before timing so the parallel leg
+            # measures steady-state lanes, not initialize.
+            warmed = []
+            while len(warmed) < min(8, pool.size):
+                extra = pool.try_lease_extra()
+                if extra is None:
+                    break
+                warmed.append(extra)
+            parallel_workers = 1 + len(warmed)
+            for extra in warmed:
+                pool.release(extra)
+            started = time.monotonic()
+            results, any_error = run_parallel_reads(
+                pool, lane, read_calls)
+            read_parallel_ms = round(
+                (time.monotonic() - started) * 1000, 1)
+            if any_error or len(results) != 8:
+                raise McpError("parallel read batch failed")
+        finally:
+            pool.release(lane)
+    except Exception as exc:
+        error = type(exc).__name__
+    finally:
+        pool.close_all()
+    ok = error is None
+    print(json.dumps({
+        "ok": ok,
+        "calls": calls,
+        "device_info_p50_ms": (round(_percentile(device_ms, 50), 1)
+                               if device_ms else None),
+        "device_info_p95_ms": (round(_percentile(device_ms, 95), 1)
+                               if device_ms else None),
+        "read_calls": 8,
+        "read_sequential_wall_ms": read_sequential_ms,
+        "read_parallel_wall_ms": read_parallel_ms,
+        "parallel_workers": parallel_workers,
+        "lanes": pool.size,
+        "speedup": (round(read_sequential_ms / read_parallel_ms, 2)
+                    if ok and read_parallel_ms else None),
+        "error": error,
+    }, ensure_ascii=False))
+    return 0 if ok else 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -1497,6 +2478,17 @@ def main():
         "probe-keepalive",
         help="strict pooled-connection probe; exit 0 only if "
              "keep-alive is honored end to end")
+    subparsers.add_parser(
+        "probe-stream",
+        help="time the first line of GET /mcp; exit 0 only if "
+             "': ok' arrives within 2s (proxy does not buffer)")
+    latency = subparsers.add_parser(
+        "probe-latency",
+        help="p50/p95 sequential device_info plus sequential vs "
+             "parallel wall time for eight read calls")
+    latency.add_argument("--calls", type=int, default=10,
+                         help="sequential device_info calls "
+                              "(default 10)")
     batching = subparsers.add_parser("batch")
     batching.add_argument("--fail-fast", action="store_true",
                           help="stop after the first error entry; "
@@ -1527,6 +2519,12 @@ def main():
         return serve_daemon(config)
     if args.command == "probe-keepalive":
         return probe_keepalive(config)
+    if args.command == "probe-stream":
+        return probe_stream(config)
+    if args.command == "probe-latency":
+        if args.calls < 1:
+            parser.error("--calls must be at least 1")
+        return probe_latency(config, calls=args.calls)
     if args.command == "daemon-status":
         print(json.dumps(daemon_request({"command": "status"}, timeout=5)
                          or {"ok": False, "running": False}))
@@ -1536,8 +2534,10 @@ def main():
                          or {"ok": False, "running": False}))
         return 0
     # call-tool, batch and list-tools all route through the warm
-    # daemon sequentially; direct connection is the fallback only
-    # when the daemon was unreachable before anything was sent.
+    # daemon, leasing one lane each (concurrent calls may overlap;
+    # order between separate calls is not guaranteed -- use one
+    # batch when order matters). Direct connection is the fallback
+    # only when the daemon was unreachable before anything was sent.
     if args.command == "call-tool":
         if getattr(args, "ack", False) and ACK_SUPPORTED:
             # Server-side slim ack; stripped server-side. Only enable

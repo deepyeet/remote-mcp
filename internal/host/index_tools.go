@@ -98,16 +98,30 @@ func (r *Runtime) codeSearch(ctx context.Context, in CodeSearchInput) (protocol.
 		return protocol.Result{}, err
 	}
 	// Restrict to the named file/directory inside the repo, if any.
-	// Resolve symlinks first so the prefix is in repo terms; a path
-	// that resolves outside the root it was found from (a symlink
-	// into another tree) searches the whole repository rather than
-	// pretending the prefix means something there.
+	// Resolve symlinks first so the prefix is in repo terms. A path
+	// that resolves outside the root (a symlink into another tree)
+	// is an error, never a silent widening to the whole repository:
+	// the caller asked for a restriction, and snippets are the
+	// exposure surface. The one exception is the default target
+	// ("." in cwd, no path named): cwd inside the repo resolves
+	// inside by construction, and cwd at the root means no prefix.
 	prefix := ""
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		if rel, err := filepath.Rel(root, resolved); err == nil &&
-			rel != "." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && rel != ".." {
-			prefix = filepath.ToSlash(rel)
-		}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return protocol.Result{}, err
+	}
+	rel, err := filepath.Rel(root, resolved)
+	if err != nil {
+		return protocol.Result{}, err
+	}
+	switch {
+	case rel == ".":
+		// The repository root itself: no restriction.
+	case rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)):
+		return protocol.Result{}, fmt.Errorf(
+			"code_search path %s resolves outside the repository at %s; name a path inside the repository, or omit path to search the whole repository", target, root)
+	default:
+		prefix = filepath.ToSlash(rel)
 	}
 	res, err := manager.Search(ctx, root, codeidx.Query{
 		Text:       in.Query,

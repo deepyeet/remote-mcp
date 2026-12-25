@@ -91,8 +91,13 @@ func TestExecYieldZeroAndIdempotentRetry(t *testing.T) {
 	if retry["session_id"] != first["session_id"] || retry["replayed"] != true || retry["running"] != false || retry["exit_code"] != float64(0) {
 		t.Fatalf("idempotent retry did not wait for the original command: %#v", retry)
 	}
-	if output := first["output"].(string) + input["output"].(string) + retry["output"].(string); output != "READY\ndone\n" {
-		t.Fatalf("retry lost or duplicated output: %q", output)
+	// The caller of a replay never saw the first response, so the replay
+	// repeats everything retained, including what earlier calls drained.
+	if seen := first["output"].(string) + input["output"].(string); !strings.HasPrefix("READY\ndone\n", seen) {
+		t.Fatalf("earlier calls returned unexpected output: %q", seen)
+	}
+	if retry["offset"] != float64(0) || retry["output"] != "READY\ndone\n" {
+		t.Fatalf("retry did not replay from the start: %#v", retry)
 	}
 }
 

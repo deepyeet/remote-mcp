@@ -1,6 +1,7 @@
 package codeidx
 
 import (
+	"context"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -26,14 +27,34 @@ import (
 // build over dikciz-launcher showed rune-slice conversion and
 // unicode table lookups per character dominating otherwise.
 func tokenize(text string) []string {
+	out, _ := tokenizeCtx(context.Background(), text)
+	return out
+}
+
+// tokenizeCtx is tokenize with a budget: ctx is checked every
+// 32 KiB of input and inside a single huge identifier's part list,
+// so one pathological file (a 1 MiB identifier) cannot hold a build
+// past its deadline. On cancellation the partial output is dropped.
+func tokenizeCtx(ctx context.Context, text string) ([]string, error) {
 	var out []string
 	i := 0
+	nextCheck := 0
 	for i < len(text) {
+		if i >= nextCheck {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			nextCheck = i + 32<<10
+		}
 		c := text[i]
 		if c < utf8.RuneSelf {
 			if isASCIIIdent(c) {
 				j := scanIdent(text, i)
-				out = appendIdentifier(out, text[i:j])
+				var err error
+				out, err = appendIdentifierCtx(ctx, out, text[i:j])
+				if err != nil {
+					return nil, err
+				}
 				i = j
 			} else {
 				i++
@@ -55,13 +76,17 @@ func tokenize(text string) []string {
 			i = j
 		case isIdentRune(r):
 			j := scanIdent(text, i)
-			out = appendIdentifier(out, text[i:j])
+			var err error
+			out, err = appendIdentifierCtx(ctx, out, text[i:j])
+			if err != nil {
+				return nil, err
+			}
 			i = j
 		default:
 			i += size
 		}
 	}
-	return out
+	return out, nil
 }
 
 // scanIdent returns the end of the identifier starting at i,
@@ -125,34 +150,58 @@ func appendCJK(out []string, run []rune) []string {
 	return out
 }
 
-// appendIdentifier emits the whole identifier lowercased, then each
-// distinct part that differs from the whole.
-func appendIdentifier(out []string, ident string) []string {
+// appendIdentifierCtx emits the whole identifier lowercased, then
+// each distinct part that differs from the whole. Dedup is a linear
+// scan for ordinary identifiers and a map once the part list is
+// long: a single identifier with many distinct parts (the shape of
+// a base64/data blob, A00000A00001...) was quadratic under a pure
+// linear scan. ctx is checked periodically through a long part
+// list; on cancellation the partial output is dropped.
+func appendIdentifierCtx(ctx context.Context, out []string, ident string) ([]string, error) {
 	whole := strings.ToLower(ident)
 	// A run of underscores alone carries no signal.
 	if strings.Trim(whole, "_") == "" {
-		return out
+		return out, nil
 	}
 	out = append(out, whole)
-	seen := []string{whole}
-	for _, part := range splitIdentifier(ident) {
-		p := strings.ToLower(part)
-		if p == "" || strings.Trim(p, "_") == "" {
-			continue
-		}
-		dup := false
-		for _, s := range seen {
-			if s == p {
-				dup = true
-				break
+	parts := splitIdentifier(ident)
+	if len(parts) <= 16 {
+		seen := []string{whole}
+		for _, part := range parts {
+			p := strings.ToLower(part)
+			if p == "" || strings.Trim(p, "_") == "" {
+				continue
+			}
+			dup := false
+			for _, s := range seen {
+				if s == p {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				seen = append(seen, p)
+				out = append(out, p)
 			}
 		}
-		if !dup {
-			seen = append(seen, p)
-			out = append(out, p)
-		}
+		return out, nil
 	}
-	return out
+	seen := make(map[string]bool, len(parts)+1)
+	seen[whole] = true
+	for i, part := range parts {
+		if i%4096 == 4095 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		p := strings.ToLower(part)
+		if p == "" || strings.Trim(p, "_") == "" || seen[p] {
+			continue
+		}
+		seen[p] = true
+		out = append(out, p)
+	}
+	return out, nil
 }
 
 // splitIdentifier splits on underscores, camelCase boundaries
