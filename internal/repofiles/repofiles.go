@@ -274,6 +274,14 @@ func Take(ctx context.Context, root string) (*Snapshot, error) {
 	return snap, nil
 }
 
+// Identity returns the ctime (nanoseconds) and inode of an already
+// stat'd file, as recorded in File. Either may be 0 where the
+// platform does not expose it. Callers use it to check that a file
+// they opened is still the file a snapshot described.
+func Identity(info os.FileInfo) (ctime int64, ino uint64) {
+	return fileIdentity(info)
+}
+
 // validRel reports whether a listed name stays inside the root when
 // joined onto it. Git should never emit anything else; this is the
 // belt to ls-files' braces.
