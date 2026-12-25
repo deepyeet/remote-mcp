@@ -36,6 +36,25 @@ def _fields(pdf):
     return acro, list(acro.get("/Fields", []))
 
 
+def _walk_fields(fields):
+    """Yield every field in the field tree, including /Kids (a signature
+    field nested under a parent must not evade the refusal)."""
+    for field in fields:
+        yield field
+        kids = field.get("/Kids")
+        if kids is not None:
+            yield from _walk_fields(list(kids))
+
+
+class FormRefusal(ValueError):
+    """Raised by fill_cjk when the form must not be filled. Carries the
+    stable error_code the harness/report vocabulary uses."""
+
+    def __init__(self, error_code: str):
+        super().__init__(error_code)
+        self.error_code = error_code
+
+
 def inspect_form(data: bytes) -> dict:
     with pikepdf.open(io.BytesIO(data)) as pdf:
         acro, fields = _fields(pdf)
@@ -48,7 +67,7 @@ def inspect_form(data: bytes) -> dict:
         if perms is not None and perms.get("/DocMDP") is not None:
             docmdp = True
         calculate = None
-        for field in fields:
+        for field in _walk_fields(fields):
             name = str(field.get("/T", ""))
             value = field.get("/V")
             values[name] = str(value) if value is not None else None
@@ -113,7 +132,20 @@ def _subset_font(text: str):
 
 def fill_cjk(data: bytes, values: dict[str, str]) -> dict:
     """Fill named fields with CJK appearance streams. `values` is the
-    declared fill request. Returns output bytes + tofu count."""
+    declared fill request. Returns output bytes + tofu count.
+
+    Refusal is enforced here, not left to the caller: signed/DocMDP
+    forms raise FormRefusal("signed_form_protected") and XFA forms
+    raise FormRefusal("xfa_report_only") before any byte is written,
+    so no call path can fill a protected form by skipping inspection."""
+    inspection = inspect_form(data)
+    if inspection["action"] == "refuse":
+        raise FormRefusal(inspection.get("error_code",
+                                         "signed_form_protected"))
+    if inspection["action"] == "report_only":
+        raise FormRefusal("xfa_report_only")
+    if inspection["action"] == "no_form":
+        raise ValueError("no AcroForm")
     text = "".join(values.values()) + " 0123456789"
     font_bytes, char_gid, gid_info, missing = _subset_font(text)
     with pikepdf.open(io.BytesIO(data)) as pdf:
@@ -163,7 +195,7 @@ def fill_cjk(data: bytes, values: dict[str, str]) -> dict:
             ToUnicode=pdf.make_stream(
                 "\n".join(to_unicode_lines).encode("ascii"))))
         filled = []
-        for field in fields:
+        for field in _walk_fields(fields):
             name = str(field.get("/T", ""))
             if name not in values:
                 continue

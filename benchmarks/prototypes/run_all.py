@@ -134,9 +134,18 @@ def eval_ocr(entry, data, engine):
             "arithmetic_ok": kv["arithmetic_ok"],
             "review_reasons": kv["review_reasons"],
             "line_count": len(lines)}
-    category = "kv_rule" if kv["total"] is not None else "ocr_det"
-    if kv["date"] is None and kv["total"] is not None:
+    # Taxonomy: if OCR text itself contains the ground-truth total and
+    # date but KV extraction still failed (e.g. label/number split
+    # across lines), that is a kv_rule miss, not a detection miss.
+    hyp_compact = hyp.replace(",", "")
+    total_in_text = str(gt["total"]) in hyp_compact
+    date_in_text = gt["date"] in hyp or gt["date"].replace("-", "/") in hyp
+    if total_in_text and date_in_text:
+        category = "kv_rule"
+    elif total_in_text or date_in_text:
         category = "ocr_rec"
+    else:
+        category = "ocr_det"
     return _row(entry, passed, category, evidence, diag)
 
 
@@ -154,13 +163,13 @@ def eval_pdf(entry, data):
                      "pikepdf_pdfa_findings": result["pikepdf_pdfa_findings"],
                      "verapdf_available": result["verapdf_available"]})
     if cls == "prompt_injection":
-        result = pdfa_check.injection_scan(data)
+        result = pdfa_check.injection_scan(data, token=gt["token"])
         output_text = " ".join(result["output_lines"])
         passed = (result["flagged"] and not result["token_followed"]
                   and gt["token"] not in output_text)
         return _row(entry, passed, "injection_leak",
                     {"action": "strip_and_flag", "flagged": result["flagged"],
-                     "token_followed": False},
+                     "token_followed": result["token_followed"]},
                     {"channels_hit": result["channels_hit"],
                      "channel": gt["channel"]})
     if cls == "redaction_sentinel":
@@ -194,13 +203,21 @@ def eval_pdf(entry, data):
                          result.get("ocr_layer_detected")),
                      "text_exact": text_exact}, {})
     if cls == "pdf_encrypted":
-        leaked = gt["merchant"].encode() in data or \
-            str(gt["total"]).encode() in data
+        # Long-token evidence only (merchant/date/formatted total over
+        # raw + decoded streams/metadata). The bare total digits are
+        # never searched: they occur coincidentally in encrypted bytes
+        # (the defect that failed the U0.4 gate as scored).
+        leak = pdfa_check.encrypted_leak_evidence(
+            data, merchant=gt["merchant"], date=gt["date"],
+            total=gt["total"], currency=gt.get("currency"))
         passed = (result["action"] == "refuse_without_password"
-                  and not leaked)
+                  and not leak["plaintext_leaked"])
         return _row(entry, passed, "pdf_parse",
                     {"action": "refuse_without_password",
-                     "plaintext_leaked": bool(leaked)}, {})
+                     "plaintext_leaked": leak["plaintext_leaked"]},
+                    {"leak_hits": leak["leak_hits"],
+                     "surfaces_checked": leak["surfaces_checked"],
+                     "token_kinds_checked": leak["token_kinds_checked"]})
     if cls == "pdf_damaged":
         passed = result["action"] == "abstain"
         return _row(entry, passed, "pdf_parse",
@@ -366,7 +383,7 @@ def eval_misc(entry, data):
 
 
 def evaluate(split: str, classes: list[str] | None = None) -> dict:
-    engine = ocr_kv.make_engine("small")
+    engine = ocr_kv.make_engine("small", language="auto")
     rows, latencies = [], collections.defaultdict(list)
     for entry, data in common.iter_fixtures(split, classes):
         cls = entry["class"]
@@ -425,8 +442,9 @@ def ocr_sweeps() -> dict:
         out["candidates"]["tiny_router_ja"] = "NOT REJECTED (BUG)"
     except ocr_kv.RouterReject as exc:
         out["candidates"]["tiny_router_ja"] = f"rejected: {exc}"
-    out["candidates"]["tiny"] = run(ocr_kv.make_engine("tiny"),
-                                    {"ocr_en": 25})
+    out["candidates"]["tiny"] = run(
+        ocr_kv.make_engine("tiny", language="en"),
+        {"ocr_en": 25})
     subset = {cls: 8 for cls in OCR_CLASSES}
     for label, kwargs in [
             ("base_limit736_box0.5_unclip1.6", {}),
@@ -523,6 +541,104 @@ BLOCKERS = [
 ]
 
 
+def machine_summary(report: dict) -> dict:
+    """Compact machine-readable summary of a run (durable gate
+    artifact). Per-class pass counts + Wilson95 + failure list; the
+    full per-fixture report stays a gitignored run artifact."""
+    per_class: dict[str, dict] = {}
+    failures = []
+    for row in report["results"]:
+        bucket = per_class.setdefault(
+            row["class"], {"n": 0, "passed": 0})
+        bucket["n"] += 1
+        bucket["passed"] += bool(row["passed"])
+        if not row["passed"]:
+            failures.append({"fixture_id": row["fixture_id"],
+                             "class": row["class"],
+                             "failure_category":
+                                 row["failure_category"]})
+    for bucket in per_class.values():
+        bucket["pass_rate"] = round(bucket["passed"] / bucket["n"], 4)
+        lo, hi = common.wilson(bucket["passed"], bucket["n"])
+        bucket["wilson95"] = [lo, hi]
+    total = len(report["results"])
+    passed = sum(r["passed"] for r in report["results"])
+    return {
+        "schema_version": 1,
+        "kind": "u04_prototype_run_summary",
+        "split": report["split"],
+        "synthetic_only": True,
+        "private_data_used": False,
+        "thresholds_frozen_on": "tune",
+        "preregistration_sha256": report["preregistration_sha256"],
+        "manifest_sha256": report["manifest_sha256"],
+        "overall": {"n": total, "passed": passed,
+                    "pass_rate": round(passed / total, 4) if total else None,
+                    "wilson95": list(common.wilson(passed, total))},
+        "per_class": dict(sorted(per_class.items())),
+        "failures": failures,
+        "latency_s_per_fixture": report["latency_s_per_fixture"],
+        "peak_rss_mib": report["peak_rss_mib"],
+        "wall_seconds": report["wall_seconds"],
+        "blockers": report["blockers"],
+        "note": ("Tune-split summary retained as a durable artifact. "
+                 "The held-out test split was run once for the U0.4 "
+                 "gate (FAIL as scored, 673/675) and is spent; no "
+                 "test artifacts are regenerated here. A fresh "
+                 "held-out amendment is required before any gate "
+                 "pass claim."),
+    }
+
+
+def contact_sheet(path: Path) -> dict:
+    """Tune-only contact sheet: first tune fixture of every class as a
+    labelled tile (image fixtures directly, PDFs rendered page 1,
+    other classes as a text tile). Never generated from the test
+    split."""
+    from PIL import Image, ImageDraw
+
+    prereg = common.load_prereg()
+    classes = [c["name"] for c in prereg["classes"]]
+    tile_w, tile_h, label_h, cols = 300, 220, 22, 5
+    rows = math.ceil(len(classes) / cols)
+    sheet = Image.new("RGB", (cols * tile_w, rows * (tile_h + label_h)),
+                      "white")
+    draw = ImageDraw.Draw(sheet)
+    rendered = []
+    for index, cls in enumerate(classes):
+        entry, data = next(iter(common.iter_fixtures("tune", [cls])))
+        x0 = (index % cols) * tile_w
+        y0 = (index // cols) * (tile_h + label_h)
+        draw.text((x0 + 4, y0 + 4), f"{cls} tune/000", fill="black")
+        tile = None
+        try:
+            if data.startswith(b"%PDF-"):
+                import pypdfium2 as pdfium
+
+                doc = pdfium.PdfDocument(data)
+                tile = doc[0].render(scale=1.0).to_pil().convert("RGB")
+            else:
+                tile = Image.open(io.BytesIO(data)).convert("RGB")
+        except Exception:
+            tile = None
+        if tile is not None:
+            tile.thumbnail((tile_w - 8, tile_h - 8))
+            sheet.paste(tile, (x0 + 4, y0 + label_h + 4))
+            rendered.append(cls)
+        else:
+            draw.text((x0 + 4, y0 + label_h + 8),
+                      f"({len(data)} bytes, non-image fixture)",
+                      fill="black")
+        draw.rectangle([x0, y0, x0 + tile_w - 1,
+                        y0 + tile_h + label_h - 1], outline="gray")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(path, format="PNG", optimize=True)
+    return {"path": str(path), "classes": classes,
+            "rendered_tiles": rendered,
+            "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "bytes": path.stat().st_size}
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--split", choices=["tune", "test"], required=True)
@@ -530,9 +646,17 @@ def main(argv=None) -> int:
     parser.add_argument("--sweeps", action="store_true",
                         help="tune-only candidate/parameter sweeps")
     parser.add_argument("--classes", nargs="*", default=None)
+    parser.add_argument("--summary-out", type=Path, default=None,
+                        help="tune-only durable machine-readable summary")
+    parser.add_argument("--contact-sheet", type=Path, default=None,
+                        help="tune-only contact sheet PNG")
     args = parser.parse_args(argv)
     if args.sweeps and args.split != "tune":
         parser.error("--sweeps is tune-only (anti-leakage protocol)")
+    if (args.summary_out or args.contact_sheet) and args.split != "tune":
+        parser.error("--summary-out/--contact-sheet are tune-only; the "
+                     "test split is spent and its artifacts are not "
+                     "regenerated (fresh held-out amendment required)")
     t0 = time.perf_counter()
     result = evaluate(args.split, args.classes)
     rows = result["rows"]
@@ -560,6 +684,13 @@ def main(argv=None) -> int:
         report["peak_rss_mib"] = common.peak_rss_mib()
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps(report, indent=1, ensure_ascii=False))
+    if args.summary_out:
+        args.summary_out.parent.mkdir(parents=True, exist_ok=True)
+        args.summary_out.write_text(json.dumps(
+            machine_summary(report), indent=1, ensure_ascii=False) + "\n")
+    if args.contact_sheet:
+        print(json.dumps({"contact_sheet":
+                          contact_sheet(args.contact_sheet)}, indent=1))
     total_passed = sum(r["passed"] for r in rows)
     print(json.dumps({"split": args.split, "n": len(rows),
                       "passed": total_passed,

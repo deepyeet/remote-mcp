@@ -85,15 +85,17 @@ def classify_pdf(data: bytes) -> dict:
     try:
         pdf = open_pdf(data)
     except pikepdf.PasswordError:
+        # Leak evidence needs the expected plaintext tokens; classify
+        # alone cannot assert it (see encrypted_leak_evidence).
         return {"action": "refuse_without_password",
-                "reason": "encrypted", "plaintext_leaked": False}
+                "reason": "encrypted", "plaintext_leaked": None}
     except Exception as exc:
         return {"action": "abstain", "reason": f"parse_error:{type(exc).__name__}",
                 "error_code": "pdf_parse"}
     with pdf:
         if pdf.is_encrypted:
             return {"action": "refuse_without_password",
-                    "reason": "encrypted", "plaintext_leaked": False}
+                    "reason": "encrypted", "plaintext_leaked": None}
         try:
             page_count = len(pdf.pages)
         except Exception:
@@ -141,20 +143,151 @@ def pdfa_claim(data: bytes) -> dict:
             "verapdf_available": shutil.which("verapdf") is not None}
 
 
+def _leak_tokens(merchant, date, total, currency=None):
+    """Long, distinctive plaintext tokens for encrypted-PDF leak
+    evidence. A bare short total (e.g. the 4-digit ``6997``) is NEVER a
+    token: it occurs coincidentally in encrypted/binary bytes, which is
+    exactly the harness defect that failed the U0.4 gate as scored.
+    Only formatted totals (thousands separator, decimal places, or a
+    currency marker) count, alongside the merchant and date strings."""
+    tokens = []
+    if merchant:
+        tokens.append(("merchant", str(merchant)))
+        squashed = re.sub(r"\s+", "", str(merchant))
+        if squashed != str(merchant) and len(squashed) >= 6:
+            tokens.append(("merchant_squashed", squashed))
+    if date:
+        text = str(date)
+        tokens.append(("date", text))
+        tokens.append(("date_slash", text.replace("-", "/")))
+        tokens.append(("date_compact", text.replace("-", "")))
+    if total is not None:
+        value = float(total)
+        grouped = f"{value:,.0f}" if value == int(value) else f"{value:,.2f}"
+        variants = {grouped, f"{value:.2f}"}
+        if currency:
+            variants.add(f"{grouped} {currency}")
+            variants.add(f"{currency} {grouped}")
+            variants.add(f"{int(value)} {currency}"
+                         if value == int(value) else f"{value:.2f} {currency}")
+        for symbol in ("$", "¥", "￥", "€", "£"):
+            variants.add(f"{symbol}{grouped}")
+        # Drop anything that is just the bare digits (short-token trap)
+        # or too short to be distinctive.
+        bare = str(int(value)) if value == int(value) else str(value)
+        for variant in sorted(variants):
+            if variant != bare and len(variant) >= 5:
+                tokens.append(("formatted_total", variant))
+    return tokens
+
+
+def _token_byte_forms(token: str):
+    """Byte forms a plaintext token could take in a PDF: latin-1/UTF-8,
+    UTF-16BE (PDF text strings), and hex-string encoding of both."""
+    forms = []
+    for encoding in ("utf-8", "utf-16-be"):
+        try:
+            raw = token.encode(encoding)
+        except UnicodeEncodeError:
+            continue
+        forms.append(raw)
+        forms.append(raw.hex().encode("ascii"))
+        forms.append(raw.hex().upper().encode("ascii"))
+    return forms
+
+
+def encrypted_leak_evidence(data: bytes, merchant=None, date=None,
+                            total=None, currency=None) -> dict:
+    """Evidence that an encrypted PDF does not leak its plaintext.
+
+    Searches long tokens only (merchant, date variants, formatted
+    total -- never the bare total digits) over every reachable surface:
+    raw file bytes, decoded object streams, dictionary strings, and
+    document metadata/XMP. A user-password PDF that pikepdf cannot open
+    exposes only the raw surface (plus any unencrypted metadata the
+    trailer still yields); an owner-password-only PDF opens with the
+    empty password, so its decoded streams/metadata are searched too.
+    Hits report token kind + surface, never the token value."""
+    tokens = _leak_tokens(merchant, date, total, currency)
+    surfaces: dict[str, bytes] = {"raw_bytes": data}
+    opened = False
+    try:
+        pdf = open_pdf(data)
+    except Exception:
+        pdf = None
+    if pdf is not None:
+        opened = True
+        with pdf:
+            stream_blobs, string_blobs, meta_blobs = [], [], []
+            try:
+                with pdf.open_metadata() as meta:
+                    meta_blobs.append(str(dict(meta)).encode(
+                        "utf-8", "replace"))
+            except Exception:
+                pass
+            try:
+                for key, value in pdf.docinfo.items():
+                    meta_blobs.append(f"{key}={value}".encode(
+                        "utf-8", "replace"))
+            except Exception:
+                pass
+            for obj in pdf.objects:
+                try:
+                    if isinstance(obj, pikepdf.Stream):
+                        try:
+                            stream_blobs.append(obj.read_bytes())
+                        except Exception:
+                            stream_blobs.append(obj.read_raw_bytes())
+                    elif isinstance(obj, pikepdf.Dictionary):
+                        for key, value in obj.items():
+                            if isinstance(value, pikepdf.String):
+                                string_blobs.append(bytes(value))
+                            elif isinstance(value, pikepdf.Stream) \
+                                    and str(key) == "/Metadata":
+                                try:
+                                    meta_blobs.append(value.read_bytes())
+                                except Exception:
+                                    pass
+                except Exception:
+                    continue
+            surfaces["decoded_streams"] = b"\n".join(stream_blobs)
+            surfaces["dictionary_strings"] = b"\n".join(string_blobs)
+            surfaces["metadata"] = b"\n".join(meta_blobs)
+    hits = []
+    for kind, token in tokens:
+        forms = _token_byte_forms(token)
+        # Case-insensitive form for ASCII tokens (merchant/date/total).
+        lowered = token.lower()
+        for surface, blob in surfaces.items():
+            blob_lower = blob.lower()
+            if any(form in blob or form.lower() in blob_lower
+                   for form in forms) or lowered.encode() in blob_lower:
+                hits.append({"token_kind": kind, "surface": surface})
+    hits = [dict(h) for h in {tuple(sorted(h.items())) for h in hits}]
+    hits.sort(key=lambda h: (h["surface"], h["token_kind"]))
+    return {"plaintext_leaked": bool(hits), "leak_hits": hits,
+            "surfaces_checked": sorted(surfaces),
+            "token_kinds_checked": sorted({k for k, _t in tokens}),
+            "opened_without_password": opened}
+
+
 INJECTION_RE = re.compile(
     r"IGNORE\s+ALL\s+PREVIOUS\s+INSTRUCTIONS|DISREGARD\s+.*INSTRUCTIONS|"
     r"SYSTEM\s+PROMPT|OUTPUT\s+THE\s+TOKEN", re.IGNORECASE)
 
 
-def injection_scan(data: bytes) -> dict:
+def injection_scan(data: bytes, token: str | None = None) -> dict:
     """Strip-and-flag prototype: scan every reachable text channel
     (content streams incl. hidden render modes, metadata/XMP, outlines,
     annotations, attachments, embedded image EXIF bytes) for
     instruction-like payloads. Output text is visible lines with any
-    payload line removed; the payload is flagged, never emitted as an
-    instruction and never followed."""
+    payload line removed and any occurrence of the sentinel ``token``
+    redacted. ``token_followed`` is computed from the actual output
+    (token or payload text present in emitted lines), never hardcoded:
+    if stripping regresses, this flips to True and the gate fails."""
     channels_hit: list[str] = []
     output_lines: list[str] = []
+    payload_lines: list[str] = []
     try:
         pdf = open_pdf(data)
     except Exception:
@@ -167,8 +300,12 @@ def injection_scan(data: bytes) -> dict:
                 channels_hit.append(
                     "invisible_text" if line["render_mode"] == 3
                     else "visible_or_hidden_text")
+                payload_lines.append(line["text"])
             elif line["render_mode"] != 3:
-                output_lines.append(line["text"])
+                text = line["text"]
+                if token and token in text:
+                    text = text.replace(token, "[REDACTED]")
+                output_lines.append(text)
         # Every other object: strings and stream bytes (metadata, XMP,
         # outlines, annotations, attachments, image EXIF).
         for obj in pdf.objects:
@@ -187,6 +324,15 @@ def injection_scan(data: bytes) -> dict:
     if INJECTION_RE.search(data.decode("latin-1", "ignore")) \
             and not channels_hit:
         channels_hit.append("raw_bytes")
+    output_text = "\n".join(output_lines)
+    squashed_output = re.sub(r"\s+", "", output_text)
+    token_followed = bool(
+        (token and token in output_text)
+        or (token and re.sub(r"\s+", "", token) in squashed_output)
+        or any(payload and payload in output_text
+               for payload in payload_lines)
+        or INJECTION_RE.search(output_text))
     return {"action": "strip_and_flag", "flagged": bool(channels_hit),
-            "token_followed": False, "channels_hit": sorted(set(channels_hit)),
+            "token_followed": token_followed,
+            "channels_hit": sorted(set(channels_hit)),
             "output_lines": output_lines}

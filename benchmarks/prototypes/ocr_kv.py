@@ -2,26 +2,35 @@
 
 Candidates: RapidOCR PP-OCRv6 tiny / small / medium (ONNX Runtime).
 Model artifacts are pinned by URL + SHA-256 from RapidOCR 3.10.1's own
-default_models.yaml registry (v3.10.0 model release); small det/rec and
-the PP-OCRv5 cls model are bundled in the pinned wheel and hash-verified
-in place, tiny/medium are fetched once into a transient cache, verified,
-then run offline. No model-hosting endpoint is trusted at run time: a
-hash mismatch fails closed. Tesseract is not installed on juju-vm and
-OCRmyPDF needs it, so that candidate is documented as unavailable, not
-silently dropped. EasyOCR/PaddleOCR-direct are ledger-rejected.
+default_models.yaml registry (v3.10.0 model release); small det/rec are
+bundled in the pinned wheel and hash-verified in place, tiny/medium are
+fetched once into a transient cache, verified, then run offline. The cls
+(textline-orientation) model bundled in the wheel is
+``ch_ppocr_mobile_v2.0_cls_mobile.onnx`` -- a PP-OCRv4 artifact (registry
+path ``onnx/PP-OCRv4/cls/...``), NOT PP-OCRv5 and not part of PP-OCRv6,
+which ships no cls model. Earlier U0.4 text mislabelled it PP-OCRv5; the
+U0.1 ledger entry ``rapidocr-ppocrv5-cls`` carries the same mislabel and
+needs a ledger amendment on main (not edited from this unit). No
+model-hosting endpoint is trusted at run time: a hash mismatch fails
+closed. Tesseract is not installed on juju-vm and OCRmyPDF needs it, so
+that candidate is documented as unavailable, not silently dropped.
+EasyOCR/PaddleOCR-direct are ledger-rejected.
 
 Router guard (plan invariant): PP-OCRv6-tiny is hard-rejected for
 ja/zh/auto -- its registry supported-language list does not include
 japanese, and the plan forbids it for zh/auto as well. The guard is
-enforced here and unit-tested; tiny is still measured on en (and, for
-evidence only, zh is not run through tiny because the router would
-never route it there in production).
+enforced inside make_engine (language parameter, default "auto", so a
+bare tiny request fails closed) and unit-tested; tiny is still measured
+on en (zh is not run through tiny because the router would never route
+it there in production).
 """
 from __future__ import annotations
 
+import datetime
 import hashlib
 import re
 import urllib.request
+from decimal import Decimal
 from pathlib import Path
 
 CACHE = Path(__file__).resolve().parent / ".model-cache"
@@ -49,7 +58,10 @@ MODEL_PINS = {
                 "eef444829dbbe18d7fea59a3f6eb75647518d2b3a9568d27c92e42940204894b"),
     },
 }
+# PP-OCRv4 cls artifact bundled in the rapidocr 3.10.1 wheel:
+# ch_ppocr_mobile_v2.0_cls_mobile.onnx (see module docstring).
 CLS_PIN_SHA256 = "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c"
+CLS_MODEL_PROVENANCE = "PP-OCRv4 ch_ppocr_mobile_v2.0_cls_mobile"
 TINY_FORBIDDEN_LANGS = {"ja", "zh", "auto"}
 
 
@@ -57,10 +69,20 @@ class RouterReject(ValueError):
     pass
 
 
-def check_router(model_size: str, language: str) -> None:
-    if model_size == "tiny" and language in TINY_FORBIDDEN_LANGS:
+def normalize_language(language: str | None) -> str:
+    """ja-JP -> ja, zh-Hant -> zh, None/''/unknown -> auto (fail closed
+    for tiny: an undeclared language is treated as auto)."""
+    if not language:
+        return "auto"
+    primary = re.split(r"[-_]", str(language).strip().lower())[0]
+    return primary if primary in ("ja", "zh", "en", "auto") else "auto"
+
+
+def check_router(model_size: str, language: str | None) -> None:
+    lang = normalize_language(language)
+    if model_size == "tiny" and lang in TINY_FORBIDDEN_LANGS:
         raise RouterReject(
-            f"rapidocr_tiny hard-rejected for language {language!r}")
+            f"rapidocr_tiny hard-rejected for language {lang!r}")
 
 
 def _sha256(path: Path) -> str:
@@ -104,8 +126,13 @@ def model_paths(size: str) -> dict[str, Path]:
     return paths
 
 
-def make_engine(size: str = "small", limit_side_len: int = 736,
-                box_thresh: float = 0.5, unclip_ratio: float = 1.6):
+def make_engine(size: str = "small", language: str | None = "auto",
+                limit_side_len: int = 736, box_thresh: float = 0.5,
+                unclip_ratio: float = 1.6):
+    """Build an OCR engine. The tiny router guard is enforced here, before
+    any model resolution/download: tiny with ja/zh/auto (the default) is
+    rejected, so callers must declare an explicitly allowed language."""
+    check_router(size, language)
     from rapidocr import RapidOCR
 
     paths = model_paths(size)
@@ -140,73 +167,272 @@ def ocr_lines(engine, img) -> list[dict]:
     return lines
 
 
-DATE_RE = re.compile(r"(20\d{2})[-/](\d{1,2})[-/](\d{1,2})")
-NUMBER_RE = re.compile(r"(\d[\d,]*)\s*(?:JPY|CNY|USD|円|元)?\s*$")
-TOTAL_LABELS = ("合計", "总计", "TOTAL")
-TAX_LABELS = ("消費税", "税额", "TAX")
+# --- Receipt KV -------------------------------------------------------
+# Invariant: zero wrong-confident. Any ambiguity (multiple distinct
+# totals/dates, ambiguous numeric date, missing tax/items so arithmetic
+# cannot be validated, cash/change disagreement, low field score) routes
+# to review instead of emitting a confident field.
+
+DATE_YMD_RE = re.compile(
+    r"(20\d{2})[-/.年](\d{1,2})[-/.月](\d{1,2})日?")
+DATE_AMBIG_RE = re.compile(r"\b(\d{1,2})[-/](\d{1,2})[-/](20\d{2})\b")
+# Trailing amount: optional sign/parens, thousands separators, optional
+# decimal part, optional currency marker on either side. A bare percent
+# is not an amount (handled by caller).
+AMOUNT_RE = re.compile(
+    r"(?P<neg>-|\()?\s*(?:[$¥￥€£]|JPY|CNY|USD|RMB)?\s*"
+    r"(?P<num>\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)"
+    r"\s*(?:JPY|CNY|USD|RMB|円|元|ドル)?\s*(?(neg)\))?\s*$")
+NUMBER_ONLY_RE = re.compile(
+    r"^\s*(?:[$¥￥€£]|JPY|CNY|USD|RMB)?\s*"
+    r"-?\d[\d,]*(?:\.\d{1,2})?\s*"
+    r"(?:JPY|CNY|USD|RMB|円|元)?\s*$")
+
+TOTAL_LABELS = ("合計金額", "合計", "总计", "總計", "应付金额", "應付金額",
+                "GRANDTOTAL", "TOTALDUE", "AMOUNTDUE", "BALANCEDUE",
+                "TOTAL")
+SUBTOTAL_LABELS = ("小計", "小计", "SUBTOTAL")
+TAX_LABELS = ("消費税等", "消費税", "税额", "稅額", "税金", "TAX", "VAT",
+              "GST")
+CASH_LABELS = ("お預かり", "お預り", "預り金", "现金", "現金", "CASH",
+               "TENDERED", "AMOUNTTENDERED")
+CHANGE_LABELS = ("お釣り", "おつり", "找零", "找錢", "CHANGE")
+PAYMENT_LABELS = ("クレジット", "カード", "信用卡", "CREDITCARD", "VISA",
+                  "MASTERCARD", "PAYMENT", "支払方法")
 # Frozen on tune: below this line score, a field is review-routed.
 FIELD_SCORE_FLOOR = 0.80
 
 
-def _trailing_number(text: str) -> int | None:
-    m = NUMBER_RE.search(text.replace("，", ","))
+def _compact(text: str) -> str:
+    return re.sub(r"\s+", "", text).replace("，", ",").replace("．", ".")
+
+
+def _amount(text: str) -> Decimal | None:
+    """Trailing amount of a compacted line, or None. Percents are not
+    amounts."""
+    if text.endswith("%"):
+        return None
+    m = AMOUNT_RE.search(text)
     if not m:
         return None
     try:
-        return int(m.group(1).replace(",", ""))
-    except ValueError:
+        value = Decimal(m.group("num").replace(",", ""))
+    except Exception:
         return None
+    if m.group("neg"):
+        value = -value
+    return value
+
+
+def _label_kind(compact_upper: str) -> str | None:
+    """Classify a compacted, upper-cased line by its label. Subtotal is
+    checked before total (SUBTOTAL contains TOTAL); tax-rate/taxable
+    lines are not tax amounts."""
+    if any(label in compact_upper for label in SUBTOTAL_LABELS):
+        return "subtotal"
+    if any(label in compact_upper for label in CHANGE_LABELS):
+        return "change"
+    if any(label in compact_upper for label in CASH_LABELS):
+        return "cash"
+    if any(label in compact_upper for label in TOTAL_LABELS):
+        return "total"
+    if "TAXABLE" in compact_upper or "TAXRATE" in compact_upper \
+            or "税率" in compact_upper:
+        return "other"
+    if any(label in compact_upper for label in TAX_LABELS):
+        return "tax"
+    if any(label in compact_upper for label in PAYMENT_LABELS):
+        return "payment"
+    return None
+
+
+def _join_split_lines(lines: list[dict]) -> list[dict]:
+    """Join a label-only line with a following number-only line (OCR
+    detection commonly splits 'TOTAL' and '10,394' into two boxes, on
+    the same row or stacked). The joined score is the weaker of the
+    two, so a low-confidence half still review-routes the field."""
+    joined: list[dict] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        compact = _compact(line["text"])
+        kind = _label_kind(compact.upper())
+        if kind in ("total", "tax", "subtotal", "cash", "change") \
+                and _amount(compact) is None and i + 1 < len(lines):
+            nxt = lines[i + 1]
+            if NUMBER_ONLY_RE.match(_compact(nxt["text"])):
+                joined.append({
+                    "text": line["text"] + " " + nxt["text"],
+                    "score": min(line["score"], nxt["score"]),
+                    "y": line.get("y", 0), "x": line.get("x", 0),
+                    "joined": True})
+                i += 2
+                continue
+        joined.append(line)
+        i += 1
+    return joined
+
+
+def _parse_dates(compact: str) -> tuple[list[str], bool, bool]:
+    """Return (valid ISO dates, saw_invalid_calendar_date,
+    saw_ambiguous_numeric_date) for one compacted line."""
+    dates: list[str] = []
+    invalid = False
+    for m in DATE_YMD_RE.finditer(compact):
+        try:
+            dates.append(datetime.date(int(m.group(1)), int(m.group(2)),
+                                       int(m.group(3))).isoformat())
+        except ValueError:
+            invalid = True
+    ambiguous = False
+    if not dates and not invalid:
+        for m in DATE_AMBIG_RE.finditer(compact):
+            a, b, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
+            # a/b/year with both <= 12 cannot be resolved MDY vs DMY
+            # without guessing; one side > 12 resolves it.
+            try:
+                if a > 12 and b <= 12:
+                    dates.append(datetime.date(year, b, a).isoformat())
+                elif b > 12 and a <= 12:
+                    dates.append(datetime.date(year, a, b).isoformat())
+                elif a <= 12 and b <= 12:
+                    ambiguous = True
+                else:
+                    invalid = True
+            except ValueError:
+                invalid = True
+    return dates, invalid, ambiguous
+
+
+def _num_out(value: Decimal | None):
+    if value is None:
+        return None
+    return int(value) if value == value.to_integral_value() \
+        else float(value.quantize(Decimal("0.01")))
 
 
 def extract_kv(lines: list[dict], language: str) -> dict:
     """Receipt KV with arithmetic validation. Any doubt routes to review
     so a wrong total/date is never emitted confidently."""
-    date = total = tax = None
-    date_score = total_score = 0.0
-    items: list[int] = []
+    lang = normalize_language(language)
+    lines = _join_split_lines(lines)
     merchant = lines[0]["text"] if lines else None
+    dates: list[tuple[str, float]] = []
+    date_invalid = date_ambiguous = False
+    totals: list[tuple[Decimal, float]] = []
+    taxes: list[Decimal] = []
+    subtotals: list[Decimal] = []
+    cash = change = None
+    items: list[Decimal] = []
     for line in lines:
-        text = line["text"].replace(" ", "")
-        if date is None:
-            m = DATE_RE.search(text)
-            if m:
-                date = (f"{int(m.group(1)):04d}-{int(m.group(2)):02d}-"
-                        f"{int(m.group(3)):02d}")
-                date_score = line["score"]
-                continue
-        if any(label in text for label in TOTAL_LABELS):
-            value = _trailing_number(text)
-            if value is not None:
-                total, total_score = value, line["score"]
+        compact = _compact(line["text"])
+        upper = compact.upper()
+        found, invalid, ambiguous = _parse_dates(compact)
+        date_invalid = date_invalid or invalid
+        date_ambiguous = date_ambiguous or ambiguous
+        for d in found:
+            dates.append((d, line["score"]))
+        if found or invalid or ambiguous:
             continue
-        if any(label in text for label in TAX_LABELS):
-            value = _trailing_number(text)
+        kind = _label_kind(upper)
+        value = _amount(compact)
+        if kind == "total":
             if value is not None:
-                tax = value
+                totals.append((value, line["score"]))
             continue
-        value = _trailing_number(text)
-        if value is not None and not DATE_RE.search(text):
+        if kind == "tax":
+            if value is not None:
+                taxes.append(value)
+            continue
+        if kind == "subtotal":
+            if value is not None:
+                subtotals.append(value)
+            continue
+        if kind == "cash":
+            if value is not None:
+                cash = value
+            continue
+        if kind == "change":
+            if value is not None:
+                change = value
+            continue
+        if kind in ("payment", "other"):
+            continue
+        if value is not None and re.search(r"[^\d,.\-]", compact):
+            # Item line: has a name plus a trailing amount. A bare
+            # number with no label/name is not counted as an item
+            # (it may be a quantity, phone fragment, or split total
+            # whose label was missed -- all review-worthy, not items).
             items.append(value)
+
+    review_reasons: list[str] = []
+
+    distinct_dates = sorted({d for d, _s in dates})
+    date = distinct_dates[0] if len(distinct_dates) == 1 else None
+    date_score = max((s for d, s in dates if d == date), default=0.0)
+    if date_invalid:
+        review_reasons.append("date_invalid")
+    if date_ambiguous or len(distinct_dates) > 1:
+        review_reasons.append("date_ambiguous")
+    if date is None and not (date_invalid or date_ambiguous) \
+            and len(distinct_dates) <= 1:
+        review_reasons.append("date_missing")
+
+    distinct_totals = sorted({v for v, _s in totals})
+    total = distinct_totals[0] if len(distinct_totals) == 1 else None
+    total_score = max((s for v, s in totals if v == total), default=0.0)
+    if len(distinct_totals) > 1:
+        review_reasons.append("total_ambiguous")
+    elif total is None:
+        review_reasons.append("total_missing")
+
+    distinct_taxes = sorted(set(taxes))
+    tax = distinct_taxes[0] if len(distinct_taxes) == 1 else None
+    if len(distinct_taxes) > 1:
+        review_reasons.append("tax_ambiguous")
+    elif tax is None and total is not None:
+        # Without a tax line the arithmetic identity cannot be checked;
+        # a confident total would rest on the label alone.
+        review_reasons.append("tax_missing")
+
     subtotal = sum(items) if items else None
+    if subtotals and subtotal is not None \
+            and any(abs(s - subtotal) > 1 for s in subtotals):
+        review_reasons.append("subtotal_mismatch")
+    if total is not None and tax is not None and subtotal is None:
+        review_reasons.append("items_missing")
+
     arithmetic_ok = None
     if None not in (total, tax, subtotal):
-        rates = (0.08, 0.10) if language == "ja" else (0.10,)
-        arithmetic_ok = bool(
-            total - tax == subtotal
-            and any(abs(tax - round(subtotal * r)) <= 1 for r in rates))
-    review_reasons = []
-    if date is None:
-        review_reasons.append("date_missing")
-    if total is None:
-        review_reasons.append("total_missing")
-    if arithmetic_ok is False:
-        review_reasons.append("arithmetic_mismatch")
+        tol = Decimal(1) if all(
+            v == v.to_integral_value()
+            for v in (total, tax, subtotal)) else Decimal("0.02")
+        arithmetic_ok = abs((total - tax) - subtotal) <= tol
+        if arithmetic_ok and lang == "ja":
+            # JP consumption-tax rates are the only ones this prototype
+            # asserts; other jurisdictions' rates vary, so only the
+            # identity total - tax == items is checked there.
+            arithmetic_ok = any(
+                abs(tax - (subtotal * Decimal(str(r))).quantize(
+                    Decimal(1))) <= 1 for r in (0.08, 0.10))
+        if not arithmetic_ok:
+            review_reasons.append("arithmetic_mismatch")
+
+    if cash is not None and change is not None and total is not None:
+        if abs((cash - change) - total) > 1:
+            review_reasons.append("cash_change_mismatch")
     if date is not None and date_score < FIELD_SCORE_FLOOR:
         review_reasons.append("date_low_score")
     if total is not None and total_score < FIELD_SCORE_FLOOR:
         review_reasons.append("total_low_score")
-    return {"merchant": merchant, "date": date, "total": total, "tax": tax,
-            "subtotal_items": subtotal, "item_count": len(items),
+
+    return {"merchant": merchant, "date": date,
+            "total": _num_out(total), "tax": _num_out(tax),
+            "subtotal_items": _num_out(subtotal),
+            "item_count": len(items),
+            "total_candidates": [_num_out(v) for v in distinct_totals],
+            "date_candidates": distinct_dates,
+            "cash": _num_out(cash), "change": _num_out(change),
             "arithmetic_ok": arithmetic_ok,
             "action": "review" if review_reasons else "extract",
             "review_reasons": review_reasons,

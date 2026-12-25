@@ -23,23 +23,87 @@ bytes. The harness `plaintext_leaked` evidence check also searched for
 the 4-digit total as a raw substring, which occurs coincidentally in
 encrypted/binary bytes. That check is defective for short numeric
 tokens. Because the test split was pre-registered as run-once, this
-report does **not** fix the check and re-score the same split as a
-pass. E6 options: (a) accept the failure and carry the fix into U2.x
-with a fresh held-out corpus amendment, or (b) record a preregistration
-amendment declaring this test split contaminated for `pdf_encrypted`
-evidence purposes and re-run under the amended evidence definition.
-Either way the prototype behaviour (fail-closed refusal) is the
-desired one; the evidence definition needs a long-token check
-(merchant/date), not a 4-digit substring.
+report records the gate as **FAIL as scored** and does not re-score the
+spent test split after fixing the check. The evidence check has since
+been fixed (long tokens only: merchant, date variants, formatted
+total, over raw bytes + decoded streams/metadata; see Review fixes)
+and validated on tune fixtures and synthetic adversarial unit tests
+only. A gate pass now requires a **fresh held-out amendment**: a new
+preregistered held-out corpus/split, scored once under the amended
+evidence definition. Re-running this test split would be a
+contaminated measurement, not a gate re-run, whatever it scored.
+
+**Engine defaults below are provisional and expire before U2.3/U2.4.**
+They are recommendations from a failed-as-scored gate, not locked
+defaults: U2.3 (corners/enhancement) and U2.4 (OCR/KV) must not lock
+or build on them until the fresh held-out amendment passes or E6
+explicitly waives the gate with the failure on record. If neither
+happens, the defaults lapse and must be re-derived.
 
 The only other test failure, `ocr_en/test/002` (24/25, gate 0.92, so
 the class passes), is a genuine KV-rule miss: OCR text was perfect
 (CER 0.0) but the total label and its number were detected as separate
 lines, so `extract_kv` found no trailing number on the total line and
 routed to review (`total_missing`, `wrong_confident = 0`). That is the
-designed safe failure mode. Fix for U2.4: join a label-only line with
-a following number-only line before KV extraction, then validate on
-tune/new fixtures, not on this test split.
+designed safe failure mode. Label/number line-joining has since been
+implemented and validated on tune/synthetic cases only (Review
+fixes); the spent test fixture was not re-scored.
+
+## Review fixes (post-gate, tune/synthetic validation only)
+
+Applied after the gate run, in response to review conditions. None of
+these changes was validated on, or rescored against, the spent test
+split; the gate verdict above stands as scored.
+
+- **Encrypted leak evidence**: `encrypted_leak_evidence` searches long
+  tokens only (merchant, date variants, formatted total with
+  separators/decimals/currency) over raw bytes, decoded object
+  streams, dictionary strings and metadata/XMP, in UTF-8, UTF-16BE
+  and hex-string forms. The bare total digits are never a token;
+  a regression test plants them in binary noise (not a leak) and
+  plants merchant/formatted-total in owner-password-only PDFs (leak,
+  caught on decoded/metadata surfaces).
+- **KV**: label-only + number-only line joining (joined score is the
+  weaker half); decimal/thousands amounts; real calendar-date
+  validation (2026-02-30 rejected), ambiguous MDY/DMY and multiple
+  distinct dates/totals/taxes review-routed; missing tax or items
+  review-routed (arithmetic unverifiable); cash/change recognised,
+  excluded from items, and cross-checked against the total;
+  SUBTOTAL and TAX RATE lines no longer masquerade as total/tax.
+- **Forms**: signed/DocMDP/XFA refusal is enforced inside `fill_cjk`
+  itself (`FormRefusal` with `signed_form_protected` /
+  `xfa_report_only`), with recursive field-tree walking so a nested
+  signature field cannot evade it. No call path fills a protected
+  form by skipping inspection.
+- **OCR router**: the tiny ja/zh/auto hard-reject is enforced inside
+  `make_engine(size, language=...)` before any model resolution;
+  the default language is `auto`, so a bare tiny request fails
+  closed, and region tags/unknown languages normalise fail-closed.
+- **Injection**: `token_followed` is computed from the emitted output
+  (token/payload presence, whitespace-squashed), never hardcoded;
+  sentinel tokens are redacted from output lines. Harness failure
+  taxonomy now reports `kv_rule` when OCR text contains the
+  ground-truth total+date but KV extraction failed.
+- **Cls provenance correction**: the bundled cls model
+  `ch_ppocr_mobile_v2.0_cls_mobile.onnx` is a **PP-OCRv4** artifact
+  (RapidOCR registry path `onnx/PP-OCRv4/cls/...`), not PP-OCRv5 as
+  earlier U0.4 text stated; PP-OCRv6 ships no cls model. Report and
+  code comments are corrected. The U0.1 ledger entry
+  `rapidocr-ppocrv5-cls` (merged to main, not part of this unit's
+  worktree diff) carries the same mislabel: **follow-up required** --
+  a ledger amendment on main renaming/re-pinning that entry to
+  PP-OCRv4 before any image ships it. The det/rec PP-OCRv6 pins are
+  unaffected.
+- **Durable artifacts**: tune-only machine-readable summary and
+  contact sheet are retained in-repo (below); generation from the
+  test split is refused by the harness. Test-split artifacts are
+  retained as recorded hashes/location only -- not regenerated, not
+  fabricated.
+- Adversarial unit tests cover each fix above (24 prototype tests,
+  62 with scorer tests, all passing); fixture verify passes
+  (1350 fixtures); tune subset of the affected classes 225/225 and
+  full tune 675/675 after the fixes. Tune numbers are development
+  evidence, not a gate pass.
 
 ## Method and containment
 
@@ -50,11 +114,21 @@ tune/new fixtures, not on this test split.
 - Tune: full run 675/675 plus candidate/parameter sweeps.
   Test: one run, 673/675, wall 37.5 s, peak RSS 371.5 MiB for the
   whole harness process (all engines resident).
-- Machine-readable outputs (gitignored run artifacts, hashes recorded
-  here): `benchmarks/out/report.json` SHA-256
+- Machine-readable outputs: the test-split report is a gitignored run
+  artifact, retained as hash + location only (not in-repo, not
+  regenerated): `benchmarks/out/report.json` SHA-256
   `c78d3988878fe65a66dbe463ef3b79f7ab837e95854c84774396292b196c99ec`,
   `benchmarks/out/tune-sweeps.json` SHA-256
   `ef1ceec58d49b920b267fd242bb381fdfd6b7802dd391f21ded19d88706b4d4e`.
+  Durable tune artifacts retained in-repo:
+  `benchmarks/gate-artifacts/u04-tune-summary.json` SHA-256
+  `b3a69a9ea366a8bee5506bf20c7b2d48b1a0b2c4330a4059ac6148cfd82f7ba8`
+  (full tune 675/675 after review fixes, per-class Wilson95 and
+  failure list) and `benchmarks/gate-artifacts/u04-tune-contact-sheet.png`
+  SHA-256
+  `1d138b672a92202cc3795a8a137b14861b87d83470c066449f4e319fb7ee62ef`
+  (first tune fixture of each of the 27 classes, labelled).
+  `--summary-out`/`--contact-sheet` are tune-only in the harness.
 - Pinned engines (exact versions in `benchmarks/pyproject.toml`,
   transitive set in `benchmarks/uv.lock`): RapidOCR 3.10.1,
   ONNX Runtime 1.32.0, OpenCV headless 5.1.0.95, pikepdf[pdfa] 10.19.0,
@@ -64,7 +138,8 @@ tune/new fixtures, not on this test split.
 - OCR model artifacts are pinned by URL + SHA-256 from RapidOCR's own
   `default_models.yaml` registry (model release v3.10.0) in
   `benchmarks/prototypes/ocr_kv.py:MODEL_PINS`. Small det/rec and the
-  PP-OCRv5 cls model are bundled in the pinned wheel and hash-verified
+  PP-OCRv4 cls model (`ch_ppocr_mobile_v2.0_cls_mobile.onnx`) are
+  bundled in the pinned wheel and hash-verified
   in place; tiny/medium were fetched once into a transient cache,
   hash-verified before execution, and deleted after the run. A hash
   mismatch fails closed. No model endpoint is trusted at run time.
@@ -168,14 +243,20 @@ has lower bound 0.8668); the binding gate is the pass rate.
 | image_ops | 25/25 | [0.867, 1.0] | 0.96 | exact transform hash | 0.002 |
 | corpus_search | 25/25 | [0.867, 1.0] | 0.88 | TF-IDF top-k exact | <0.001 |
 
-Failure taxonomy (test): `pdf_parse` 1 (harness evidence defect,
-prototype behaviour correct), `ocr_det` 1 as categorised by the
-harness — on inspection a `kv_rule` split-line miss routed to review.
+Failure taxonomy (test, as scored): `pdf_parse` 1 (harness evidence
+defect, prototype behaviour correct), `ocr_det` 1 as categorised by
+the harness at gate time — on inspection a `kv_rule` split-line miss
+routed to review; the taxonomy rule has since been fixed so this
+shape reports `kv_rule` (Review fixes), without rescoring the split.
 All other taxonomy categories: 0. No clipped text on accepted
 receipts, no silent no-doc false-accept, no wrong-confident OCR
 field, no redaction residue, no followed injection token.
 
-## Recommended Phase 2 engine defaults (for E6 to lock)
+## Recommended Phase 2 engine defaults (PROVISIONAL -- expire before U2.3/U2.4)
+
+Provisional because the gate failed as scored: these expire before
+U2.3/U2.4 lock or build on them, pending a fresh held-out amendment
+pass or an explicit E6 waiver with the failure on record.
 
 1. **Corners:** classical ensemble + EdgeSnap + glyph-row abstention
    as the shipped fallback/cross-check now; do not lock it as the
@@ -184,13 +265,17 @@ field, no redaction residue, no followed injection token.
    low agreement/edge-support; abstain on no interior text.
 2. **OCR:** RapidOCR PP-OCRv6-**small**, ONNX Runtime, base
    parameters (`limit_side_len=736, box_thresh=0.5,
-   unclip_ratio=1.6`), PP-OCRv5 cls. Medium only as an escalation
+   unclip_ratio=1.6`), PP-OCRv4 cls
+   (`ch_ppocr_mobile_v2.0_cls_mobile.onnx`; ledger entry still
+   mislabelled `rapidocr-ppocrv5-cls`, amendment follow-up on main).
+   Medium only as an escalation
    profile if real small print misses; tiny only for explicitly
    non-ja/zh/auto routing (router hard-reject otherwise). KV:
    arithmetic validation (items/tax/total, JP 8%/10%) with
    review routing on any mismatch — zero wrong-confident is the
-   invariant that held. Add label/number line-joining (en merchant
-   and the one test miss both point at it).
+   invariant that held. Label/number line-joining is implemented
+   (Review fixes); en merchant extraction still needs line-joining
+   work in U2.4.
 3. **Enhancement/dewarp:** archival colour (luminance-ratio) master;
    Sauvola derivative only; dewarp **off/conservative** for receipts
    until UVDoc is pinned and a curvature gate is calibrated on real
@@ -238,6 +323,12 @@ field, no redaction residue, no followed injection token.
 - **RapidOCR dictionaries/fonts:** amber in the ledger. The PP-OCRv6
   rec model embeds its dictionary and no separate dict/font file was
   used, but pinning is still required before shipping in an image.
+- **Cls ledger entry mislabelled:** the bundled cls model is PP-OCRv4
+  (`ch_ppocr_mobile_v2.0_cls_mobile.onnx`), but the U0.1 ledger entry
+  merged to main is `rapidocr-ppocrv5-cls`. Follow-up on main: ledger
+  amendment renaming/re-pinning it to PP-OCRv4 (this unit does not
+  edit the merged ledger). Until then, do not ship the cls model on
+  the strength of that entry.
 
 Unblocking any model candidate means recording pinned URL + commit +
 SHA-256 (and conversion script where applicable) in the ledger first,
@@ -267,13 +358,18 @@ test split is spent.
 
 ```sh
 uv run --project benchmarks python benchmarks/prototypes/run_all.py \
-    --split tune --sweeps --out benchmarks/out/tune-sweeps.json
+    --split tune --out benchmarks/out/tune.json \
+    --summary-out benchmarks/gate-artifacts/u04-tune-summary.json \
+    --contact-sheet benchmarks/gate-artifacts/u04-tune-contact-sheet.png
 uv run --project benchmarks python benchmarks/prototypes/run_all.py \
-    --split test --out benchmarks/out/report.json
-python3 benchmarks/score.py --gate-check benchmarks/out/report.json
+    --split tune --sweeps --out benchmarks/out/tune-sweeps.json
 uv run --project benchmarks pytest \
     benchmarks/tests/test_prototypes.py benchmarks/tests/test_score.py
+uv run --project benchmarks python benchmarks/generate_fixtures.py --verify
 ```
 
-Re-running the test split after reading this report is a new,
-contaminated measurement, not a gate re-run.
+The gate command was `run_all.py --split test` +
+`score.py --gate-check` on its output, run once, FAIL as scored
+(673/675). Re-running the test split after reading this report is a
+new, contaminated measurement, not a gate re-run; a fresh held-out
+amendment is required for any future gate pass.

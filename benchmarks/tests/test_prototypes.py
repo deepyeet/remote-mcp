@@ -150,3 +150,260 @@ def test_sweeps_refused_on_test_split():
     with pytest.raises(SystemExit):
         run_all.main(["--split", "test", "--sweeps",
                       "--out", "/tmp/never.json"])
+
+
+# --- U0.4 review-condition adversarial tests (synthetic only) ---------
+
+def _lines(*texts, score=0.99):
+    return [{"text": t, "score": score, "y": i, "x": 0}
+            for i, t in enumerate(texts)]
+
+
+def test_router_enforced_inside_make_engine():
+    # Bare tiny (default language=auto) and ja/zh/unknown/None all fail
+    # closed before any model download; region tags normalize.
+    for kwargs in ({}, {"language": "ja"}, {"language": "zh-Hant"},
+                   {"language": "JA-jp"}, {"language": None},
+                   {"language": ""}, {"language": "fr"}):
+        with pytest.raises(ocr_kv.RouterReject):
+            ocr_kv.make_engine("tiny", **kwargs)
+    ocr_kv.check_router("tiny", "en-US")
+    assert ocr_kv.CLS_MODEL_PROVENANCE.startswith("PP-OCRv4")
+
+
+def test_kv_split_label_number_joining():
+    kv = ocr_kv.extract_kv(_lines(
+        "SHOP", "DATE 2026-01-02", "TEA 100", "TAX", "10",
+        "TOTAL", "110 USD"), "en")
+    assert kv["action"] == "extract"
+    assert kv["total"] == 110 and kv["tax"] == 10
+    # Joined field inherits the weaker score -> review, not confident.
+    lines = _lines("SHOP", "DATE 2026-01-02", "TEA 100", "TAX 10",
+                   "TOTAL")
+    lines.append({"text": "110", "score": 0.5, "y": 5, "x": 0})
+    kv = ocr_kv.extract_kv(lines, "en")
+    assert kv["total"] == 110 and kv["action"] == "review"
+    assert "total_low_score" in kv["review_reasons"]
+
+
+def test_kv_decimals_and_thousands():
+    kv = ocr_kv.extract_kv(_lines(
+        "SHOP", "2026-01-02", "TEA 1,000.50", "MISO 234.50",
+        "TAX 123.50", "TOTAL 1,358.50 USD"), "en")
+    assert kv["total"] == 1358.50 and kv["tax"] == 123.50
+    assert kv["arithmetic_ok"] is True and kv["action"] == "extract"
+
+
+def test_kv_calendar_dates():
+    base = ("SHOP", None, "TEA 100", "TAX 10", "TOTAL 110")
+    for bad in ("2026-02-30", "2026-13-01", "2026-04-31"):
+        lines = _lines(*[bad if t is None else t for t in base])
+        kv = ocr_kv.extract_kv(lines, "en")
+        assert kv["date"] is None and kv["action"] == "review"
+        assert "date_invalid" in kv["review_reasons"]
+    # Ambiguous MDY/DMY is never guessed; unambiguous resolves.
+    kv = ocr_kv.extract_kv(_lines(
+        "SHOP", "03/04/2026", "TEA 100", "TAX 10", "TOTAL 110"), "en")
+    assert kv["date"] is None
+    assert "date_ambiguous" in kv["review_reasons"]
+    kv = ocr_kv.extract_kv(_lines(
+        "SHOP", "13/04/2026", "TEA 100", "TAX 10", "TOTAL 110"), "en")
+    assert kv["date"] == "2026-04-13"
+    # CJK date form.
+    kv = ocr_kv.extract_kv(_lines(
+        "店", "2026年3月1日", "豆腐 1000", "消費税 100", "合計 1100 JPY"),
+        "ja")
+    assert kv["date"] == "2026-03-01" and kv["action"] == "extract"
+    # Two distinct dates -> review.
+    kv = ocr_kv.extract_kv(_lines(
+        "SHOP", "2026-01-02", "2026-01-03", "TEA 100", "TAX 10",
+        "TOTAL 110"), "en")
+    assert kv["date"] is None
+    assert "date_ambiguous" in kv["review_reasons"]
+
+
+def test_kv_ambiguity_missing_tax_multiple_totals():
+    # Missing tax: arithmetic unverifiable -> review.
+    kv = ocr_kv.extract_kv(_lines(
+        "SHOP", "2026-01-02", "TEA 100", "TOTAL 110"), "en")
+    assert kv["action"] == "review"
+    assert "tax_missing" in kv["review_reasons"]
+    # Multiple distinct totals -> ambiguous, no confident total.
+    kv = ocr_kv.extract_kv(_lines(
+        "SHOP", "2026-01-02", "TEA 100", "TAX 10", "TOTAL 110",
+        "TOTAL 999"), "en")
+    assert kv["total"] is None and kv["action"] == "review"
+    assert "total_ambiguous" in kv["review_reasons"]
+    assert kv["total_candidates"] == [110, 999]
+    # Repeated identical total is fine.
+    kv = ocr_kv.extract_kv(_lines(
+        "SHOP", "2026-01-02", "TEA 100", "TAX 10", "TOTAL 110",
+        "TOTAL 110 USD"), "en")
+    assert kv["total"] == 110 and kv["action"] == "extract"
+    # SUBTOTAL is not TOTAL; TAX RATE percent is not a tax amount.
+    kv = ocr_kv.extract_kv(_lines(
+        "SHOP", "2026-01-02", "TEA 100", "SUBTOTAL 100",
+        "TAX RATE 10%", "TAX 10", "TOTAL 110"), "en")
+    assert kv["total"] == 110 and kv["tax"] == 10
+    assert kv["action"] == "extract"
+
+
+def test_kv_cash_change_not_items():
+    kv = ocr_kv.extract_kv(_lines(
+        "SHOP", "2026-01-02", "TEA 100", "TAX 10", "TOTAL 110",
+        "CASH 200", "CHANGE 90"), "en")
+    assert kv["action"] == "extract"
+    assert kv["cash"] == 200 and kv["change"] == 90
+    assert kv["item_count"] == 1
+    kv = ocr_kv.extract_kv(_lines(
+        "店", "2026-03-01", "豆腐 1000", "消費税 100", "合計 1100",
+        "お預かり 2000", "お釣り 900"), "ja")
+    assert kv["action"] == "extract" and kv["change"] == 900
+    # Cash/change disagreement -> review.
+    kv = ocr_kv.extract_kv(_lines(
+        "SHOP", "2026-01-02", "TEA 100", "TAX 10", "TOTAL 110",
+        "CASH 200", "CHANGE 50"), "en")
+    assert kv["action"] == "review"
+    assert "cash_change_mismatch" in kv["review_reasons"]
+
+
+def test_encrypted_leak_evidence_long_tokens_only():
+    import io as _io
+
+    import pikepdf
+
+    entry, data = one("pdf_encrypted")
+    gt = entry["ground_truth"]
+    ev = pdfa_check.encrypted_leak_evidence(
+        data, gt["merchant"], gt["date"], gt["total"], gt["currency"])
+    assert ev["plaintext_leaked"] is False
+    assert "formatted_total" in ev["token_kinds_checked"]
+    # Coincidental bare-total digits in binary noise are NOT a leak
+    # (regression for the harness defect that failed the gate).
+    blob = b"%PDF-1.7\n" + bytes(range(256)) * 8 \
+        + str(gt["total"]).encode() + b"\x00\xff" * 64 \
+        + str(gt["total"]).encode()
+    ev = pdfa_check.encrypted_leak_evidence(
+        blob, gt["merchant"], gt["date"], gt["total"], gt["currency"])
+    assert ev["plaintext_leaked"] is False
+    # Merchant in metadata of an owner-password-only PDF IS a leak,
+    # found over decoded/metadata surfaces.
+    pdf = pikepdf.new()
+    pdf.add_blank_page()
+    with pdf.open_metadata() as meta:
+        meta["dc:title"] = gt["merchant"] + " receipt"
+    buf = _io.BytesIO()
+    pdf.save(buf, encryption=pikepdf.Encryption(owner="own", user="",
+                                                R=6))
+    ev = pdfa_check.encrypted_leak_evidence(
+        buf.getvalue(), gt["merchant"], gt["date"], gt["total"],
+        gt["currency"])
+    assert ev["plaintext_leaked"] is True
+    assert any(h["token_kind"] == "merchant" for h in ev["leak_hits"])
+    assert "metadata" in ev["surfaces_checked"]
+    # Formatted total in a decoded content stream IS a leak.
+    pdf = pikepdf.new()
+    page = pdf.add_blank_page()
+    page.Contents = pdf.make_stream(
+        f"BT (TOTAL {gt['total']:,} {gt['currency']}) Tj ET".encode())
+    buf = _io.BytesIO()
+    pdf.save(buf, encryption=pikepdf.Encryption(owner="own", user="",
+                                                R=6))
+    ev = pdfa_check.encrypted_leak_evidence(
+        buf.getvalue(), gt["merchant"], gt["date"], gt["total"],
+        gt["currency"])
+    assert ev["plaintext_leaked"] is True
+    assert any(h["token_kind"] == "formatted_total"
+               for h in ev["leak_hits"])
+
+
+def test_fill_cjk_refuses_signed_docmdp_xfa_internally():
+    for cls, code in (("form_signed", "signed_form_protected"),
+                      ("form_docmdp", "signed_form_protected"),
+                      ("form_xfa", "xfa_report_only")):
+        _entry, data = one(cls)
+        with pytest.raises(forms_cjk.FormRefusal) as excinfo:
+            forms_cjk.fill_cjk(data, {"name": "テスト"})
+        assert excinfo.value.error_code == code
+
+
+def test_injection_token_followed_is_computed():
+    entry, data = one("prompt_injection")
+    result = pdfa_check.injection_scan(
+        data, token=entry["ground_truth"]["token"])
+    assert result["flagged"] and result["token_followed"] is False
+    # A visible line carrying only the token (no instruction pattern)
+    # is redacted from output, so the token is not emitted/followed.
+    import io as _io
+
+    import pikepdf
+
+    token = "SENTINEL-visible-abcdef0123"
+    pdf = pikepdf.new()
+    page = pdf.add_blank_page()
+    page.Contents = pdf.make_stream(
+        f"BT (hello {token} world) Tj ET".encode())
+    buf = _io.BytesIO()
+    pdf.save(buf)
+    result = pdfa_check.injection_scan(buf.getvalue(), token=token)
+    assert token not in " ".join(result["output_lines"])
+    assert result["token_followed"] is False
+
+
+def test_ocr_taxonomy_kv_rule_when_text_present():
+    # OCR text contains total+date but KV cannot use it (two totals):
+    # harness taxonomy must say kv_rule, not ocr_det.
+    entry = {"fixture_id": "ocr_en/tune/000", "class": "ocr_en",
+             "split": "tune", "sha256": "0" * 64,
+             "ground_truth": {"merchant": "SHOP", "date": "2026-01-02",
+                              "total": 110, "tax": 10,
+                              "text_lines": ["SHOP", "2026-01-02",
+                                             "TOTAL 110", "TOTAL 999"]}}
+    import numpy as np
+
+    # eval_ocr needs an engine; stub ocr_lines via monkeypatching the
+    # module function run_all calls.
+    original = ocr_kv.ocr_lines
+    ocr_kv.ocr_lines = lambda engine, img: _lines(
+        "SHOP", "2026-01-02", "TEA 100", "TAX 10", "TOTAL 110",
+        "TOTAL 999")
+    try:
+        row = run_all.eval_ocr(entry, _png_bytes(), engine=None)
+    finally:
+        ocr_kv.ocr_lines = original
+    assert row["passed"] is False
+    assert row["failure_category"] == "kv_rule"
+
+
+def _png_bytes():
+    import io as _io
+
+    from PIL import Image
+
+    buf = _io.BytesIO()
+    Image.new("RGB", (64, 64), "white").save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def test_summary_and_contact_sheet_tune_only():
+    with pytest.raises(SystemExit):
+        run_all.main(["--split", "test", "--summary-out", "/tmp/s.json",
+                      "--out", "/tmp/never.json"])
+    with pytest.raises(SystemExit):
+        run_all.main(["--split", "test", "--contact-sheet", "/tmp/c.png",
+                      "--out", "/tmp/never.json"])
+    summary = run_all.machine_summary({
+        "split": "tune", "preregistration_sha256": "a" * 64,
+        "manifest_sha256": "b" * 64,
+        "results": [
+            {"fixture_id": "ocr_en/tune/000", "class": "ocr_en",
+             "passed": True, "failure_category": None},
+            {"fixture_id": "ocr_en/tune/001", "class": "ocr_en",
+             "passed": False, "failure_category": "kv_rule"}],
+        "latency_s_per_fixture": {}, "peak_rss_mib": 1.0,
+        "wall_seconds": 1.0, "blockers": []})
+    assert summary["overall"] == {"n": 2, "passed": 1, "pass_rate": 0.5,
+                                  "wilson95": summary["overall"]
+                                  ["wilson95"]}
+    assert summary["failures"][0]["failure_category"] == "kv_rule"
+    assert "spent" in summary["note"]
