@@ -1,0 +1,3151 @@
+{
+  "SPDXID": "SPDXRef-DOCUMENT",
+  "creationInfo": {
+    "created": "2026-12-25T00:00:00Z",
+    "creators": [
+      "Tool: gen_sbom.py"
+    ]
+  },
+  "dataLicense": "CC0-1.0",
+  "documentNamespace": "https://example.invalid/remote-mcp-doc-worker-sbom",
+  "name": "remote-mcp-doc-worker",
+  "packages": [
+    {
+      "SPDXID": "SPDXRef-deb-adduser",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/adduser@3.134?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "adduser",
+      "versionInfo": "3.134"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-apt",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/apt@2.6.2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "apt",
+      "versionInfo": "2.6.2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-base-files",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/base-files@12.4+deb12u15?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "base-files",
+      "versionInfo": "12.4+deb12u15"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-base-passwd",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/base-passwd@3.6.1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "base-passwd",
+      "versionInfo": "3.6.1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-bash",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/bash@5.2.15-2+b13?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "bash",
+      "versionInfo": "5.2.15-2+b13"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-bsdutils",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/bsdutils@1:2.38.1-5+deb12u4?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "bsdutils",
+      "versionInfo": "1:2.38.1-5+deb12u4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-ca-certificates",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/ca-certificates@20250419~deb12u2?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "ca-certificates",
+      "versionInfo": "20250419~deb12u2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-coreutils",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/coreutils@9.1-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "coreutils",
+      "versionInfo": "9.1-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-dash",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/dash@0.5.12-2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "dash",
+      "versionInfo": "0.5.12-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-debconf",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/debconf@1.5.82?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "debconf",
+      "versionInfo": "1.5.82"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-debian-archive-keyring",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/debian-archive-keyring@2023.3+deb12u2?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "debian-archive-keyring",
+      "versionInfo": "2023.3+deb12u2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-debianutils",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/debianutils@5.7-0.5~deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "debianutils",
+      "versionInfo": "5.7-0.5~deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-diffutils",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/diffutils@1:3.8-4?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "diffutils",
+      "versionInfo": "1:3.8-4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-dpkg",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/dpkg@1.21.23?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "dpkg",
+      "versionInfo": "1.21.23"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-e2fsprogs",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/e2fsprogs@1.47.0-2+b2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "e2fsprogs",
+      "versionInfo": "1.47.0-2+b2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-findutils",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/findutils@4.9.0-4?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "findutils",
+      "versionInfo": "4.9.0-4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-fontconfig",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/fontconfig@2.14.1-4?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "fontconfig",
+      "versionInfo": "2.14.1-4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-fontconfig-config",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/fontconfig-config@2.14.1-4?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "fontconfig-config",
+      "versionInfo": "2.14.1-4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-fonts-dejavu-core",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/fonts-dejavu-core@2.37-6?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "fonts-dejavu-core",
+      "versionInfo": "2.37-6"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-gcc-12-base",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/gcc-12-base@12.2.0-14+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "gcc-12-base",
+      "versionInfo": "12.2.0-14+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-gpgv",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/gpgv@2.2.40-1.1+deb12u2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "gpgv",
+      "versionInfo": "2.2.40-1.1+deb12u2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-grep",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/grep@3.8-5?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "grep",
+      "versionInfo": "3.8-5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-gzip",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/gzip@1.12-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "gzip",
+      "versionInfo": "1.12-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-hostname",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/hostname@3.23+nmu1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "hostname",
+      "versionInfo": "3.23+nmu1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-init-system-helpers",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/init-system-helpers@1.65.2+deb12u1?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "init-system-helpers",
+      "versionInfo": "1.65.2+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libacl1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libacl1@2.3.1-3?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libacl1",
+      "versionInfo": "2.3.1-3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libapt-pkg6.0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libapt-pkg6.0@2.6.2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libapt-pkg6.0",
+      "versionInfo": "2.6.2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libarchive13",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libarchive13@3.6.2-1+deb12u5?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libarchive13",
+      "versionInfo": "3.6.2-1+deb12u5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libattr1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libattr1@1:2.5.1-4?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libattr1",
+      "versionInfo": "1:2.5.1-4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libaudit-common",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libaudit-common@1:3.0.9-1?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libaudit-common",
+      "versionInfo": "1:3.0.9-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libaudit1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libaudit1@1:3.0.9-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libaudit1",
+      "versionInfo": "1:3.0.9-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libblkid1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libblkid1@2.38.1-5+deb12u4?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libblkid1",
+      "versionInfo": "2.38.1-5+deb12u4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libbrotli1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libbrotli1@1.0.9-2+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libbrotli1",
+      "versionInfo": "1.0.9-2+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libbsd0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libbsd0@0.11.7-2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libbsd0",
+      "versionInfo": "0.11.7-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libbz2-1.0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libbz2-1.0@1.0.8-5+b1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libbz2-1.0",
+      "versionInfo": "1.0.8-5+b1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libc-bin",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libc-bin@2.36-9+deb12u15?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libc-bin",
+      "versionInfo": "2.36-9+deb12u15"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libc6",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libc6@2.36-9+deb12u15?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libc6",
+      "versionInfo": "2.36-9+deb12u15"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libcairo2",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libcairo2@1.16.0-7?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libcairo2",
+      "versionInfo": "1.16.0-7"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libcap-ng0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libcap-ng0@0.8.3-1+b3?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libcap-ng0",
+      "versionInfo": "0.8.3-1+b3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libcap2",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libcap2@1:2.66-4+deb12u3+b1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libcap2",
+      "versionInfo": "1:2.66-4+deb12u3+b1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libcom-err2",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libcom-err2@1.47.0-2+b2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libcom-err2",
+      "versionInfo": "1.47.0-2+b2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libcrypt1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libcrypt1@1:4.4.33-2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libcrypt1",
+      "versionInfo": "1:4.4.33-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libcurl4",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libcurl4@7.88.1-10+deb12u15?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libcurl4",
+      "versionInfo": "7.88.1-10+deb12u15"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libdatrie1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libdatrie1@0.2.13-2+b1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libdatrie1",
+      "versionInfo": "0.2.13-2+b1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libdb5.3",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libdb5.3@5.3.28+dfsg2-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libdb5.3",
+      "versionInfo": "5.3.28+dfsg2-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libdebconfclient0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libdebconfclient0@0.270?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libdebconfclient0",
+      "versionInfo": "0.270"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libdeflate0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libdeflate0@1.14-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libdeflate0",
+      "versionInfo": "1.14-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libexpat1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libexpat1@2.5.0-1+deb12u6?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libexpat1",
+      "versionInfo": "2.5.0-1+deb12u6"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libext2fs2",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libext2fs2@1.47.0-2+b2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libext2fs2",
+      "versionInfo": "1.47.0-2+b2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libffi8",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libffi8@3.4.4-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libffi8",
+      "versionInfo": "3.4.4-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libfontconfig1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libfontconfig1@2.14.1-4?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libfontconfig1",
+      "versionInfo": "2.14.1-4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libfreetype6",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libfreetype6@2.12.1+dfsg-5+deb12u4?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libfreetype6",
+      "versionInfo": "2.12.1+dfsg-5+deb12u4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libfribidi0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libfribidi0@1.0.8-2.1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libfribidi0",
+      "versionInfo": "1.0.8-2.1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libgcc-s1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libgcc-s1@12.2.0-14+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libgcc-s1",
+      "versionInfo": "12.2.0-14+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libgcrypt20",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libgcrypt20@1.10.1-3+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libgcrypt20",
+      "versionInfo": "1.10.1-3+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libgdbm6",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libgdbm6@1.23-3?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libgdbm6",
+      "versionInfo": "1.23-3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libgif7",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libgif7@5.2.1-2.5+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libgif7",
+      "versionInfo": "5.2.1-2.5+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libglib2.0-0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libglib2.0-0@2.74.6-2+deb12u9?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libglib2.0-0",
+      "versionInfo": "2.74.6-2+deb12u9"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libgmp10",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libgmp10@2:6.2.1+dfsg1-1.1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libgmp10",
+      "versionInfo": "2:6.2.1+dfsg1-1.1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libgnutls30",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libgnutls30@3.7.9-2+deb12u7?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libgnutls30",
+      "versionInfo": "3.7.9-2+deb12u7"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libgomp1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libgomp1@12.2.0-14+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libgomp1",
+      "versionInfo": "12.2.0-14+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libgpg-error0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libgpg-error0@1.46-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libgpg-error0",
+      "versionInfo": "1.46-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libgraphite2-3",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libgraphite2-3@1.3.14-1+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libgraphite2-3",
+      "versionInfo": "1.3.14-1+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libgssapi-krb5-2",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libgssapi-krb5-2@1.20.1-2+deb12u5?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libgssapi-krb5-2",
+      "versionInfo": "1.20.1-2+deb12u5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libharfbuzz0b",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libharfbuzz0b@6.0.0+dfsg-3?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libharfbuzz0b",
+      "versionInfo": "6.0.0+dfsg-3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libhogweed6",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libhogweed6@3.8.1-2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libhogweed6",
+      "versionInfo": "3.8.1-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libicu72",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libicu72@72.1-3+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libicu72",
+      "versionInfo": "72.1-3+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libidn2-0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libidn2-0@2.3.3-1+b1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libidn2-0",
+      "versionInfo": "2.3.3-1+b1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libimagequant0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libimagequant0@2.17.0-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libimagequant0",
+      "versionInfo": "2.17.0-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libjbig0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libjbig0@2.1-6.1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libjbig0",
+      "versionInfo": "2.1-6.1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libjpeg62-turbo",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libjpeg62-turbo@1:2.1.5-2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libjpeg62-turbo",
+      "versionInfo": "1:2.1.5-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libk5crypto3",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libk5crypto3@1.20.1-2+deb12u5?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libk5crypto3",
+      "versionInfo": "1.20.1-2+deb12u5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libkeyutils1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libkeyutils1@1.6.3-2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libkeyutils1",
+      "versionInfo": "1.6.3-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libkrb5-3",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libkrb5-3@1.20.1-2+deb12u5?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libkrb5-3",
+      "versionInfo": "1.20.1-2+deb12u5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libkrb5support0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libkrb5support0@1.20.1-2+deb12u5?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libkrb5support0",
+      "versionInfo": "1.20.1-2+deb12u5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-liblcms2-2",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/liblcms2-2@2.14-2+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "liblcms2-2",
+      "versionInfo": "2.14-2+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libldap-2.5-0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libldap-2.5-0@2.5.13+dfsg-5?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libldap-2.5-0",
+      "versionInfo": "2.5.13+dfsg-5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-liblept5",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/liblept5@1.82.0-3+b3?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "liblept5",
+      "versionInfo": "1.82.0-3+b3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-liblerc4",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/liblerc4@4.0.0+ds-2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "liblerc4",
+      "versionInfo": "4.0.0+ds-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-liblz4-1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/liblz4-1@1.9.4-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "liblz4-1",
+      "versionInfo": "1.9.4-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-liblzma5",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/liblzma5@5.4.1-1+deb12u2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "liblzma5",
+      "versionInfo": "5.4.1-1+deb12u2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libmd0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libmd0@1.0.4-2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libmd0",
+      "versionInfo": "1.0.4-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libmount1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libmount1@2.38.1-5+deb12u4?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libmount1",
+      "versionInfo": "2.38.1-5+deb12u4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libncursesw6",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libncursesw6@6.4-4?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libncursesw6",
+      "versionInfo": "6.4-4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libnettle8",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libnettle8@3.8.1-2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libnettle8",
+      "versionInfo": "3.8.1-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libnghttp2-14",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libnghttp2-14@1.52.0-1+deb12u3?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libnghttp2-14",
+      "versionInfo": "1.52.0-1+deb12u3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libnsl2",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libnsl2@1.3.0-2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libnsl2",
+      "versionInfo": "1.3.0-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libnspr4",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libnspr4@2:4.35-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libnspr4",
+      "versionInfo": "2:4.35-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libnss3",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libnss3@2:3.87.1-1+deb12u4?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libnss3",
+      "versionInfo": "2:3.87.1-1+deb12u4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libopenjp2-7",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libopenjp2-7@2.5.0-2+deb12u3?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libopenjp2-7",
+      "versionInfo": "2.5.0-2+deb12u3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libp11-kit0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libp11-kit0@0.24.1-2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libp11-kit0",
+      "versionInfo": "0.24.1-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libpam-modules",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libpam-modules@1.5.2-6+deb12u3?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libpam-modules",
+      "versionInfo": "1.5.2-6+deb12u3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libpam-modules-bin",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libpam-modules-bin@1.5.2-6+deb12u3?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libpam-modules-bin",
+      "versionInfo": "1.5.2-6+deb12u3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libpam-runtime",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libpam-runtime@1.5.2-6+deb12u3?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libpam-runtime",
+      "versionInfo": "1.5.2-6+deb12u3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libpam0g",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libpam0g@1.5.2-6+deb12u3?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libpam0g",
+      "versionInfo": "1.5.2-6+deb12u3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libpango-1.0-0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libpango-1.0-0@1.50.12+ds-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libpango-1.0-0",
+      "versionInfo": "1.50.12+ds-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libpangocairo-1.0-0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libpangocairo-1.0-0@1.50.12+ds-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libpangocairo-1.0-0",
+      "versionInfo": "1.50.12+ds-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libpangoft2-1.0-0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libpangoft2-1.0-0@1.50.12+ds-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libpangoft2-1.0-0",
+      "versionInfo": "1.50.12+ds-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libpcre2-8-0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libpcre2-8-0@10.42-1+deb12u2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libpcre2-8-0",
+      "versionInfo": "10.42-1+deb12u2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libpixman-1-0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libpixman-1-0@0.42.2-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libpixman-1-0",
+      "versionInfo": "0.42.2-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libpng16-16",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libpng16-16@1.6.39-2+deb12u6?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libpng16-16",
+      "versionInfo": "1.6.39-2+deb12u6"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libpoppler126",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libpoppler126@22.12.0-2+deb12u3?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libpoppler126",
+      "versionInfo": "22.12.0-2+deb12u3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libpsl5",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libpsl5@0.21.2-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libpsl5",
+      "versionInfo": "0.21.2-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libqpdf29",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libqpdf29@11.3.0-1+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libqpdf29",
+      "versionInfo": "11.3.0-1+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libreadline8",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libreadline8@8.2-1.3?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libreadline8",
+      "versionInfo": "8.2-1.3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-librtmp1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/librtmp1@2.4+20151223.gitfa8646d.1-2+b2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "librtmp1",
+      "versionInfo": "2.4+20151223.gitfa8646d.1-2+b2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libsasl2-2",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libsasl2-2@2.1.28+dfsg-10+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libsasl2-2",
+      "versionInfo": "2.1.28+dfsg-10+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libsasl2-modules-db",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libsasl2-modules-db@2.1.28+dfsg-10+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libsasl2-modules-db",
+      "versionInfo": "2.1.28+dfsg-10+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libseccomp2",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libseccomp2@2.5.4-1+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libseccomp2",
+      "versionInfo": "2.5.4-1+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libselinux1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libselinux1@3.4-1+b6?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libselinux1",
+      "versionInfo": "3.4-1+b6"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libsemanage-common",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libsemanage-common@3.4-1?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libsemanage-common",
+      "versionInfo": "3.4-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libsemanage2",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libsemanage2@3.4-1+b5?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libsemanage2",
+      "versionInfo": "3.4-1+b5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libsepol2",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libsepol2@3.4-2.1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libsepol2",
+      "versionInfo": "3.4-2.1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libsmartcols1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libsmartcols1@2.38.1-5+deb12u4?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libsmartcols1",
+      "versionInfo": "2.38.1-5+deb12u4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libsqlite3-0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libsqlite3-0@3.40.1-2+deb12u2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libsqlite3-0",
+      "versionInfo": "3.40.1-2+deb12u2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libss2",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libss2@1.47.0-2+b2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libss2",
+      "versionInfo": "1.47.0-2+b2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libssh2-1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libssh2-1@1.10.0-3+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libssh2-1",
+      "versionInfo": "1.10.0-3+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libssl3",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libssl3@3.0.22-1~deb12u2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libssl3",
+      "versionInfo": "3.0.22-1~deb12u2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libstdc++6",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libstdc++6@12.2.0-14+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libstdc++6",
+      "versionInfo": "12.2.0-14+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libsystemd0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libsystemd0@252.39-1~deb12u2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libsystemd0",
+      "versionInfo": "252.39-1~deb12u2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libtasn1-6",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libtasn1-6@4.19.0-2+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libtasn1-6",
+      "versionInfo": "4.19.0-2+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libtesseract5",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libtesseract5@5.3.0-2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libtesseract5",
+      "versionInfo": "5.3.0-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libthai-data",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libthai-data@0.1.29-1?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libthai-data",
+      "versionInfo": "0.1.29-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libthai0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libthai0@0.1.29-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libthai0",
+      "versionInfo": "0.1.29-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libtiff6",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libtiff6@4.5.0-6+deb12u5?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libtiff6",
+      "versionInfo": "4.5.0-6+deb12u5"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libtinfo6",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libtinfo6@6.4-4?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libtinfo6",
+      "versionInfo": "6.4-4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libtirpc-common",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libtirpc-common@1.3.3+ds-1?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libtirpc-common",
+      "versionInfo": "1.3.3+ds-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libtirpc3",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libtirpc3@1.3.3+ds-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libtirpc3",
+      "versionInfo": "1.3.3+ds-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libudev1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libudev1@252.39-1~deb12u2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libudev1",
+      "versionInfo": "252.39-1~deb12u2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libunistring2",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libunistring2@1.0-2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libunistring2",
+      "versionInfo": "1.0-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libuuid1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libuuid1@2.38.1-5+deb12u4?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libuuid1",
+      "versionInfo": "2.38.1-5+deb12u4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libwebp7",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libwebp7@1.2.4-0.2+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libwebp7",
+      "versionInfo": "1.2.4-0.2+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libwebpmux3",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libwebpmux3@1.2.4-0.2+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libwebpmux3",
+      "versionInfo": "1.2.4-0.2+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libx11-6",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libx11-6@2:1.8.4-2+deb12u2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libx11-6",
+      "versionInfo": "2:1.8.4-2+deb12u2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libx11-data",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libx11-data@2:1.8.4-2+deb12u2?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libx11-data",
+      "versionInfo": "2:1.8.4-2+deb12u2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libxau6",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libxau6@1:1.0.9-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libxau6",
+      "versionInfo": "1:1.0.9-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libxcb-render0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libxcb-render0@1.15-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libxcb-render0",
+      "versionInfo": "1.15-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libxcb-shm0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libxcb-shm0@1.15-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libxcb-shm0",
+      "versionInfo": "1.15-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libxcb1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libxcb1@1.15-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libxcb1",
+      "versionInfo": "1.15-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libxdmcp6",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libxdmcp6@1:1.1.2-3?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libxdmcp6",
+      "versionInfo": "1:1.1.2-3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libxext6",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libxext6@2:1.3.4-1+b1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libxext6",
+      "versionInfo": "2:1.3.4-1+b1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libxml2",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libxml2@2.9.14+dfsg-1.3~deb12u6?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libxml2",
+      "versionInfo": "2.9.14+dfsg-1.3~deb12u6"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libxrender1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libxrender1@1:0.9.10-1.1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libxrender1",
+      "versionInfo": "1:0.9.10-1.1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libxxhash0",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libxxhash0@0.8.1-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libxxhash0",
+      "versionInfo": "0.8.1-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-libzstd1",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/libzstd1@1.5.4+dfsg2-5+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "libzstd1",
+      "versionInfo": "1.5.4+dfsg2-5+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-login",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/login@1:4.13.1+dfsg1-0+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "login",
+      "versionInfo": "1:4.13.1+dfsg1-0+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-logsave",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/logsave@1.47.0-2+b2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "logsave",
+      "versionInfo": "1.47.0-2+b2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-mawk",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/mawk@1.3.4.20200120-3.1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "mawk",
+      "versionInfo": "1.3.4.20200120-3.1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-mount",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/mount@2.38.1-5+deb12u4?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "mount",
+      "versionInfo": "2.38.1-5+deb12u4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-ncurses-base",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/ncurses-base@6.4-4?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "ncurses-base",
+      "versionInfo": "6.4-4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-ncurses-bin",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/ncurses-bin@6.4-4?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "ncurses-bin",
+      "versionInfo": "6.4-4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-netbase",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/netbase@6.4?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "netbase",
+      "versionInfo": "6.4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-openssl",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/openssl@3.0.22-1~deb12u2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "openssl",
+      "versionInfo": "3.0.22-1~deb12u2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-passwd",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/passwd@1:4.13.1+dfsg1-0+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "passwd",
+      "versionInfo": "1:4.13.1+dfsg1-0+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-perl-base",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/perl-base@5.36.0-7+deb12u4?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "perl-base",
+      "versionInfo": "5.36.0-7+deb12u4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-pngquant",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/pngquant@2.17.0-1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "pngquant",
+      "versionInfo": "2.17.0-1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-poppler-utils",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/poppler-utils@22.12.0-2+deb12u3?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "poppler-utils",
+      "versionInfo": "22.12.0-2+deb12u3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-qpdf",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/qpdf@11.3.0-1+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "qpdf",
+      "versionInfo": "11.3.0-1+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-readline-common",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/readline-common@8.2-1.3?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "readline-common",
+      "versionInfo": "8.2-1.3"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-sed",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/sed@4.9-1+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "sed",
+      "versionInfo": "4.9-1+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-sysvinit-utils",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/sysvinit-utils@3.06-4?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "sysvinit-utils",
+      "versionInfo": "3.06-4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-tar",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/tar@1.34+dfsg-1.2+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "tar",
+      "versionInfo": "1.34+dfsg-1.2+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-tesseract-ocr",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/tesseract-ocr@5.3.0-2?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "tesseract-ocr",
+      "versionInfo": "5.3.0-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-tesseract-ocr-chi-sim",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/tesseract-ocr-chi-sim@1:4.1.0-2?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "tesseract-ocr-chi-sim",
+      "versionInfo": "1:4.1.0-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-tesseract-ocr-chi-tra",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/tesseract-ocr-chi-tra@1:4.1.0-2?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "tesseract-ocr-chi-tra",
+      "versionInfo": "1:4.1.0-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-tesseract-ocr-eng",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/tesseract-ocr-eng@1:4.1.0-2?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "tesseract-ocr-eng",
+      "versionInfo": "1:4.1.0-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-tesseract-ocr-jpn",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/tesseract-ocr-jpn@1:4.1.0-2?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "tesseract-ocr-jpn",
+      "versionInfo": "1:4.1.0-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-tesseract-ocr-jpn-vert",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/tesseract-ocr-jpn-vert@1:4.1.0-2?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "tesseract-ocr-jpn-vert",
+      "versionInfo": "1:4.1.0-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-tesseract-ocr-osd",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/tesseract-ocr-osd@1:4.1.0-2?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "tesseract-ocr-osd",
+      "versionInfo": "1:4.1.0-2"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-tzdata",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/tzdata@2026f-0+deb12u1?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "tzdata",
+      "versionInfo": "2026f-0+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-usr-is-merged",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/usr-is-merged@37~deb12u1?arch=all",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "usr-is-merged",
+      "versionInfo": "37~deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-util-linux",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/util-linux@2.38.1-5+deb12u4?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "util-linux",
+      "versionInfo": "2.38.1-5+deb12u4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-util-linux-extra",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/util-linux-extra@2.38.1-5+deb12u4?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "util-linux-extra",
+      "versionInfo": "2.38.1-5+deb12u4"
+    },
+    {
+      "SPDXID": "SPDXRef-deb-zlib1g",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:deb/debian/zlib1g@1:1.2.13.dfsg-1+deb12u1?arch=amd64",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "zlib1g",
+      "versionInfo": "1:1.2.13.dfsg-1+deb12u1"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-annotated-types",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/annotated-types@0.8.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "annotated-types",
+      "versionInfo": "0.8.0"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-attrs",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/attrs@26.1.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "attrs",
+      "versionInfo": "26.1.0"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-certifi",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/certifi@2026.11.20",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "certifi",
+      "versionInfo": "2026.11.20"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-cffi",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/cffi@2.1.1",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "cffi",
+      "versionInfo": "2.1.1"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-charset-normalizer",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/charset-normalizer@3.5.3",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "charset-normalizer",
+      "versionInfo": "3.5.3"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-colorlog",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/colorlog@6.12.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "colorlog",
+      "versionInfo": "6.12.0"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-cryptography",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/cryptography@51.0.1",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "cryptography",
+      "versionInfo": "51.0.1"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-flatbuffers",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/flatbuffers@26.12.11",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "flatbuffers",
+      "versionInfo": "26.12.11"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-fonttools",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/fonttools@4.69.1",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "fonttools",
+      "versionInfo": "4.69.1"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-fpdf2",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/fpdf2@2.9.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "fpdf2",
+      "versionInfo": "2.9.0"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-idna",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/idna@3.22",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "idna",
+      "versionInfo": "3.22"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-img2pdf",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/img2pdf@0.6.3",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "img2pdf",
+      "versionInfo": "0.6.3"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-jsonschema",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/jsonschema@4.26.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "jsonschema",
+      "versionInfo": "4.26.0"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-jsonschema-specifications",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/jsonschema-specifications@2025.9.1",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "jsonschema-specifications",
+      "versionInfo": "2025.9.1"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-lxml",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/lxml@6.2.1",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "lxml",
+      "versionInfo": "6.2.1"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-markdown-it-py",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/markdown-it-py@4.4.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "markdown-it-py",
+      "versionInfo": "4.4.0"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-mdurl",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/mdurl@0.1.2",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "mdurl",
+      "versionInfo": "0.1.2"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-numpy",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/numpy@2.5.5",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "numpy",
+      "versionInfo": "2.5.5"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-ocrmypdf",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/ocrmypdf@17.15.1",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "ocrmypdf",
+      "versionInfo": "17.15.1"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-omegaconf",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/omegaconf@2.4.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "omegaconf",
+      "versionInfo": "2.4.0"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-onnxruntime",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/onnxruntime@1.32.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "onnxruntime",
+      "versionInfo": "1.32.0"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-opencv-python-headless",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/opencv-python-headless@5.1.0.95",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "opencv-python-headless",
+      "versionInfo": "5.1.0.95"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-packaging",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/packaging@26.4",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "packaging",
+      "versionInfo": "26.4"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-pdfminer-six",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/pdfminer-six@20260107",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "pdfminer-six",
+      "versionInfo": "20260107"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-pdfplumber",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/pdfplumber@0.11.11",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "pdfplumber",
+      "versionInfo": "0.11.11"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-pikepdf",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/pikepdf@10.19.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "pikepdf",
+      "versionInfo": "10.19.0"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-pillow",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/pillow@13.0.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "pillow",
+      "versionInfo": "13.0.0"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-pluggy",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/pluggy@1.7.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "pluggy",
+      "versionInfo": "1.7.0"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-protobuf",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/protobuf@7.37.1",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "protobuf",
+      "versionInfo": "7.37.1"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-pyclipper",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/pyclipper@1.4.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "pyclipper",
+      "versionInfo": "1.4.0"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-pycparser",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/pycparser@3.12",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "pycparser",
+      "versionInfo": "3.12"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-pydantic",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/pydantic@2.14.4",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "pydantic",
+      "versionInfo": "2.14.4"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-pydantic-core",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/pydantic-core@2.50.5",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "pydantic-core",
+      "versionInfo": "2.50.5"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-pygments",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/pygments@2.21.1",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "pygments",
+      "versionInfo": "2.21.1"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-pypdf",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/pypdf@7.4.2",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "pypdf",
+      "versionInfo": "7.4.2"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-pypdfium2",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/pypdfium2@5.16.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "pypdfium2",
+      "versionInfo": "5.16.0"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-pyyaml",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/pyyaml@6.0.5",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "pyyaml",
+      "versionInfo": "6.0.5"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-rapidocr",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/rapidocr@3.10.1",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "rapidocr",
+      "versionInfo": "3.10.1"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-referencing",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/referencing@0.37.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "referencing",
+      "versionInfo": "0.37.0"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-remote-mcp-doc-worker",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/remote-mcp-doc-worker@0.1.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "remote-mcp-doc-worker",
+      "versionInfo": "0.1.0"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-requests",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/requests@2.34.2",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "requests",
+      "versionInfo": "2.34.2"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-rich",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/rich@15.0.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "rich",
+      "versionInfo": "15.0.0"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-rpds-py",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/rpds-py@2026.12.2",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "rpds-py",
+      "versionInfo": "2026.12.2"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-shapely",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/shapely@2.2.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "shapely",
+      "versionInfo": "2.2.0"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-six",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/six@1.17.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "six",
+      "versionInfo": "1.17.0"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-tqdm",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/tqdm@4.70.2",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "tqdm",
+      "versionInfo": "4.70.2"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-typing-extensions",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/typing-extensions@4.16.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "typing-extensions",
+      "versionInfo": "4.16.0"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-typing-inspection",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/typing-inspection@0.4.5",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "typing-inspection",
+      "versionInfo": "0.4.5"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-uharfbuzz",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/uharfbuzz@0.57.0",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "uharfbuzz",
+      "versionInfo": "0.57.0"
+    },
+    {
+      "SPDXID": "SPDXRef-pypi-urllib3",
+      "downloadLocation": "NOASSERTION",
+      "externalRefs": [
+        {
+          "referenceCategory": "PACKAGE-MANAGER",
+          "referenceLocator": "pkg:pypi/urllib3@2.8.1",
+          "referenceType": "purl"
+        }
+      ],
+      "filesAnalyzed": false,
+      "name": "urllib3",
+      "versionInfo": "2.8.1"
+    }
+  ],
+  "spdxVersion": "SPDX-2.3"
+}
