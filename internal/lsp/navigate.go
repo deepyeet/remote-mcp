@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -239,11 +240,35 @@ func resolveTargetPos(doc *openDoc, line, column int, symbol string, dollar bool
 	return position{Line: line - 1, Character: units}, ident, nil
 }
 
+// symbolMatchesAt requires symbol to match the whole identifier at off
+// (or, for multi-token names like pkg.Func, match at off with whole-word
+// boundaries on both ends), never a mere prefix of a longer identifier.
 func symbolMatchesAt(line []byte, off int, symbol string, dollar bool) bool {
-	if off+len(symbol) <= len(line) && string(line[off:off+len(symbol)]) == symbol {
+	if symbol == "" || off < 0 || off > len(line) {
+		return false
+	}
+	if identifierAt(line, off, dollar) == symbol {
 		return true
 	}
-	return identifierAt(line, off, dollar) == symbol
+	end := off + len(symbol)
+	if end > len(line) || string(line[off:end]) != symbol {
+		return false
+	}
+	first, _ := utf8.DecodeRuneInString(symbol)
+	last, _ := utf8.DecodeLastRuneInString(symbol)
+	if off > 0 && identRune(first, dollar) {
+		r, _ := utf8.DecodeLastRune(line[:off])
+		if identRune(r, dollar) {
+			return false
+		}
+	}
+	if end < len(line) && identRune(last, dollar) {
+		r, _ := utf8.DecodeRune(line[end:])
+		if identRune(r, dollar) {
+			return false
+		}
+	}
+	return true
 }
 
 type lspLocation struct {

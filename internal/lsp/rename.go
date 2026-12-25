@@ -283,9 +283,14 @@ func (inst *instance) parseWorkspaceEdit(raw json.RawMessage) (map[string][]lspT
 
 	out := map[string][]lspTextEdit{}
 	if len(we.DocumentChanges) > 0 {
-		openByURI := make(map[string]*openDoc, len(inst.openDocs))
+		// Key open documents by cleaned local path so equivalent URI
+		// spellings (e.g. file://localhost/..., redundant slashes, or
+		// percent-encoding) cannot bypass the open-doc version check.
+		openByPath := make(map[string]*openDoc, len(inst.openDocs))
 		for _, d := range inst.openDocs {
-			openByURI[d.uri] = d
+			if p, ok := uriToPath(d.uri); ok {
+				openByPath[filepath.Clean(p)] = d
+			}
 		}
 		for _, item := range we.DocumentChanges {
 			var probe struct {
@@ -302,7 +307,11 @@ func (inst *instance) parseWorkspaceEdit(raw json.RawMessage) (map[string][]lspT
 				return nil, errors.New("malformed TextDocumentEdit in rename result")
 			}
 			if tde.TextDocument.Version != nil {
-				doc, ok := openByURI[tde.TextDocument.URI]
+				var doc *openDoc
+				var ok bool
+				if p, isFile := uriToPath(tde.TextDocument.URI); isFile {
+					doc, ok = openByPath[filepath.Clean(p)]
+				}
 				if ok {
 					if doc.version != *tde.TextDocument.Version {
 						return nil, errors.New("language server returned a mismatched document version in rename; refused")

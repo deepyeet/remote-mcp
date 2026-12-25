@@ -511,3 +511,27 @@ func TestAuditRedactsLSPTools(t *testing.T) {
 		}
 	}
 }
+
+func TestSummarizeLSPArgTruncatesOnRuneBoundary(t *testing.T) {
+	// Straddle both the 40-byte language cap and 200-byte path cap
+	// with 3-byte UTF-8 runes.
+	lang := strings.Repeat("a", 39) + "中" + "extra"
+	path := strings.Repeat("p", 199) + "中" + "tail.go"
+	raw, _ := json.Marshal(map[string]any{
+		"language": lang,
+		"paths":    []string{path},
+	})
+	out := SummarizeArgs("lsp_diagnostics", raw)
+	gotLang, _ := out["language"].(string)
+	if !utf8.ValidString(gotLang) || !strings.HasSuffix(gotLang, "…") || strings.ContainsRune(gotLang, utf8.RuneError) {
+		t.Fatalf("language truncation broke UTF-8: %q", gotLang)
+	}
+	if gotLang != strings.Repeat("a", 39)+"…" {
+		t.Fatalf("unexpected truncated language: %q", gotLang)
+	}
+	pathsObj, _ := out["paths"].(map[string]any)
+	pathsList, _ := pathsObj["paths"].([]string)
+	if len(pathsList) != 1 || !utf8.ValidString(pathsList[0]) || pathsList[0] != strings.Repeat("p", 199)+"…" {
+		t.Fatalf("paths truncation broke UTF-8: %#v", pathsList)
+	}
+}

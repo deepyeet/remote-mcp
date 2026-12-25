@@ -611,6 +611,35 @@ func (f *fakeState) handleRename(msg *rpcMessage) {
 			},
 		})
 		return
+	case "rename_equiv_uri_v0":
+		// Return an equivalent local URI spelling (file://localhost/...)
+		// with version 0 for an already-open document.
+		equivURI := p.TextDocument.URI
+		if fp, ok := uriToPath(p.TextDocument.URI); ok {
+			slashed := filepath.ToSlash(filepath.Clean(fp))
+			if !strings.HasPrefix(slashed, "/") {
+				slashed = "/" + slashed
+			}
+			equivURI = "file://localhost" + slashed
+		}
+		f.send(map[string]any{
+			"jsonrpc": "2.0",
+			"id":      msg.ID,
+			"result": map[string]any{
+				"documentChanges": []map[string]any{
+					{
+						"textDocument": map[string]any{"uri": equivURI, "version": 0},
+						"edits": []map[string]any{
+							{
+								"range":   map[string]any{"start": p.Position, "end": position{Line: p.Position.Line, Character: p.Position.Character + 5}},
+								"newText": p.NewName,
+							},
+						},
+					},
+				},
+			},
+		})
+		return
 	case "mutate_rename_once":
 		if callNum == 1 {
 			if fp, ok := uriToPath(p.TextDocument.URI); ok {

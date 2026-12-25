@@ -971,3 +971,158 @@ func TestCgroupSpawnIfAvailable(t *testing.T) {
 	}
 	t.Logf("active memory_limit on %s: %s (rss=%d)", runtime.GOOS, ml, st.Instances[0].MemoryBytes)
 }
+
+// TestCloseVsCrashDetachCleanupRace is the B1 regression test: a
+// server crashing mid-request concurrently with Manager.Close() must
+// never race cleanupWG.Add against cleanupWG.Wait or leave an
+// untracked child process.
+func TestCloseVsCrashDetachCleanupRace(t *testing.T) {
+	root := initTempGitRepo(t, map[string]string{
+		"main.go": "package main\nfunc foo() {}\n",
+	})
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for iter := 0; iter < 40; iter++ {
+		m := NewManager(Config{
+			Roots:   []string{root},
+			Servers: map[string]string{"go": exe},
+		})
+		m.forceWatchdog = true
+		m.testArgs = func(string) []string { return []string{} }
+		m.testEnv = func(string) []string { return []string{"FAKE_LSP=crash_mid_request"} }
+
+		var wg sync.WaitGroup
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, _ = m.Navigate(context.Background(), root, NavQuery{
+				Action: ActionHover, Path: "main.go", Line: 2, Symbol: "foo",
+			})
+		}()
+		go func(delay time.Duration) {
+			defer wg.Done()
+			time.Sleep(delay)
+			m.Close()
+		}(time.Duration(iter%10) * time.Millisecond)
+		wg.Wait()
+		m.Close()
+	}
+}
+
+// TestRenameEquivalentURIVersionMismatchRefused is the M1 regression
+// test: equivalent local file URIs (file://localhost/..., redundant
+// slashes, percent-encoded characters) must match the open document
+// and refuse mismatched versions (including version 0 on an open doc
+// at version 2).
+func TestRenameEquivalentURIVersionMismatchRefused(t *testing.T) {
+	root := initTempGitRepo(t, map[string]string{
+		"main.go":  "package main\nfunc alpha() {}\n",
+		"other.go": "package main\nfunc other() {}\n",
+	})
+	absMain := filepath.Join(root, "main.go")
+	absOther := filepath.Join(root, "other.go")
+
+	// 1. Direct parseWorkspaceEdit unit check across URI spellings.
+	inst := newInstance(NewManager(Config{Roots: []string{root}}), root, languages["go"])
+	inst.openDocs["main.go"] = &openDoc{
+		rel:     "main.go",
+		uri:     pathToURI(absMain),
+		version: 2,
+	}
+	slashed := filepath.ToSlash(filepath.Clean(absMain))
+	if !strings.HasPrefix(slashed, "/") {
+		slashed = "/" + slashed
+	}
+	equivURIs := []string{
+		"file://localhost" + slashed,
+		"file://" + strings.Replace(slashed, "/main.go", "//main.go", 1),
+		"file://" + strings.Replace(slashed, "/main.go", "/%6dain.go", 1),
+	}
+	for _, u := range equivURIs {
+		raw := `{"documentChanges":[{"textDocument":{"uri":` + strconv.Quote(u) + `,"version":0},"edits":[{"range":{"start":{"line":1,"character":5},"end":{"line":1,"character":10}},"newText":"beta"}]}]}`
+		if _, err := inst.parseWorkspaceEdit([]byte(raw)); err == nil || !strings.Contains(err.Error(), "mismatched document version") {
+			t.Fatalf("equivalent URI %q with version 0 on open doc v2 must be refused, got err=%v", u, err)
+		}
+	}
+	// Matching version 2 via equivalent URI is accepted.
+	rawMatch := `{"documentChanges":[{"textDocument":{"uri":` + strconv.Quote(equivURIs[0]) + `,"version":2},"edits":[{"range":{"start":{"line":1,"character":5},"end":{"line":1,"character":10}},"newText":"beta"}]}]}`
+	if _, err := inst.parseWorkspaceEdit([]byte(rawMatch)); err != nil {
+		t.Fatalf("matching version 2 via equivalent URI unexpectedly refused: %v", err)
+	}
+	// Unopened file with version 0 (gopls convention) is still accepted.
+	rawUnopened := `{"documentChanges":[{"textDocument":{"uri":` + strconv.Quote(pathToURI(absOther)) + `,"version":0},"edits":[{"range":{"start":{"line":1,"character":5},"end":{"line":1,"character":10}},"newText":"beta"}]}]}`
+	if _, err := inst.parseWorkspaceEdit([]byte(rawUnopened)); err != nil {
+		t.Fatalf("unopened doc with version 0 unexpectedly refused: %v", err)
+	}
+
+	// 2. End-to-end fake-server check: advance open doc to version 2
+	//    via shell edit, then rename returning file://localhost + version 0.
+	m := newFakeManager(t, []string{root}, "rename_equiv_uri_v0", nil)
+	if _, err := m.Navigate(context.Background(), root, NavQuery{
+		Action: ActionHover, Path: "main.go", Line: 2, Symbol: "alpha",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(15 * time.Millisecond)
+	if err := os.WriteFile(absMain, []byte("package main\nfunc alpha() { _ = 1 }\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Syncs open doc to version 2 before requesting rename.
+	_, _, err := m.Rename(context.Background(), root, RenameQuery{
+		Path: "main.go", Line: 2, Symbol: "alpha", NewName: "beta",
+	})
+	if err == nil || !strings.Contains(err.Error(), "mismatched document version") {
+		t.Fatalf("expected mismatched document version refusal for file://localhost + v0 on open doc v2, got %v", err)
+	}
+}
+
+// TestNavigateAndRenameSymbolColumnRejectsPrefix is the Minor #6
+// regression test: passing both column and symbol must match the whole
+// identifier, never a prefix of a longer identifier.
+func TestNavigateAndRenameSymbolColumnRejectsPrefix(t *testing.T) {
+	// Unit checks on symbolMatchesAt.
+	line := []byte("func fooBar() { fmt.Println(foo); fmt.PrintlnX(barFoo) }")
+	if symbolMatchesAt(line, 5, "foo", false) {
+		t.Fatal("prefix 'foo' at 'fooBar' must be rejected")
+	}
+	if !symbolMatchesAt(line, 5, "fooBar", false) {
+		t.Fatal("whole identifier 'fooBar' at start must match")
+	}
+	if !symbolMatchesAt(line, 8, "fooBar", false) {
+		t.Fatal("whole identifier 'fooBar' at interior offset must match")
+	}
+	if symbolMatchesAt(line, strings.Index(string(line), "Foo"), "Foo", false) {
+		t.Fatal("suffix 'Foo' inside 'barFoo' must be rejected")
+	}
+	if !symbolMatchesAt(line, strings.Index(string(line), "fmt.Println("), "fmt.Println", false) {
+		t.Fatal("whole-word qualified 'fmt.Println' must match")
+	}
+	if symbolMatchesAt(line, strings.Index(string(line), "fmt.PrintlnX"), "fmt.Println", false) {
+		t.Fatal("prefix 'fmt.Println' of 'fmt.PrintlnX' must be rejected")
+	}
+
+	// End-to-end Navigate and Rename reject prefix symbol+column.
+	root := initTempGitRepo(t, map[string]string{
+		"main.go": "package main\nfunc fooBar() { fooBar() }\n",
+	})
+	m := newFakeManager(t, []string{root}, "normal", nil)
+
+	// Column 6 is the 'f' of fooBar.
+	if _, err := m.Navigate(context.Background(), root, NavQuery{
+		Action: ActionHover, Path: "main.go", Line: 2, Column: 6, Symbol: "foo",
+	}); err == nil {
+		t.Fatal("Navigate accepted prefix symbol 'foo' at column of 'fooBar'")
+	}
+	if _, _, err := m.Rename(context.Background(), root, RenameQuery{
+		Path: "main.go", Line: 2, Column: 6, Symbol: "foo", NewName: "baz",
+	}); err == nil {
+		t.Fatal("Rename accepted prefix symbol 'foo' at column of 'fooBar'")
+	}
+	if _, err := m.Navigate(context.Background(), root, NavQuery{
+		Action: ActionHover, Path: "main.go", Line: 2, Column: 6, Symbol: "fooBar",
+	}); err != nil {
+		t.Fatalf("Navigate rejected exact symbol 'fooBar': %v", err)
+	}
+}

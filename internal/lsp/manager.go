@@ -434,6 +434,9 @@ func (m *Manager) acquire(ctx context.Context, root string, l *language) (*insta
 					cause = inst.conn.failure()
 				}
 				proc, conn, wdStop, wdDone := m.markCrashedLocked(inst, cause)
+				if proc != nil {
+					m.cleanupWG.Add(1)
+				}
 				m.mu.Unlock()
 				if proc != nil {
 					m.detachCleanup(inst, proc, conn, wdStop, wdDone)
@@ -696,6 +699,9 @@ func (m *Manager) onInstanceUnexpectedExit(inst *instance, proc *process, cause 
 		return
 	}
 	p, conn, wdStop, wdDone := m.markCrashedLocked(inst, cause)
+	if p != nil {
+		m.cleanupWG.Add(1)
+	}
 	m.mu.Unlock()
 	if p != nil {
 		m.detachCleanup(inst, p, conn, wdStop, wdDone)
@@ -752,8 +758,11 @@ func (m *Manager) detachForStopLocked(inst *instance, reason string) (*process, 
 	return proc, conn, wdStop, wdDone
 }
 
+// detachCleanup stops and reaps a detached crashed process in the
+// background. The caller must have called m.cleanupWG.Add(1) while
+// still holding m.mu so Close() cannot race with Add or return before
+// the process is reaped.
 func (m *Manager) detachCleanup(inst *instance, proc *process, conn *rpcConn, wdStop, wdDone chan struct{}) {
-	m.cleanupWG.Add(1)
 	go func() {
 		defer m.cleanupWG.Done()
 		stderr := stopHandle(proc, conn, wdStop, wdDone, false)

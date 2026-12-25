@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Audit appends JSONL records. A nil *Audit is a no-op sink (stderr only
@@ -167,6 +168,23 @@ func isLSPTool(tool string) bool {
 	return false
 }
 
+// truncateUTF8 cuts s to at most maxBytes on a UTF-8 rune boundary,
+// appending "…" when truncated.
+func truncateUTF8(s string, maxBytes int) string {
+	if len(s) <= maxBytes {
+		return s
+	}
+	cut := 0
+	for cut < len(s) {
+		_, size := utf8.DecodeRuneInString(s[cut:])
+		if cut+size > maxBytes {
+			break
+		}
+		cut += size
+	}
+	return s[:cut] + "…"
+}
+
 // summarizeLSPArg allows only path/cwd (via keep), language, action,
 // severity, numeric line/column, and capped paths lists for LSP tools.
 // query, symbol, new_name and any other argument stay redacted.
@@ -174,10 +192,7 @@ func summarizeLSPArg(tool, k string, v any) (any, bool) {
 	switch k {
 	case "language", "action", "severity":
 		if s, ok := v.(string); ok {
-			if len(s) > 40 {
-				s = s[:40] + "…"
-			}
-			return s, true
+			return truncateUTF8(s, 40), true
 		}
 	case "line", "column":
 		if n, ok := v.(float64); ok {
@@ -189,10 +204,7 @@ func summarizeLSPArg(tool, k string, v any) (any, bool) {
 				paths := make([]string, 0, min(len(arr), 32))
 				for _, item := range arr {
 					if s, ok := item.(string); ok && len(paths) < 32 {
-						if len(s) > 200 {
-							s = s[:200] + "…"
-						}
-						paths = append(paths, s)
+						paths = append(paths, truncateUTF8(s, 200))
 					}
 				}
 				return map[string]any{"count": len(arr), "paths": paths}, true
