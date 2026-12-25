@@ -1,0 +1,456 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/tools/document_transform.schema.json",
+  "title": "document_transform Tool Schema",
+  "description": "Tool contract for document_transform (async, v1.0, full, R=F D=F I=F O=F). Retry-safe ONLY when idempotency_key is supplied. All spatial ops use visible post-/Rotate CropBox top-left PDF points (1/72 in) and 1-indexed pages. encrypt/decrypt strictly accept password_ref, NEVER inline passwords. Consumers MUST extract InputSchema from #/$defs/input and OutputSchema from #/$defs/output.",
+  "$defs": {
+    "OpMerge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": { "type": "string", "const": "merge" },
+        "source_indices": {
+          "type": "array",
+          "items": { "type": "integer", "minimum": 0 },
+          "minItems": 2,
+          "maxItems": 100
+        },
+        "preserve_bookmarks": { "type": "boolean", "default": true }
+      }
+    },
+    "OpSplit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "mode"],
+      "properties": {
+        "op": { "type": "string", "const": "split" },
+        "mode": { "type": "string", "enum": ["by_pages", "by_ranges", "every_n_pages", "by_bookmarks"] },
+        "ranges": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/PageRange" },
+          "minItems": 1,
+          "maxItems": 200
+        },
+        "every_n": { "type": "integer", "minimum": 1, "maximum": 1000 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "mode": { "const": "by_ranges" } }, "required": ["mode"] },
+          "then": { "required": ["ranges"] }
+        },
+        {
+          "if": { "properties": { "mode": { "const": "every_n_pages" } }, "required": ["mode"] },
+          "then": { "required": ["every_n"] }
+        }
+      ]
+    },
+    "OpReorder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "order"],
+      "properties": {
+        "op": { "type": "string", "const": "reorder" },
+        "order": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/PageNumber" },
+          "minItems": 1,
+          "maxItems": 2000
+        }
+      }
+    },
+    "OpRotate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "angle"],
+      "properties": {
+        "op": { "type": "string", "const": "rotate" },
+        "angle": { "type": "integer", "enum": [90, 180, 270, -90] },
+        "pages": { "$ref": "../envelope.schema.json#/$defs/PageRange" }
+      }
+    },
+    "OpCrop": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "rect"],
+      "properties": {
+        "op": { "type": "string", "const": "crop" },
+        "rect": { "$ref": "../envelope.schema.json#/$defs/PdfRect" },
+        "pages": { "$ref": "../envelope.schema.json#/$defs/PageRange" }
+      }
+    },
+    "OpResize": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "paper_size"],
+      "properties": {
+        "op": { "type": "string", "const": "resize" },
+        "paper_size": { "type": "string", "enum": ["A4", "A3", "A5", "Letter", "Legal", "custom"] },
+        "width_pt": { "type": "number", "minimum": 72, "maximum": 14400 },
+        "height_pt": { "type": "number", "minimum": 72, "maximum": 14400 },
+        "scale_mode": { "type": "string", "enum": ["fit", "fill", "center"], "default": "fit" },
+        "pages": { "$ref": "../envelope.schema.json#/$defs/PageRange" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "paper_size": { "const": "custom" } }, "required": ["paper_size"] },
+          "then": { "required": ["width_pt", "height_pt"] }
+        }
+      ]
+    },
+    "BookmarkItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "page"],
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "page": { "$ref": "../envelope.schema.json#/$defs/PageNumber" },
+        "level": { "type": "integer", "minimum": 0, "maximum": 10, "default": 0 }
+      }
+    },
+    "OpBookmarks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "action"],
+      "properties": {
+        "op": { "type": "string", "const": "bookmarks" },
+        "action": { "type": "string", "enum": ["set", "append", "clear"] },
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/BookmarkItem" },
+          "minItems": 1,
+          "maxItems": 1000
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "action": { "enum": ["set", "append"] } }, "required": ["action"] },
+          "then": { "required": ["items"] }
+        }
+      ]
+    },
+    "PageLabelRange": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start_page", "style"],
+      "properties": {
+        "start_page": { "$ref": "../envelope.schema.json#/$defs/PageNumber" },
+        "style": { "type": "string", "enum": ["decimal", "roman_upper", "roman_lower", "alpha_upper", "alpha_lower", "none"] },
+        "prefix": { "type": "string", "maxLength": 32 },
+        "start_number": { "type": "integer", "minimum": 1, "default": 1 }
+      }
+    },
+    "OpLabels": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "ranges"],
+      "properties": {
+        "op": { "type": "string", "const": "labels" },
+        "ranges": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/PageLabelRange" },
+          "minItems": 1,
+          "maxItems": 200
+        }
+      }
+    },
+    "OpAnnotations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "action"],
+      "properties": {
+        "op": { "type": "string", "const": "annotations" },
+        "action": { "type": "string", "enum": ["strip", "flatten", "add_note"] },
+        "pages": { "$ref": "../envelope.schema.json#/$defs/PageRange" },
+        "note": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["page", "rect", "text"],
+          "properties": {
+            "page": { "$ref": "../envelope.schema.json#/$defs/PageNumber" },
+            "rect": { "$ref": "../envelope.schema.json#/$defs/PdfRect" },
+            "text": { "type": "string", "minLength": 1, "maxLength": 2048 }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "action": { "const": "add_note" } }, "required": ["action"] },
+          "then": { "required": ["note"] }
+        }
+      ]
+    },
+    "OpAttachments": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "action"],
+      "properties": {
+        "op": { "type": "string", "const": "attachments" },
+        "action": { "type": "string", "enum": ["strip", "add"] },
+        "attachment_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "name": { "$ref": "../envelope.schema.json#/$defs/Label" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "action": { "const": "add" } }, "required": ["action"] },
+          "then": { "required": ["attachment_artifact_id", "name"] }
+        }
+      ]
+    },
+    "OpWatermark": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "text"],
+      "properties": {
+        "op": { "type": "string", "const": "watermark" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "pages": { "$ref": "../envelope.schema.json#/$defs/PageRange" },
+        "opacity": { "type": "number", "minimum": 0.05, "maximum": 1.0, "default": 0.25 },
+        "angle_deg": { "type": "number", "minimum": -180, "maximum": 180, "default": 45 },
+        "font_size_pt": { "type": "number", "minimum": 6, "maximum": 200, "default": 48 },
+        "position": { "type": "string", "enum": ["center", "top", "bottom", "diagonal"], "default": "diagonal" }
+      }
+    },
+    "OpBates": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": { "type": "string", "const": "bates" },
+        "prefix": { "type": "string", "maxLength": 32, "default": "" },
+        "suffix": { "type": "string", "maxLength": 32, "default": "" },
+        "start_number": { "type": "integer", "minimum": 0, "default": 1 },
+        "digits": { "type": "integer", "minimum": 1, "maximum": 12, "default": 6 },
+        "pages": { "$ref": "../envelope.schema.json#/$defs/PageRange" },
+        "position": {
+          "type": "string",
+          "enum": ["top_left", "top_center", "top_right", "bottom_left", "bottom_center", "bottom_right"],
+          "default": "bottom_right"
+        },
+        "font_size_pt": { "type": "number", "minimum": 6, "maximum": 36, "default": 10 }
+      }
+    },
+    "OpNUp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "per_sheet"],
+      "properties": {
+        "op": { "type": "string", "const": "n_up" },
+        "per_sheet": { "type": "integer", "enum": [2, 4, 6, 9, 16] },
+        "paper_size": { "type": "string", "enum": ["A4", "Letter", "auto"], "default": "auto" },
+        "orientation": { "type": "string", "enum": ["portrait", "landscape", "auto"], "default": "auto" },
+        "margin_pt": { "type": "number", "minimum": 0, "maximum": 144, "default": 18 }
+      }
+    },
+    "OpBooklet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": { "type": "string", "const": "booklet" },
+        "paper_size": { "type": "string", "enum": ["A4", "Letter", "auto"], "default": "auto" },
+        "binding": { "type": "string", "enum": ["left", "right"], "default": "left" }
+      }
+    },
+    "OpEncrypt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "password_ref"],
+      "properties": {
+        "op": { "type": "string", "const": "encrypt" },
+        "password_ref": { "$ref": "../envelope.schema.json#/$defs/PasswordRef" },
+        "owner_password_ref": { "$ref": "../envelope.schema.json#/$defs/PasswordRef" },
+        "algorithm": { "type": "string", "enum": ["aes256", "aes128"], "default": "aes256" },
+        "allow_print": { "type": "boolean", "default": true },
+        "allow_copy": { "type": "boolean", "default": false }
+      },
+      "description": "Encrypts PDF using opaque password_ref resolved via host password_refs_file and delivered over anonymous os.pipe(). Inline password fields are strictly forbidden."
+    },
+    "OpDecrypt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "password_ref"],
+      "properties": {
+        "op": { "type": "string", "const": "decrypt" },
+        "password_ref": { "$ref": "../envelope.schema.json#/$defs/PasswordRef" }
+      },
+      "description": "Decrypts PDF using opaque password_ref resolved via host password_refs_file and delivered over anonymous os.pipe(). Inline password fields are strictly forbidden."
+    },
+    "OpOptimize": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": { "type": "string", "const": "optimize" },
+        "profile": { "type": "string", "enum": ["lossless", "balanced", "compact"], "default": "lossless" },
+        "target_dpi": { "type": "integer", "minimum": 72, "maximum": 300 },
+        "jpeg_quality": { "type": "integer", "minimum": 40, "maximum": 95 },
+        "recompress_streams": { "type": "boolean", "default": true }
+      }
+    },
+    "OpLinearize": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": { "type": "string", "const": "linearize" }
+      }
+    },
+    "OpConvert": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "target"],
+      "properties": {
+        "op": { "type": "string", "const": "convert" },
+        "target": { "type": "string", "enum": ["pdfa-2b", "pdf", "images_png", "images_jpeg"] },
+        "dpi": { "type": "integer", "minimum": 72, "maximum": 300, "default": 150 },
+        "allow_ghostscript_fallback": { "type": "boolean", "default": false }
+      }
+    },
+    "OpEditMetadata": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "anyOf": [
+        { "required": ["set"] },
+        { "required": ["clear"] }
+      ],
+      "properties": {
+        "op": { "type": "string", "const": "edit_metadata" },
+        "set": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "title": { "type": "string", "maxLength": 512 },
+            "author": { "type": "string", "maxLength": 512 },
+            "subject": { "type": "string", "maxLength": 512 },
+            "keywords": { "type": "string", "maxLength": 1024 },
+            "creator": { "type": "string", "maxLength": 256 }
+          }
+        },
+        "clear": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["title", "author", "subject", "keywords", "creator", "producer", "xmp"] },
+          "minItems": 1,
+          "maxItems": 7,
+          "uniqueItems": true
+        }
+      }
+    },
+    "OpCheckRepair": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": { "type": "string", "const": "check_repair" },
+        "repair": { "type": "boolean", "default": true },
+        "strict": { "type": "boolean", "default": false }
+      }
+    },
+    "TransformOp": {
+      "oneOf": [
+        { "$ref": "#/$defs/OpMerge" },
+        { "$ref": "#/$defs/OpSplit" },
+        { "$ref": "#/$defs/OpReorder" },
+        { "$ref": "#/$defs/OpRotate" },
+        { "$ref": "#/$defs/OpCrop" },
+        { "$ref": "#/$defs/OpResize" },
+        { "$ref": "#/$defs/OpBookmarks" },
+        { "$ref": "#/$defs/OpLabels" },
+        { "$ref": "#/$defs/OpAnnotations" },
+        { "$ref": "#/$defs/OpAttachments" },
+        { "$ref": "#/$defs/OpWatermark" },
+        { "$ref": "#/$defs/OpBates" },
+        { "$ref": "#/$defs/OpNUp" },
+        { "$ref": "#/$defs/OpBooklet" },
+        { "$ref": "#/$defs/OpEncrypt" },
+        { "$ref": "#/$defs/OpDecrypt" },
+        { "$ref": "#/$defs/OpOptimize" },
+        { "$ref": "#/$defs/OpLinearize" },
+        { "$ref": "#/$defs/OpConvert" },
+        { "$ref": "#/$defs/OpEditMetadata" },
+        { "$ref": "#/$defs/OpCheckRepair" }
+      ],
+      "description": "Discriminated PDF transform operation union (21 ops)."
+    },
+    "OpReportEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["index", "op", "status"],
+      "properties": {
+        "index": { "type": "integer", "minimum": 0 },
+        "op": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "status": { "type": "string", "enum": ["applied", "dry_run", "skipped"] },
+        "pages_affected": { "type": "integer", "minimum": 0 },
+        "note": { "type": "string", "maxLength": 512 }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sources", "ops"],
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/SourceRef" },
+          "minItems": 1,
+          "maxItems": 100
+        },
+        "ops": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/TransformOp" },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "password_ref": { "$ref": "../envelope.schema.json#/$defs/PasswordRef" },
+        "dry_run": { "type": "boolean", "default": false },
+        "export_path": { "$ref": "../envelope.schema.json#/$defs/ExportPath" },
+        "idempotency_key": { "$ref": "../envelope.schema.json#/$defs/IdempotencyKey" },
+        "wait_ms": { "$ref": "../envelope.schema.json#/$defs/WaitMs" },
+        "_ack": { "$ref": "../envelope.schema.json#/$defs/AckFlag" }
+      }
+    },
+    "CompletedOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job_id",
+        "state",
+        "dry_run",
+        "page_count_before",
+        "page_count_after",
+        "bytes_before",
+        "bytes_after",
+        "op_report"
+      ],
+      "properties": {
+        "job_id": { "$ref": "../envelope.schema.json#/$defs/JobID" },
+        "state": { "type": "string", "const": "completed" },
+        "dry_run": { "type": "boolean" },
+        "output_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "exported_rel_path": {
+          "$ref": "../envelope.schema.json#/$defs/ExportedRelPath",
+          "description": "Normalized relative path inside matched export_root when export_path was requested (M6). Never an absolute host path, UNC/drive path, or docstore path."
+        },
+        "page_count_before": { "type": "integer", "minimum": 0 },
+        "page_count_after": { "type": "integer", "minimum": 0 },
+        "bytes_before": { "type": "integer", "minimum": 0 },
+        "bytes_after": { "type": "integer", "minimum": 0 },
+        "op_report": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/OpReportEntry" },
+          "maxItems": 32
+        },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      }
+    },
+    "output": {
+      "oneOf": [
+        { "$ref": "../envelope.schema.json#/$defs/AsyncPendingOutput" },
+        { "$ref": "#/$defs/CompletedOutput" },
+        { "$ref": "../envelope.schema.json#/$defs/AsyncFailedOutput" },
+        { "$ref": "../envelope.schema.json#/$defs/AsyncCancelledOutput" }
+      ]
+    }
+  }
+}

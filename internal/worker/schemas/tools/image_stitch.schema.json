@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/tools/image_stitch.schema.json",
+  "title": "image_stitch Tool Schema",
+  "description": "Tool contract for image_stitch (async, v1.1, full, R=F D=F I=F O=F). Retry-safe ONLY when idempotency_key is supplied. Stitches 2..20 overlapping images and abstains with review_overlay_artifact_id on insufficient overlap or repetitive texture. Consumers MUST extract InputSchema from #/$defs/input and OutputSchema from #/$defs/output.",
+  "$defs": {
+    "SeamPairReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pair_index", "inlier_ratio", "seam_error_px", "accepted"],
+      "properties": {
+        "pair_index": { "type": "integer", "minimum": 0 },
+        "inlier_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+        "seam_error_px": { "type": "number", "minimum": 0 },
+        "overlap_px": { "type": "integer", "minimum": 0 },
+        "accepted": { "type": "boolean" }
+      }
+    },
+    "AlignmentReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["engine_used", "output_width_px", "output_height_px", "pairs"],
+      "properties": {
+        "engine_used": { "type": "string", "enum": ["constrained", "opencv_scans"] },
+        "output_width_px": { "type": "integer", "minimum": 1, "maximum": 100000 },
+        "output_height_px": { "type": "integer", "minimum": 1, "maximum": 100000 },
+        "pairs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SeamPairReport" },
+          "maxItems": 20
+        },
+        "warnings": { "$ref": "../envelope.schema.json#/$defs/WarningsList" }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sources", "mode"],
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/SourceRef" },
+          "minItems": 2,
+          "maxItems": 20
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["long_receipt", "document_tile", "panorama"]
+        },
+        "ordered": {
+          "type": "boolean",
+          "default": true
+        },
+        "engine": {
+          "type": "string",
+          "enum": ["constrained", "opencv_scans"],
+          "default": "constrained"
+        },
+        "idempotency_key": { "$ref": "../envelope.schema.json#/$defs/IdempotencyKey" },
+        "wait_ms": { "$ref": "../envelope.schema.json#/$defs/WaitMs" },
+        "_ack": { "$ref": "../envelope.schema.json#/$defs/AckFlag" }
+      }
+    },
+    "CompletedOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job_id",
+        "state",
+        "seam_count",
+        "max_seam_error_px",
+        "needs_review",
+        "alignment_report"
+      ],
+      "properties": {
+        "job_id": { "$ref": "../envelope.schema.json#/$defs/JobID" },
+        "state": { "type": "string", "const": "completed" },
+        "output_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "seam_count": { "type": "integer", "minimum": 0 },
+        "max_seam_error_px": { "type": "number", "minimum": 0 },
+        "needs_review": { "type": "boolean" },
+        "alignment_report": { "$ref": "#/$defs/AlignmentReport" },
+        "review_overlay_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      }
+    },
+    "output": {
+      "oneOf": [
+        { "$ref": "../envelope.schema.json#/$defs/AsyncPendingOutput" },
+        { "$ref": "#/$defs/CompletedOutput" },
+        { "$ref": "../envelope.schema.json#/$defs/AsyncFailedOutput" },
+        { "$ref": "../envelope.schema.json#/$defs/AsyncCancelledOutput" }
+      ]
+    }
+  }
+}

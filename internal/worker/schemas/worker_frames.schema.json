@@ -1,0 +1,424 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/worker_frames.schema.json",
+  "title": "Worker UDS Wire Protocol Frames (v1)",
+  "description": "Discriminated oneOf wire frames (10 distinct frame types: hello, hello_ack, health, health_ack, request, accepted, heartbeat, progress, response, cancel) exchanged over Unix domain socket using 4-byte big-endian uint32 length prefix + UTF-8 JSON. ENFORCEMENT GATE (NOT ADVISORY): both Go control plane and Python worker MUST fail closed on any schema or runtime validation error. Shared max JSON nesting depth: MAX_JSON_DEPTH = 32 enforced iteratively across all entry points. Enforces WorkerToolName 17-tool enum, slot/job_id/deadline_ms/secrets conditionals (B3/B6), normalized-args invariants on RequestFrame (B4), health/health_ack split (M1), and response error_data + produced_files/produced_total_bytes invariants (M2). Size parity definition (B1): all size budgets are measured on UTF-8 bytes of CanonicalJSON of the parsed+normalized object (lexeme-independent across \\uXXXX/literal UTF-8/\\//whitespace): MAX_FRAME_BYTES = 4 MiB, MAX_WORKER_ARGS_BYTES = 512 KiB, MAX_RESPONSE_DATA_BYTES = 1 MiB, MAX_ERROR_DATA_BYTES = 64 KiB, MAX_INLINE_RESULT_BYTES = 256 KiB; MAX_PRODUCED_FILES = 256, MAX_PRODUCED_TOTAL_BYTES = 1 GiB, proto == 1. SECRET-KEY DENYLIST (R8): the runtime inline-secret key matcher is NON-EXHAUSTIVE defense-in-depth behind the closed tool schemas (additionalProperties:false), which reject every undeclared arg key regardless of denylist coverage; it is never the primary gate and a key absent from the denylist is not thereby safe. Args normalization (defaults + null rejection) is likewise not a standalone validator and must never gate execution without full args/frame validation.",
+  "oneOf": [
+    { "$ref": "#/$defs/HelloFrame" },
+    { "$ref": "#/$defs/HelloAckFrame" },
+    { "$ref": "#/$defs/HealthFrame" },
+    { "$ref": "#/$defs/HealthAckFrame" },
+    { "$ref": "#/$defs/RequestFrame" },
+    { "$ref": "#/$defs/AcceptedFrame" },
+    { "$ref": "#/$defs/HeartbeatFrame" },
+    { "$ref": "#/$defs/ProgressFrame" },
+    { "$ref": "#/$defs/ResponseFrame" },
+    { "$ref": "#/$defs/CancelFrame" }
+  ],
+  "$defs": {
+    "SlotPool": {
+      "type": "string",
+      "enum": ["light", "heavy"],
+      "description": "Worker execution slot pool."
+    },
+    "EngineCapability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "available"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "available": { "type": "boolean" },
+        "license": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "ModelCapability": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "sha256", "verified"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "sha256": { "$ref": "envelope.schema.json#/$defs/SHA256Hex" },
+        "verified": { "type": "boolean" },
+        "license": { "type": "string", "minLength": 1, "maxLength": 64 }
+      }
+    },
+    "ProducedFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rel_path", "sha256", "bytes", "media_type"],
+      "properties": {
+        "rel_path": { "$ref": "envelope.schema.json#/$defs/RelativeStagingPath" },
+        "sha256": { "$ref": "envelope.schema.json#/$defs/SHA256Hex" },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "media_type": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "role": {
+          "type": "string",
+          "enum": ["output", "variant", "sidecar", "overlay", "preview", "contact_sheet", "diff", "render", "manifest", "unflattened", "verify_render"]
+        },
+        "retention": { "$ref": "envelope.schema.json#/$defs/RetentionClass" },
+        "label": { "$ref": "envelope.schema.json#/$defs/Label" }
+      },
+      "description": "File staged by worker child inside jobs/<job_id>/staging/ for Go verification and atomic promotion. Duplicate rel_path entries within a response are rejected by Go/Python validators."
+    },
+    "RequestSecrets": {
+      "type": "object",
+      "minProperties": 1,
+      "maxProperties": 16,
+      "propertyNames": { "$ref": "envelope.schema.json#/$defs/PasswordRef" },
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 512
+      },
+      "description": "NON-LOGGABLE map of opaque password_ref -> resolved secret string (B3). Supports arbitrary distinct refs in one request (e.g., top-level decrypt ref + OpEncrypt user/owner refs). Delivered strictly via anonymous os.pipe() FD (REMOTE_MCP_SECRET_FD), never written to disk or logs. Keys MUST match exact password_ref/owner_password_ref set referenced in request.args."
+    },
+    "ResponseMetrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "duration_ms": { "type": "integer", "minimum": 0 },
+        "peak_rss_bytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ErrorData": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "failed_index": { "type": "integer", "minimum": 0 },
+        "failed_op": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "unusable_pages": {
+          "type": "array",
+          "items": { "$ref": "envelope.schema.json#/$defs/PageNumber" },
+          "maxItems": 2000
+        },
+        "missing_fields": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "maxItems": 64
+        },
+        "residue_channels": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 64 },
+          "maxItems": 16
+        },
+        "partial": { "type": "boolean" },
+        "details": {
+          "type": "object",
+          "additionalProperties": {
+            "oneOf": [
+              { "type": "string", "maxLength": 256 },
+              { "type": "number" },
+              { "type": "boolean" }
+            ]
+          },
+          "maxProperties": 32
+        }
+      },
+      "description": "Structured machine-readable diagnostic context on ok=false responses (M2). Capped at MAX_ERROR_DATA_BYTES = 64 KiB; never contains secrets or raw document text."
+    },
+    "HelloFrame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["proto", "type"],
+      "properties": {
+        "proto": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "hello" },
+        "client_version": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "description": "Go -> worker protocol handshake frame."
+    },
+    "HelloAckFrame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["proto", "type", "worker_version", "deployment_profile", "arch", "heavy_slots", "light_slots", "engines", "models"],
+      "properties": {
+        "proto": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "hello_ack" },
+        "worker_version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "image_digest": { "$ref": "envelope.schema.json#/$defs/ArtifactID" },
+        "deployment_profile": { "$ref": "envelope.schema.json#/$defs/DeploymentProfile" },
+        "arch": { "$ref": "envelope.schema.json#/$defs/Arch" },
+        "heavy_slots": { "type": "integer", "minimum": 1, "maximum": 4 },
+        "light_slots": { "type": "integer", "minimum": 1, "maximum": 8 },
+        "engines": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/EngineCapability" },
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "models": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ModelCapability" },
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "warnings": { "$ref": "envelope.schema.json#/$defs/WarningsList" }
+      },
+      "description": "Worker -> Go handshake response advertising verified engines, models, and slot counts."
+    },
+    "HealthFrame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["proto", "type"],
+      "properties": {
+        "proto": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "health" }
+      },
+      "description": "Go -> worker health probe request (M1). Strictly forbids health_ack telemetry fields."
+    },
+    "HealthAckFrame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["proto", "type", "ok", "heavy_busy", "heavy_slots", "light_busy", "light_slots"],
+      "properties": {
+        "proto": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "health_ack" },
+        "ok": { "type": "boolean" },
+        "heavy_busy": { "type": "integer", "minimum": 0, "maximum": 4 },
+        "heavy_slots": { "type": "integer", "minimum": 1, "maximum": 4 },
+        "light_busy": { "type": "integer", "minimum": 0, "maximum": 8 },
+        "light_slots": { "type": "integer", "minimum": 1, "maximum": 8 },
+        "queue_depth": { "type": "integer", "minimum": 0 },
+        "uptime_s": { "type": "integer", "minimum": 0 },
+        "rss_bytes": { "type": "integer", "minimum": 0 },
+        "warnings": { "$ref": "envelope.schema.json#/$defs/WarningsList" }
+      },
+      "description": "Worker -> Go health status reply (M1). Go/Python validators also enforce heavy_busy <= heavy_slots and light_busy <= light_slots."
+    },
+    "RequestFrame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["proto", "type", "request_id", "tool", "slot", "args", "deadline_ms"],
+      "properties": {
+        "proto": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "request" },
+        "request_id": { "$ref": "envelope.schema.json#/$defs/RequestID" },
+        "job_id": { "$ref": "envelope.schema.json#/$defs/JobID" },
+        "tool": { "$ref": "envelope.schema.json#/$defs/WorkerToolName" },
+        "slot": { "$ref": "#/$defs/SlotPool" },
+        "args": {
+          "type": "object",
+          "description": "Normalized tool arguments (all host-path sources resolved to ArtifactID by Go; inline secrets and host paths strictly rejected outside whitelisted form field-name maps; compact UTF-8 JSON <= MAX_WORKER_ARGS_BYTES = 512 KiB)."
+        },
+        "deadline_ms": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 3600000,
+          "description": "Operation execution deadline in milliseconds (100..25000 for sync read tools; 1000..3600000 for async tools)."
+        },
+        "principal_hash": { "$ref": "envelope.schema.json#/$defs/PrincipalHash" },
+        "secrets": { "$ref": "#/$defs/RequestSecrets" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "tool": {
+                "enum": [
+                  "document_inspect",
+                  "document_find",
+                  "document_search",
+                  "document_extract",
+                  "document_render",
+                  "document_compare",
+                  "form_inspect"
+                ]
+              }
+            },
+            "required": ["tool"]
+          },
+          "then": {
+            "properties": {
+              "slot": { "const": "light" },
+              "deadline_ms": { "minimum": 100, "maximum": 25000 }
+            },
+            "not": { "required": ["job_id"] }
+          }
+        },
+        {
+          "if": {
+            "properties": { "tool": { "const": "document_sanitize" } },
+            "required": ["tool"]
+          },
+          "then": {
+            "required": ["job_id"],
+            "properties": {
+              "slot": { "const": "light" },
+              "deadline_ms": { "minimum": 1000, "maximum": 3600000 }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "tool": { "const": "document_transform" } },
+            "required": ["tool"]
+          },
+          "then": {
+            "required": ["job_id"],
+            "properties": {
+              "slot": { "enum": ["light", "heavy"] },
+              "deadline_ms": { "minimum": 1000, "maximum": 3600000 }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "tool": {
+                "enum": [
+                  "scan_process",
+                  "image_process",
+                  "image_stitch",
+                  "document_ocr",
+                  "form_fill",
+                  "document_redact",
+                  "document_pipeline",
+                  "corpus_ingest"
+                ]
+              }
+            },
+            "required": ["tool"]
+          },
+          "then": {
+            "required": ["job_id"],
+            "properties": {
+              "slot": { "const": "heavy" },
+              "deadline_ms": { "minimum": 1000, "maximum": 3600000 }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "tool": {
+                "enum": [
+                  "document_compare",
+                  "scan_process",
+                  "image_process",
+                  "image_stitch",
+                  "corpus_ingest"
+                ]
+              }
+            },
+            "required": ["tool"]
+          },
+          "then": {
+            "not": { "required": ["secrets"] }
+          }
+        }
+      ],
+      "description": "Go -> worker operation dispatch frame sent on a dedicated per-op UDS connection. Enforces 17-tool WorkerToolName enum and per-tool slot, job_id, deadline_ms, and secrets conditionals (B3/B6)."
+    },
+    "AcceptedFrame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["proto", "type", "request_id", "slot"],
+      "properties": {
+        "proto": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "accepted" },
+        "request_id": { "$ref": "envelope.schema.json#/$defs/RequestID" },
+        "slot": { "$ref": "#/$defs/SlotPool" },
+        "worker_pid": { "type": "integer", "minimum": 1 }
+      },
+      "description": "Worker -> Go frame sent immediately after child worker PGID registration to close cancel-before-start races."
+    },
+    "HeartbeatFrame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["proto", "type", "request_id"],
+      "properties": {
+        "proto": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "heartbeat" },
+        "request_id": { "$ref": "envelope.schema.json#/$defs/RequestID" },
+        "ts_ms": { "type": "integer", "minimum": 0 },
+        "rss_bytes": { "type": "integer", "minimum": 0 }
+      },
+      "description": "Worker -> Go liveness frame emitted at least every 15s during active work so Go detects supervisor death within 30s."
+    },
+    "ProgressFrame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["proto", "type", "request_id", "done", "total", "stage"],
+      "properties": {
+        "proto": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "progress" },
+        "request_id": { "$ref": "envelope.schema.json#/$defs/RequestID" },
+        "done": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0 },
+        "stage": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "description": "Worker -> Go progress frame, rate-capped at <= 2 Hz and <= 200 frames per job. Go/Python validators enforce done <= total (when total == 0 for indeterminate progress, done MUST be 0)."
+    },
+    "ResponseFrame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["proto", "type", "request_id", "ok"],
+      "properties": {
+        "proto": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "response" },
+        "request_id": { "$ref": "envelope.schema.json#/$defs/RequestID" },
+        "ok": { "type": "boolean" },
+        "data": {
+          "type": "object",
+          "description": "Tool result JSON object (only when ok=true). Encoded UTF-8 JSON MUST be <= 1 MiB (1048576 bytes), enforced by Go and Python codecs."
+        },
+        "error": { "$ref": "error.schema.json#/$defs/StructuredError" },
+        "error_data": { "$ref": "#/$defs/ErrorData" },
+        "produced_files": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ProducedFile" },
+          "minItems": 1,
+          "maxItems": 256,
+          "description": "Staged files (1..256; omit if no files produced). Allowed on ok=false for partial/review artifacts. No duplicate rel_path allowed."
+        },
+        "produced_total_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1073741824,
+          "description": "Exact sum of bytes across produced_files (required iff produced_files is present; verified by Go/Python validators)."
+        },
+        "metrics": { "$ref": "#/$defs/ResponseMetrics" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "ok": { "const": true } }, "required": ["ok"] },
+          "then": {
+            "required": ["data"],
+            "not": {
+              "anyOf": [
+                { "required": ["error"] },
+                { "required": ["error_data"] }
+              ]
+            }
+          }
+        },
+        {
+          "if": { "properties": { "ok": { "const": false } }, "required": ["ok"] },
+          "then": {
+            "required": ["error"],
+            "not": { "required": ["data"] }
+          }
+        },
+        {
+          "if": { "required": ["produced_files"] },
+          "then": { "required": ["produced_total_bytes"] },
+          "else": { "not": { "required": ["produced_total_bytes"] } }
+        }
+      ],
+      "description": "Worker -> Go terminal response frame (exactly one per request). ok=true requires data and forbids error/error_data; ok=false requires error, permits error_data, and forbids data; produced_files requires produced_total_bytes (M2)."
+    },
+    "CancelFrame": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["proto", "type", "request_id"],
+      "properties": {
+        "proto": { "type": "integer", "const": 1 },
+        "type": { "type": "string", "const": "cancel" },
+        "request_id": { "$ref": "envelope.schema.json#/$defs/RequestID" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 256 }
+      },
+      "description": "Go -> worker cancellation frame sent on a short-lived control connection; supervisor inserts into 60s pre_cancelled map if request has not registered yet, else kills child process group."
+    }
+  }
+}

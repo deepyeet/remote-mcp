@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/deepyeet/remote-mcp/internal/host"
+	"github.com/deepyeet/remote-mcp/internal/pack"
 	"github.com/deepyeet/remote-mcp/internal/protocol"
 )
 
@@ -49,5 +51,43 @@ func TestBuildAccessServersRecoversPanic(t *testing.T) {
 		if servers[access] == nil {
 			t.Fatalf("no server for access %s", access)
 		}
+	}
+}
+
+func TestDisabledPackHostToolsUnaffected(t *testing.T) {
+	rt, err := host.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+
+	// Pack disabled: every access level exposes only the 36 host tools and
+	// never touches docpack/docstore.
+	var hostToolCount int
+	servers, err := buildAccessServers(
+		func(_ protocol.DocumentAccess) []protocol.Tool {
+			tools := rt.Tools()
+			hostToolCount = len(tools)
+			return tools
+		},
+		func(ctx context.Context, principal, tool string, args json.RawMessage) (protocol.Result, error) {
+			if pack.IsDocumentTool(tool) {
+				return protocol.ErrorResult("worker_unavailable", "document pack disabled", "", "enable_document_pack"), nil
+			}
+			return rt.Call(ctx, principal, tool, args)
+		},
+	)
+	if err != nil {
+		t.Fatalf("buildAccessServers failed with pack disabled: %v", err)
+	}
+	if len(servers) != 3 {
+		t.Fatalf("expected 3 access servers, got %d", len(servers))
+	}
+	if hostToolCount != 36 {
+		t.Fatalf("expected 36 host tools when pack disabled, got %d", hostToolCount)
+	}
+	res, err := rt.Call(context.Background(), "loopback", "device_info", json.RawMessage(`{}`))
+	if err != nil || res.IsError() {
+		t.Fatalf("host tool device_info failed: res=%+v err=%v", res, err)
 	}
 }

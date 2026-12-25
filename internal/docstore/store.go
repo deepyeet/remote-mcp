@@ -53,10 +53,31 @@ type Store struct {
 	// orphanBlobs tracks blob files with no artifact record (crash between
 	// blob promotion and record write). Their bytes count toward quota
 	// until ReapExpired GCs them, so crash loops cannot bypass quota.
-	orphanBlobs    map[string]int64
-	usedBytes      int64
-	principalBytes map[string]int64
-	warnings       []string
+	orphanBlobs map[string]int64
+	// manifestBytes tracks immutable manifest file sizes by job id:
+	// manifests are docstore disk and count toward docstore quota
+	// for as long as they exist (manifest quota minor, round 3).
+	// Admission alone (round 2) let each job's manifest escape the
+	// running total, so N jobs could exceed quota by N manifests.
+	manifestBytes     map[string]int64
+	usedBytes         int64
+	principalBytes    map[string]int64
+	reservedDocstore  int64
+	reservedPrincipal map[string]int64
+	// softTempBytes/softTempPrincipal bound aggregate ingest-temp disk
+	// written beyond a hard quota reservation (soft ingest): dedup
+	// re-ingest near quota stays possible, but concurrent soft
+	// ingests cannot fill the disk past the quota caps (M1 round 2).
+	softTempBytes     int64
+	softTempPrincipal map[string]int64
+	// spoolBufferBytes bounds aggregate in-memory ingest spooling
+	// across concurrent PutFromReader calls (round 4): each call
+	// may buffer up to the spill threshold, so without an aggregate
+	// budget N concurrent uploads pin N*threshold of heap. Calls
+	// that cannot take budget spill to reserved temp instead.
+	spoolBufferBytes int64
+	streamSlots      int
+	warnings         []string
 	// warningsSuppressed counts warnings dropped past the cap, so a
 	// tree with 100k corrupt entries cannot grow memory or the
 	// capabilities payload without bound.
@@ -86,6 +107,7 @@ type Store struct {
 	// Backup refuse while any export is in flight.
 	committingJobs      map[string]bool
 	committingArtifacts map[string]map[string]bool // hash -> set of jobIDs
+	committingPrincipal map[string]string          // jobID -> principal hash (expiry pin)
 	exportsInFlight     int
 }
 
@@ -242,12 +264,16 @@ func Open(cfg Config) (*Store, error) {
 		tombstones:          map[string]map[string]*Tombstone{},
 		idempotency:         map[string]*IdempotencyRecord{},
 		orphanBlobs:         map[string]int64{},
+		manifestBytes:       map[string]int64{},
 		principalBytes:      map[string]int64{},
+		reservedPrincipal:   map[string]int64{},
+		softTempPrincipal:   map[string]int64{},
 		lastProgressFlush:   map[string]time.Time{},
 		lastProgressWrite:   map[string]time.Time{},
 		progressDirty:       map[string]bool{},
 		committingJobs:      map[string]bool{},
 		committingArtifacts: map[string]map[string]bool{},
+		committingPrincipal: map[string]string{},
 	}
 	fail := func(err error) (*Store, error) {
 		if s.lockFile != nil {
@@ -591,8 +617,12 @@ func (s *Store) committingByOtherLocked(hash, jobID string) bool {
 	return false
 }
 
-func (s *Store) guardCommitLocked(jobID string, hashes []string) {
+func (s *Store) guardCommitLocked(jobID, ph string, hashes []string) {
 	s.committingJobs[jobID] = true
+	if s.committingPrincipal == nil {
+		s.committingPrincipal = map[string]string{}
+	}
+	s.committingPrincipal[jobID] = ph
 	for _, h := range hashes {
 		if s.committingArtifacts[h] == nil {
 			s.committingArtifacts[h] = map[string]bool{}
@@ -603,12 +633,27 @@ func (s *Store) guardCommitLocked(jobID string, hashes []string) {
 
 func (s *Store) unguardCommitLocked(jobID string, hashes []string) {
 	delete(s.committingJobs, jobID)
+	delete(s.committingPrincipal, jobID)
 	for _, h := range hashes {
 		delete(s.committingArtifacts[h], jobID)
 		if len(s.committingArtifacts[h]) == 0 {
 			delete(s.committingArtifacts, h)
 		}
 	}
+}
+
+// commitPinnedLocked reports whether hash is pinned by an in-flight
+// Complete export for this principal. Pinned grants do not expire
+// mid-commit: the export side effect must not be followed by a
+// commit failure (or grant reap) solely because a TTL passed while
+// the mutex was released for export (commit expiry pin, round 5).
+func (s *Store) commitPinnedLocked(ph, hash string) bool {
+	for jobID := range s.committingArtifacts[hash] {
+		if s.committingPrincipal[jobID] == ph {
+			return true
+		}
+	}
+	return false
 }
 
 // Close releases the flock and the confined root. It is idempotent.
@@ -746,6 +791,9 @@ func (s *Store) reconcileQuotaLocked() {
 		used = satAdd(used, art.Bytes)
 	}
 	for _, n := range s.orphanBlobs {
+		used = satAdd(used, n)
+	}
+	for _, n := range s.manifestBytes {
 		used = satAdd(used, n)
 	}
 	s.usedBytes = used
@@ -1228,23 +1276,87 @@ func (s *Store) blobInventory(startup bool) (map[string]int64, error) {
 // hashBlobRel streams a blob through SHA-256 over a pinned, confined,
 // single-link FD, capped at size+1 bytes.
 func (s *Store) hashBlobRel(rel string, size int64) (string, error) {
+	sum, _, err := s.hashBlobRelIdentity(rel, size)
+	return sum, err
+}
+
+// hashBlobRelIdentity is hashBlobRel plus the verified file's
+// identity. Callers that verify off-mutex must re-check identity
+// under s.mu before trusting the verification: otherwise a blob
+// swapped (deleted and recreated, or replaced) between the
+// off-mutex hash and the locked grant/promote would be granted
+// under a hash its current bytes do not have (mutex hash swap,
+// round 5).
+func (s *Store) hashBlobRelIdentity(rel string, size int64) (string, fs.FileInfo, error) {
 	file, st, err := s.fsys.openRegularRel(rel, 0o400)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer func() { _ = file.Close() }()
 	if st.Size() != size {
-		return "", fmt.Errorf("%w: blob size changed during hash", ErrValidation)
+		return "", nil, fmt.Errorf("%w: blob size changed during hash", ErrValidation)
 	}
 	hasher := sha256.New()
 	copied, err := io.Copy(hasher, io.LimitReader(file, size+1))
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if copied != size {
-		return "", fmt.Errorf("%w: blob size changed during hash", ErrValidation)
+		return "", nil, fmt.Errorf("%w: blob size changed during hash", ErrValidation)
 	}
-	return hex.EncodeToString(hasher.Sum(nil)), nil
+	// Re-stat the pinned FD: identity must describe the bytes hashed.
+	st2, err := file.Stat()
+	if err != nil {
+		return "", nil, err
+	}
+	if !sameBlobIdentity(st, st2) || st2.Size() != size {
+		return "", nil, fmt.Errorf("%w: blob changed during hash", ErrValidation)
+	}
+	return hex.EncodeToString(hasher.Sum(nil)), st2, nil
+}
+
+// sameBlobIdentity compares the full file identity: device/inode,
+// size, mtime, mode, link count and ctime. Mode/nlink/ctime matter
+// because an in-place same-size rewrite can restore mtime but
+// cannot restore ctime, and a hardlink or chmod between verify and
+// grant changes what the path names (blob ctime/nlink/mode,
+// round 6).
+func sameBlobIdentity(a, b fs.FileInfo) bool {
+	if a == nil || b == nil || !os.SameFile(a, b) {
+		return false
+	}
+	if a.Size() != b.Size() || !a.ModTime().Equal(b.ModTime()) ||
+		a.Mode() != b.Mode() {
+		return false
+	}
+	if na, okA := linkCount(a); okA {
+		nb, okB := linkCount(b)
+		if !okB || na != nb {
+			return false
+		}
+	}
+	if sa, na, okA := fileCtime(a); okA {
+		sb, nb, okB := fileCtime(b)
+		if !okB || sa != sb || na != nb {
+			return false
+		}
+	}
+	return true
+}
+
+// blobIdentityMatchesLocked reports whether rel still names the
+// exact file identity verified earlier (same device/inode, size and
+// mtime). Caller holds s.mu, so no store operation can swap the
+// blob between this check and the grant/promote that relies on it.
+func (s *Store) blobIdentityMatchesLocked(rel string, want fs.FileInfo) bool {
+	if want == nil {
+		return false
+	}
+	fi, err := s.fsys.Root.Lstat(rel)
+	if err != nil || !fi.Mode().IsRegular() {
+		return false
+	}
+	return sameBlobIdentity(fi, want)
 }
 
 func (s *Store) scanAndRecover() error {
@@ -1738,13 +1850,17 @@ var reHostPath = regexp.MustCompile(`(?i)(^|[\s"'(\[{<,;:=])(/(home|users|tmp|va
 
 // hostPathLike reports whether free text looks like it embeds a host
 // filesystem path (or this store's root), which must never be persisted
-// in job records, manifests, warnings or structured errors.
+// in job records, manifests, warnings or structured errors. Web URLs
+// are stripped first: https://host/home/page is a URL, not a host
+// path (https false-positive minor).
 func (s *Store) hostPathLike(text string) bool {
 	if s != nil && s.root != "" && strings.Contains(text, s.root) {
 		return true
 	}
-	return reHostPath.MatchString(text)
+	return reHostPath.MatchString(reWebURL.ReplaceAllString(text, ""))
 }
+
+var reWebURL = regexp.MustCompile(`(?i)\bhttps?://[a-z0-9][a-z0-9.-]*(?::[0-9]{1,5})?(?:/[^\s"'<>]*)?`)
 
 func validateGrantSemantics(g *Grant) error {
 	if !validRetentions[g.Retention] || g.Bytes < 0 || validateMediaType(g.MediaType) != nil ||
