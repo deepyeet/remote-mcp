@@ -1,6 +1,6 @@
 # Document-processing pack — persistent state
 
-Last updated: 2026-12-26 HKT, after E6 default-lock gate adjudication (**Plan v3**, `docs/document-processing-e6-default-lock.md`) on `doc-u20b` (`9490ae2`); `U2.3`/`U2.4` unlocked upon `doc-u20b` merge (see checkpoint at end of file).
+Last updated: 2026-12-26 HKT, after `doc-u20b` merged to `main` (merge `2be59ac`); E6 default-lock **Plan v3** in force, `U2.3`/`U2.4` unlocked, `U2.2` fix5 and `U2.5` signed-cap fix in flight on their branches (see checkpoint at end of file).
 
 ## Current step
 
@@ -212,3 +212,10 @@ Coordinator (Muse):
 - **Assignments (quota-tight: Gemini weekly 5% left until 2026-12-27T03:51:46Z, agy Claude/GPT 0%):** Spark impl + Spark rev for `U2.2`, `U2.5`, `U2.3`, `U2.4`, `U2.6`, `U2.0c`, and `U2.7` harness/adversarial review; reserve final 5% Gemini / post-reset strictly for E6 gate sign-off (`U2.0c` promotions, `U2.7` live `juju-vm` v1.0 release).
 - **Quota (E6 default-lock turn):** Coordinator-filled: runtime ~3 min, 10 tool calls; input 538,395, output 28,742, cached read 967,782, thought 6,545, total 1,534,919 tokens. Post-turn Gemini weekly 5% -> 2% remaining, five-hour 23% -> 11% remaining (upper bound for this turn: a concurrent pl7-impl Neon turn was running in the same window); agy Claude/GPT weekly 0% unchanged.
 - **Next:** Coordinator verified diff in `remote-mcp-u20b` and committed/pushed `doc-u20b` (not merged/deployed in that step); merge to `main` under `M-C1`..`M-C3`, then dispatch **`U2.3` & `U2.4`** (parallel with `U2.2`/`U2.5`) → **`U2.6` ∥ `U2.0c`** → **`U2.7` (Security + Live `juju-vm` v1.0 Rollout)**. Private receipts remain strictly post-`U2.7` (G-3).
+
+## Checkpoint 2026-12-26 HKT — doc-u20b merged to main (U2.3/U2.4 unlocked)
+
+- **Merged to `main`:** `doc-u20b` at `b9e46da` (all three commits preserved, no rebase/squash: `0a08f7a` harness enablement, `9490ae2` U2.0b report, `b9e46da` E6 default-lock/Plan v3) merged into freshly fetched `origin/main` `73089fe` in dedicated worktree `remote-mcp-merge-u20b` (branch `doc-merge-u20b`) as merge commit `2be59ac`, pushed fast-forward only (`73089fe..2be59ac`, no force; `git ls-remote` verified `refs/heads/main` = `2be59ac3389abd2bdc57329ac804c3eb09925ed8`). Zero conflicts: `doc-u20b` was 3 commits directly ahead of `origin/main`, 8 files (heldout summary JSON, harness `common.py`/`run_all.py`/`test_prototypes.py`, default-lock doc, Plan v3, state doc, u20b report), nothing else riding along. Merge conditions `M-C1`..`M-C3` honoured; `heldout_v2` stays spent/untouched, no heldout scoring run in this merge.
+- **Status now:** U2.0b PASS 1799/1800 on `main`; E6 default-lock (Plan v3) in force; **`U2.3`/`U2.4` unlocked** on locked defaults. `U2.2` fix5 and `U2.5` signed-cap fix are in flight on their branches (`doc-u22`/`doc-u25`, not merged in this step).
+- **Verified on the merged tree (juju-vm):** `uv run --project deploy/doc-worker --with pytest python -m pytest worker/tests deploy/doc-worker/tests benchmarks/tests -q` → 206 passed + 42 subtests; `python3 deploy/doc-worker/gen_notice.py --check` → license ledger OK.
+- **Next:** dispatch `U2.3` ∥ `U2.4` (parallel with `U2.2`/`U2.5` fix tracks) → `U2.6` ∥ `U2.0c` → `U2.7` (Security + Live `juju-vm` v1.0 Rollout). Nothing deployed in this merge; private receipts remain strictly post-`U2.7` (G-3).
