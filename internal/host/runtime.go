@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/deepyeet/remote-mcp/internal/codeidx"
+	"github.com/deepyeet/remote-mcp/internal/lsp"
 	"github.com/deepyeet/remote-mcp/internal/protocol"
 )
 
@@ -50,6 +51,7 @@ type Runtime struct {
 	disabled  map[string]bool
 	features  Features
 	codeIdx   *codeidx.Manager
+	lsp       *lsp.Manager
 }
 
 // SetDisabledTools removes tools from this instance server-side: they
@@ -135,11 +137,16 @@ func (r *Runtime) Close() error {
 		r.codeIdx.Close()
 		r.codeIdx = nil
 	}
+	lspMgr := r.lsp
+	r.lsp = nil
 	ss := make([]*session, 0, len(r.sessions))
 	for _, s := range r.sessions {
 		ss = append(ss, s)
 	}
 	r.mu.Unlock()
+	if lspMgr != nil {
+		lspMgr.Close()
+	}
 	for _, s := range ss {
 		s.stop("TERM", false)
 	}

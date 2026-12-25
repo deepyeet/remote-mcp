@@ -197,9 +197,19 @@ func run() error {
 	if len(cfg.DisabledTools) > 0 {
 		log.Printf("disabled_tools: %v", cfg.DisabledTools)
 	}
-	runtime.SetFeatures(host.Features{CodeIndex: cfg.CodeIndex.Enabled})
+	features := host.Features{
+		CodeIndex: cfg.CodeIndex.Enabled,
+		LSP:       cfg.LSP.Enabled,
+	}
+	if cfg.LSP.Enabled {
+		features.LSPConfig = cfg.LSP.ToManagerConfig()
+	}
+	runtime.SetFeatures(features)
 	if cfg.CodeIndex.Enabled {
 		log.Printf("code_index: enabled (code_search, in-memory)")
+	}
+	if cfg.LSP.Enabled {
+		log.Printf("lsp: enabled (allowed_roots=%d)", len(cfg.LSP.AllowedRoots))
 	}
 
 	call := func(ctx context.Context, principal, tool string, args json.RawMessage) (protocol.Result, error) {

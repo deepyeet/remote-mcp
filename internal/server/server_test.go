@@ -78,6 +78,67 @@ func TestLoadConfigFailClosed(t *testing.T) {
 	})); err == nil {
 		t.Fatal("code_index typo field accepted")
 	}
+
+	// lsp config fail-closed validation (PLAN2-OPUS 4.4).
+	validRoot := t.TempDir()
+	homeDir, _ := os.UserHomeDir()
+	missingBin := filepath.Join(t.TempDir(), "no-such-gopls")
+
+	// Disabled with empty roots and missing server binary is valid.
+	cfg, err = LoadConfig(writeConfig(t, 0o600, func(c map[string]any) {
+		c["lsp"] = map[string]any{
+			"enabled":              false,
+			"allowed_roots":        []string{},
+			"max_instances":        2,
+			"idle_timeout_seconds": 600,
+			"max_rss_mb":           1536,
+			"servers":              map[string]string{"go": missingBin},
+		}
+	}))
+	if err != nil || cfg.LSP.Enabled {
+		t.Fatalf("disabled lsp with empty roots rejected: enabled=%v err=%v", cfg.LSP.Enabled, err)
+	}
+
+	// Enabled with valid root and missing server binary is valid (4.4).
+	cfg, err = LoadConfig(writeConfig(t, 0o600, func(c map[string]any) {
+		c["lsp"] = map[string]any{
+			"enabled":       true,
+			"allowed_roots": []string{validRoot},
+			"servers":       map[string]string{"go": missingBin},
+		}
+	}))
+	if err != nil || !cfg.LSP.Enabled {
+		t.Fatalf("enabled lsp with missing binary rejected: enabled=%v err=%v", cfg.LSP.Enabled, err)
+	}
+
+	badLSP := []struct {
+		name string
+		lsp  map[string]any
+	}{
+		{"enabled empty roots", map[string]any{"enabled": true, "allowed_roots": []string{}}},
+		{"relative root", map[string]any{"enabled": true, "allowed_roots": []string{"rel/dir"}}},
+		{"missing root", map[string]any{"enabled": true, "allowed_roots": []string{filepath.Join(t.TempDir(), "nope")}}},
+		{"fs root", map[string]any{"enabled": true, "allowed_roots": []string{"/"}}},
+		{"home dir root", map[string]any{"enabled": true, "allowed_roots": []string{homeDir}}},
+		{"unknown lang", map[string]any{"enabled": false, "servers": map[string]string{"rust": "/usr/bin/ra"}}},
+		{"relative server bin", map[string]any{"enabled": false, "servers": map[string]string{"go": "gopls"}}},
+		{"max_instances low", map[string]any{"enabled": false, "max_instances": -1}},
+		{"max_instances high", map[string]any{"enabled": false, "max_instances": 5}},
+		{"max_rss_mb low", map[string]any{"enabled": false, "max_rss_mb": 128}},
+		{"max_rss_mb high", map[string]any{"enabled": false, "max_rss_mb": 8192}},
+		{"idle low", map[string]any{"enabled": false, "idle_timeout_seconds": 30}},
+		{"idle high", map[string]any{"enabled": false, "idle_timeout_seconds": 4000}},
+		{"unknown field", map[string]any{"enabled": false, "enabeld": true}},
+	}
+	for _, tc := range badLSP {
+		t.Run("lsp_"+tc.name, func(t *testing.T) {
+			if _, err := LoadConfig(writeConfig(t, 0o600, func(c map[string]any) {
+				c["lsp"] = tc.lsp
+			})); err == nil {
+				t.Fatalf("bad lsp config %q accepted", tc.name)
+			}
+		})
+	}
 }
 
 func TestCheckToken(t *testing.T) {

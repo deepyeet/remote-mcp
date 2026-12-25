@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/deepyeet/remote-mcp/internal/codeidx"
+	"github.com/deepyeet/remote-mcp/internal/lsp"
 	"github.com/deepyeet/remote-mcp/internal/protocol"
 	"github.com/deepyeet/remote-mcp/internal/repofiles"
 )
@@ -26,13 +27,14 @@ import (
 // PLAN2-OPUS 4.4.
 type Features struct {
 	CodeIndex bool
+	LSP       bool
+	LSPConfig lsp.Config
 }
 
-// SetFeatures applies the feature gates. Enabling the code index
-// creates its manager; disabling drops every resident index.
+// SetFeatures applies the feature gates. Enabling a feature creates
+// its manager; disabling closes and drops it.
 func (r *Runtime) SetFeatures(f Features) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	r.features = f
 	if f.CodeIndex && r.codeIdx == nil {
 		r.codeIdx = codeidx.NewManager(codeidx.Options{})
@@ -40,6 +42,16 @@ func (r *Runtime) SetFeatures(f Features) {
 	if !f.CodeIndex && r.codeIdx != nil {
 		r.codeIdx.Close()
 		r.codeIdx = nil
+	}
+	oldLSP := r.lsp
+	if f.LSP {
+		r.lsp = lsp.NewManager(f.LSPConfig)
+	} else {
+		r.lsp = nil
+	}
+	r.mu.Unlock()
+	if oldLSP != nil {
+		oldLSP.Close()
 	}
 }
 
