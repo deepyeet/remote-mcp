@@ -1,1 +1,41 @@
-{"allowed_callers":["node:REPLACE_WITH_MUSE_VM_MAGICDNS_NAME"],"audit_log":"/home/muse/.local/state/remote-mcp/audit.jsonl","token_sha256":"REPLACE_WITH_64_HEX_CHARS_FROM_gen-token"}
+{
+  "token_sha256": "REPLACE_WITH_64_HEX_CHARS_FROM_gen-token",
+  "allowed_callers": ["node:REPLACE_WITH_MUSE_VM_MAGICDNS_NAME"],
+  "audit_log": "/home/muse/.local/state/remote-mcp/audit.jsonl",
+  "disabled_tools": ["gpu_status", "docker_ps", "docker_logs", "docker_stats", "docker_inspect", "docker_control"],
+  "document_pack": {
+    "config_version": 1,
+    "enabled": false,
+    "deployment_profile": "off",
+    "default_document_access": "off",
+    "loopback_document_access": "off",
+    "principal_access": [
+      {"match": "node:REPLACE_WITH_MUSE_VM_MAGICDNS_NAME", "access": "full"}
+    ],
+    "artifact_visibility": "principal",
+    "worker_socket": "/run/user/1000/remote-mcp/worker-sock/doc-worker.sock",
+    "docstore_dir": "/home/muse/.local/share/remote-mcp/docstore",
+    "allowed_roots": ["/home/muse/workspace/doc-inbox"],
+    "export_roots": ["/home/muse/workspace/doc-export"],
+    "allow_hardlinks": false,
+    "max_input_bytes": 268435456,
+    "max_docstore_bytes": 16106127360,
+    "max_principal_bytes": 16106127360,
+    "max_job_output_bytes": 536870912,
+    "read_cache_ttl_minutes": 60,
+    "ephemeral_sensitive_ttl_minutes": 60,
+    "derivative_ttl_hours": 168,
+    "job_ttl_hours": 72,
+    "heavy_slots": 1,
+    "light_slots": 2,
+    "max_light_queue": 16,
+    "max_heavy_queue": 16,
+    "sync_timeout_ms": 25000,
+    "max_wait_ms": 20000,
+    "allow_ghostscript_fallback": true,
+    "enable_docling": false,
+    "enable_mineru": false,
+    "enable_semantic_search": false,
+    "enable_url_fetch": false
+  }
+}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -21,16 +22,64 @@ func OpenAudit(path string) (*Audit, error) {
 	if path == "" {
 		return &Audit{}, nil
 	}
+	// Defense in depth behind config validation (which rejects
+	// audit_log symlinks/aliases at load): never follow a symlink
+	// here either, and never append to a file another account
+	// owns, a hard-linked alias, or a too-open file silently
+	// chmodded into compliance after exposure.
+	if runtime.GOOS != "windows" {
+		if fi, err := os.Lstat(path); err == nil {
+			if fi.Mode()&os.ModeSymlink != 0 || !fi.Mode().IsRegular() {
+				return nil, fmt.Errorf("audit log %q must be a non-symlink regular file", path)
+			}
+			if err := checkFileOwner(fi); err != nil {
+				return nil, fmt.Errorf("audit log: %w", err)
+			}
+			if fi.Mode().Perm() != 0o600 || hasSpecialModeBits(fi.Mode()) {
+				return nil, fmt.Errorf("audit log permissions %04o, must be 0600 with no special bits", fi.Mode().Perm())
+			}
+			if nlink, ok := fileLinkCount(fi); ok && nlink != 1 {
+				return nil, fmt.Errorf("audit log %q has %d hard links, must be 1", path, nlink)
+			}
+		} else if !os.IsNotExist(err) {
+			return nil, fmt.Errorf("audit log: %w", err)
+		}
+		if err := checkParentSafety("audit_log", path, false); err != nil {
+			return nil, err
+		}
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, fmt.Errorf("audit log dir: %w", err)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	f, err := os.OpenFile(path,
+		os.O_CREATE|os.O_APPEND|os.O_WRONLY|auditOpenFlags, 0o600)
 	if err != nil {
 		return nil, fmt.Errorf("audit log: %w", err)
 	}
-	if err := f.Chmod(0o600); err != nil {
-		f.Close()
-		return nil, fmt.Errorf("audit log chmod: %w", err)
+	// Re-check the opened file itself: the path checks above and
+	// this open are not atomic, so verify owner/mode/links on the
+	// descriptor actually being appended to.
+	if runtime.GOOS != "windows" {
+		fi, err := f.Stat()
+		if err != nil {
+			f.Close()
+			return nil, fmt.Errorf("audit log: %w", err)
+		}
+		if !fi.Mode().IsRegular() || checkFileOwner(fi) != nil ||
+			fi.Mode().Perm() != 0o600 || hasSpecialModeBits(fi.Mode()) {
+			f.Close()
+			return nil, fmt.Errorf("audit log %q is not a 0600 regular file owned by the effective account", path)
+		}
+		if nlink, ok := fileLinkCount(fi); ok && nlink != 1 {
+			f.Close()
+			return nil, fmt.Errorf("audit log %q has %d hard links, must be 1", path, nlink)
+		}
+	}
+	if runtime.GOOS == "windows" {
+		if err := f.Chmod(0o600); err != nil {
+			f.Close()
+			return nil, fmt.Errorf("audit log chmod: %w", err)
+		}
 	}
 	return &Audit{f: f}, nil
 }
