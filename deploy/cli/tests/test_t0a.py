@@ -276,5 +276,67 @@ class TestCliSurface(T0aBase):
         self.assertNotIn("QUJD", out + err)
 
 
+class TestInstaller(T0aBase):
+    def installer(self):
+        spec = importlib.util.spec_from_file_location(
+            "install_cli", os.path.join(CLI_DIR, "install_cli.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_optin_install_never_touches_live(self):
+        dest = os.path.join(self.tmp.name, "bin")
+        os.makedirs(dest)
+        for live in ("mcp", "vm"):
+            with open(os.path.join(dest, live), "w") as fh:
+                fh.write("live\n")
+        mod = self.installer()
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(mod.main(
+                ["--mode", "opt-in", "--dest", dest]), 0)
+        for name in ("mcp2", "mcp_lib.py", "vm2", "pi2", "desk"):
+            self.assertTrue(os.path.exists(os.path.join(dest, name)), name)
+        for live in ("mcp", "vm"):
+            with open(os.path.join(dest, live)) as fh:
+                self.assertEqual(fh.read(), "live\n")
+        self.assertTrue(os.access(os.path.join(dest, "vm2"), os.X_OK))
+        with open(os.path.join(dest, "vm2")) as fh:
+            self.assertIn("mcp2", fh.read())
+
+    def test_dry_run_touches_nothing(self):
+        dest = os.path.join(self.tmp.name, "nope")
+        mod = self.installer()
+        out = io.StringIO()
+        with redirect_stdout(out):
+            mod.main(["--mode", "opt-in", "--dry-run", "--dest", dest])
+        self.assertFalse(os.path.exists(dest))
+        self.assertIn("would install", out.getvalue())
+        self.assertIn("live mcp/vm/pi untouched", out.getvalue())
+
+    def test_refuses_symlink_dest_and_target(self):
+        mod = self.installer()
+        real = os.path.join(self.tmp.name, "real")
+        os.makedirs(real)
+        link = os.path.join(self.tmp.name, "link")
+        os.symlink(real, link)
+        with self.assertRaises(SystemExit):
+            mod.main(["--mode", "opt-in", "--dest", link])
+        os.symlink("/etc/hostname", os.path.join(real, "vm2"))
+        with self.assertRaises(SystemExit):
+            mod.main(["--mode", "opt-in", "--dest", real])
+
+    def test_readonly_dest_fails_cleanly(self):
+        dest = os.path.join(self.tmp.name, "ro")
+        os.makedirs(dest)
+        os.chmod(dest, 0o555)
+        self.addCleanup(os.chmod, dest, 0o755)
+        mod = self.installer()
+        with self.assertRaises(SystemExit) as ctx:
+            mod.main(["--mode", "opt-in", "--dest", dest])
+        self.assertIn("not writable", str(ctx.exception))
+        self.assertEqual(os.listdir(dest), [])
+
+
 if __name__ == "__main__":
     unittest.main()

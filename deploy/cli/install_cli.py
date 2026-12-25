@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""Install the remote-mcp CLI opt-in (vm2/pi2/mcp2/desk) or promote it.
+
+Opt-in mode NEVER touches live mcp/vm/pi. Promote mode installs the
+live names and keeps a .prev backup of each replaced file (T5 only;
+not run during Wave A). Refuses symlink dest/targets and read-only
+dest dirs before touching anything; installs via temp+rename.
+"""
+import argparse
+import hashlib
+import os
+import sys
+
+SRC = os.path.dirname(os.path.abspath(__file__))
+DEFAULT_DESKGW = ("$HOME/workspace/custom-connectors/"
+                  "custom.deskgw/bin/deskgw.py")
+
+
+def shim(host, mcp_name):
+    return ("#!/bin/sh\n"
+            f"# {host} shim installed by install_cli.py; see {mcp_name} --help\n"
+            f'exec "$HOME/workspace/bin/{mcp_name}" {host} "$@"\n')
+
+
+def desk_shim(deskgw_py):
+    return ("#!/bin/sh\n"
+            "# desk wraps deskgw.py. Override with $DESKGW_PY.\n"
+            f'DESKGW_PY=${{DESKGW_PY:-"{deskgw_py}"}}\n'
+            'if [ ! -f "$DESKGW_PY" ]; then\n'
+            '  echo "desk: deskgw.py not found at $DESKGW_PY '
+            '(set DESKGW_PY)" >&2\n'
+            "  exit 2\n"
+            "fi\n"
+            'exec python3 "$DESKGW_PY" "$@"\n')
+
+
+def plan(mode, dest, deskgw_py):
+    """[(target_name, content_bytes, mode)] for the requested mode."""
+    mcp_name = "mcp2" if mode == "opt-in" else "mcp"
+    items = []
+    with open(os.path.join(SRC, "mcp"), "rb") as fh:
+        items.append((mcp_name, fh.read(), 0o755))
+    for lib in ("mcp_lib.py", "mcp_shortcuts.py"):
+        path = os.path.join(SRC, lib)
+        if os.path.exists(path):
+            with open(path, "rb") as fh:
+                items.append((lib, fh.read(), 0o644))
+    vm_name = "vm2" if mode == "opt-in" else "vm"
+    pi_name = "pi2" if mode == "opt-in" else "pi"
+    # Shims exec $HOME/workspace/bin/<mcp>; if dest is elsewhere the
+    # shim still points at the canonical bin (documented behaviour),
+    # except when dest is not the canonical bin we point at dest.
+    canonical = os.path.expanduser("~/workspace/bin")
+    if os.path.abspath(dest) == canonical:
+        items.append((vm_name, shim("vm", mcp_name).encode(), 0o755))
+        items.append((pi_name, shim("pi", mcp_name).encode(), 0o755))
+    else:
+        for name, host in ((vm_name, "vm"), (pi_name, "pi")):
+            body = ("#!/bin/sh\n"
+                    f'exec "{os.path.abspath(dest)}/{mcp_name}" '
+                    f'{host} "$@"\n')
+            items.append((name, body.encode(), 0o755))
+    items.append(("desk", desk_shim(deskgw_py).encode(), 0o755))
+    if mode == "opt-in":
+        live = {"mcp", "vm", "pi"}
+        assert not live & {name for name, _, _ in items}, \
+            "opt-in plan must never touch live mcp/vm/pi"
+    return items
+
+
+def check_dest(dest, items, dry_run):
+    if os.path.islink(dest):
+        raise SystemExit(f"install_cli: dest {dest} is a symlink; refused")
+    if os.path.exists(dest):
+        if not os.path.isdir(dest):
+            raise SystemExit(f"install_cli: dest {dest} is not a directory")
+        mode = os.stat(dest).st_mode
+        if not mode & 0o222 or not os.access(dest, os.W_OK | os.X_OK):
+            raise SystemExit(
+                f"install_cli: dest {dest} is not writable "
+                f"(mode {oct(mode & 0o777)}, uid {os.getuid()}); "
+                "nothing touched")
+    elif not dry_run:
+        os.makedirs(dest, mode=0o755)
+    for name, _, _ in items:
+        target = os.path.join(dest, name)
+        if os.path.islink(target):
+            raise SystemExit(
+                f"install_cli: target {target} is a symlink; refused")
+
+
+def describe(dest, items):
+    lines = []
+    for name, content, mode in items:
+        target = os.path.join(dest, name)
+        digest = hashlib.sha256(content).hexdigest()[:12]
+        if not os.path.exists(target):
+            state = "new"
+        else:
+            with open(target, "rb") as fh:
+                state = ("unchanged" if fh.read() == content
+                         else "changed")
+        lines.append(f"{state:9s} {target} ({len(content)} bytes, "
+                     f"mode {oct(mode)}, sha256:{digest})")
+    return lines
+
+
+def install(dest, items, backup):
+    for name, content, mode in items:
+        target = os.path.join(dest, name)
+        if backup and os.path.exists(target):
+            with open(target, "rb") as fh:
+                old = fh.read()
+            if old != content:
+                tmp = f"{target}.prev.tmp{os.getpid()}"
+                fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                             0o755)
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(old)
+                os.replace(tmp, f"{target}.prev")
+        tmp = f"{target}.tmp{os.getpid()}"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(content)
+            os.chmod(tmp, mode)
+            os.replace(tmp, target)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--mode", choices=("opt-in", "promote"),
+                        default="opt-in")
+    parser.add_argument("--dest", required=True)
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--deskgw-py", default=DEFAULT_DESKGW,
+                        help="path embedded in the desk shim default")
+    args = parser.parse_args(argv)
+    dest = os.path.expanduser(args.dest)
+    items = plan(args.mode, dest, args.deskgw_py)
+    check_dest(dest, items, args.dry_run)
+    verb = "would install" if args.dry_run else "installing"
+    print(f"install_cli: {verb} mode={args.mode} dest={dest}")
+    for line in describe(dest, items):
+        print(f"  {line}")
+    if args.mode == "opt-in":
+        print("  live mcp/vm/pi untouched")
+    if not args.dry_run:
+        install(dest, items, backup=(args.mode == "promote"))
+        print("install_cli: done")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
