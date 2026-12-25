@@ -43,6 +43,7 @@ func (a *Audit) Close() error {
 }
 
 func (a *Audit) Event(kind string, fields map[string]any) {
+	fields = sanitizeToolCallFields(kind, fields)
 	rec := map[string]any{"ts": time.Now().UTC().Format(time.RFC3339Nano), "event": kind}
 	for k, v := range fields {
 		rec[k] = v

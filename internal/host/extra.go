@@ -382,16 +382,58 @@ func (r *Runtime) repoDir(path, cwd string) (string, error) {
 	return dir, nil
 }
 
+// Git hardening (S0): the git tools are read-only observation, so a
+// repo must not be able to turn them into command execution through
+// its own .git/config. gitBase overrides the repo-configured pager,
+// fsmonitor hook and signature-verification program (log.showSignature
+// makes both git log and git show run gpg.program); diff/show callers
+// additionally pass --no-ext-diff --no-textconv, and blame passes
+// --no-textconv, so diff.external, diff.<driver>.command and
+// diff.<driver>.textconv never run either. gitEnv sets
+// GIT_OPTIONAL_LOCKS=0 so status/diff never take the index lock or
+// rewrite the index, and GIT_TERMINAL_PROMPT=0 so nothing can block on
+// a credential prompt.
+//
+// KNOWN RESIDUAL: clean/smudge/process filter drivers
+// (filter.<driver>.clean/smudge/process, selected by .gitattributes)
+// are deliberately NOT closed. Worktree hashing in status/diff/blame
+// runs the clean filter, so a hostile repo can still execute its
+// configured filter command through these tools. Closing filters
+// would break Git LFS repos, whose pointer files only become content
+// through the smudge filter, so the vector stays open by decision
+// until a filter policy that preserves LFS exists. Do not claim the
+// git tools are fully repo-command-proof.
+func gitEnv() []string {
+	env := os.Environ()
+	out := make([]string, 0, len(env)+2)
+	for _, kv := range env {
+		if strings.HasPrefix(kv, "GIT_OPTIONAL_LOCKS=") ||
+			strings.HasPrefix(kv, "GIT_TERMINAL_PROMPT=") {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return append(out, "GIT_OPTIONAL_LOCKS=0", "GIT_TERMINAL_PROMPT=0")
+}
+
+var gitBase = []string{
+	"-c", "core.pager=cat",
+	"-c", "core.fsmonitor=false",
+	"-c", "log.showSignature=false",
+}
+
 func runGit(ctx context.Context, dir string, args ...string) (string, string, error) {
-	full := append([]string{"-C", dir, "-c", "core.pager=cat"}, args...)
-	return runObserve(ctx, os.Environ(), "git", full...)
+	full := append([]string{"-C", dir}, gitBase...)
+	full = append(full, args...)
+	return runObserve(ctx, gitEnv(), "git", full...)
 }
 
 // runGitCap is runGit with an explicit stdout cap; truncated reports
 // whether git output hit it, so callers never claim completeness.
 func runGitCap(ctx context.Context, dir string, maxOutput int, args ...string) (string, string, bool, error) {
-	full := append([]string{"-C", dir, "-c", "core.pager=cat"}, args...)
-	return runObserveCap(ctx, os.Environ(), observeTimeout, maxOutput, "git", full...)
+	full := append([]string{"-C", dir}, gitBase...)
+	full = append(full, args...)
+	return runObserveCap(ctx, gitEnv(), observeTimeout, maxOutput, "git", full...)
 }
 
 // parsePorcelainV2 parses `git status --porcelain=v2 --branch` output.
@@ -515,7 +557,7 @@ func (r *Runtime) gitDiff(ctx context.Context, in GitDiffInput) (protocol.Result
 	if err != nil {
 		return protocol.Result{}, err
 	}
-	base := []string{"diff", "--no-color"}
+	base := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv"}
 	if in.Staged {
 		base = append(base, "--cached")
 	}
