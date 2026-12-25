@@ -706,24 +706,30 @@ def drain_without_offsets(ctx, sc, capper):
     """The loop for a server that reports no next_offset: each read removes
     what it returns, so nothing can be retried."""
     wire_cap = mcp_shortcuts.WIRE_CAP if mcp_shortcuts else 0
-    while True:
-        print_output(sc, capper)
-        if sc.get("dropped_bytes") or sc.get("dropped_bytes_total"):
-            print(f"[dropped_bytes={sc.get('dropped_bytes_total')}]",
-                  file=sys.stderr)
-        if not sc.get("running") and not sc.get("has_more_output"):
-            break
-        poll = {"session_id": sc["session_id"],
-                "yield_time_ms": LONGEST_WAIT_MS,
-                "wait_for_exit": True, "max_output_bytes": OUTPUT_BUDGET}
-        if not ctx.raw_ansi:
-            poll["clean_ansi"] = True
-        if capper is not None and capper.total > wire_cap:
-            poll["output_mode"] = "tail"
-            capper.note_tail_switch()
-        sc, _ = call(ctx, "write_stdin", poll)
-    if capper is not None:
-        capper.finish()
+    try:
+        while True:
+            print_output(sc, capper)
+            if sc.get("dropped_bytes") or sc.get("dropped_bytes_total"):
+                print(f"[dropped_bytes={sc.get('dropped_bytes_total')}]",
+                      file=sys.stderr)
+            if not sc.get("running") and not sc.get("has_more_output"):
+                break
+            poll = {"session_id": sc["session_id"],
+                    "yield_time_ms": LONGEST_WAIT_MS,
+                    "wait_for_exit": True,
+                    "max_output_bytes": OUTPUT_BUDGET}
+            if not ctx.raw_ansi:
+                poll["clean_ansi"] = True
+            if capper is not None and capper.total > wire_cap:
+                poll["output_mode"] = "tail"
+                capper.note_tail_switch()
+            sc, _ = call(ctx, "write_stdin", poll)
+    finally:
+        # Like read_to_end: buffered capped output still prints
+        # when a poll fails, and finish() cannot mask that error
+        # with a spill failure of its own (B1).
+        if capper is not None:
+            capper.finish()
     return exit_status(sc)
 
 
@@ -1638,7 +1644,7 @@ def main(argv):
     text = "".join(parts)
     if mcp_shortcuts is not None:
         # Default 32768 cap for generic tool output only here and
-        # in batch text; an error in the result exempts it (B3),
+        # in batch text; a must-show line exempts it (B3/B2),
         # --cap 0 disables it, --raw never reaches this point.
         exempt = (mcp_shortcuts.has_error(sc)
                   or mcp_shortcuts.has_error(content))
