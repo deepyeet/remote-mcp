@@ -11,6 +11,7 @@ import re
 import secrets
 import shlex
 import struct
+import time
 from dataclasses import dataclass, field
 
 HOSTS = {"vm": "custom.juju_vm_mcp", "pi": "custom.pi_muse"}
@@ -72,6 +73,9 @@ class Target:
     repo: str = None
     env: dict = field(default_factory=dict)
     env_script: str = None
+    # Registry entry's own path (no @repo/sub suffix): the F5
+    # divergence cache key, so @repo and @repo/sub share one check.
+    repo_path: str = None
 
     @property
     def label(self):
@@ -169,6 +173,159 @@ def save_repos(data, path=None):
         raise
 
 
+# --- @repo divergence cache (F5) -------------------------------------
+# repo-state.json beside repos.json: {key: entry}, key is
+# "host:" + the registry entry's own path. Entry is
+# {checked_at, branch, upstream, ahead, behind} (ahead/behind are
+# strings, as git_status sends them) or {checked_at, failed: true}
+# (negative cache, shorter TTL, so a slow/broken repo costs at most
+# one bounded wait per minute, not one per call -- REVIEW-PLAN B1).
+# Every read/write here is best-effort: a missing, corrupt,
+# unwritable or future-dated cache is ignored, never an error, and
+# must never change a command's exit code, stdout or arguments.
+# Writes are atomic replaces at 0600; two processes writing at once
+# may lose one update, which costs one extra check.
+REPO_STATE_TTL_SECONDS = 300
+REPO_STATE_FAILED_TTL_SECONDS = 60
+
+
+def repo_state_path():
+    return os.path.join(state_dir(), "repo-state.json")
+
+
+def repo_state_key(host, repo_path):
+    return f"{host}:{repo_path}"
+
+
+def _count_ok(value):
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return value >= 0
+    return isinstance(value, str) and value.isdigit()
+
+
+def _repo_state_entry_ok(entry):
+    if not isinstance(entry, dict):
+        return False
+    checked_at = entry.get("checked_at")
+    if isinstance(checked_at, bool) or not isinstance(
+            checked_at, (int, float)):
+        return False
+    if entry.get("failed") is True:
+        return True
+    if entry.get("failed") not in (None, False):
+        return False
+    for field_name in ("branch", "upstream"):
+        value = entry.get(field_name)
+        if value is not None and not isinstance(value, str):
+            return False
+    return (_count_ok(entry.get("ahead"))
+            and _count_ok(entry.get("behind")))
+
+
+def fresh_repo_state(entry, now=None):
+    """The entry if it is well-formed and inside its TTL, else
+    None. Future-dated entries (clock skew, hand edits) are
+    ignored rather than trusted for a whole TTL."""
+    if not _repo_state_entry_ok(entry):
+        return None
+    now = time.time() if now is None else now
+    age = now - entry["checked_at"]
+    ttl = (REPO_STATE_FAILED_TTL_SECONDS if entry.get("failed")
+           else REPO_STATE_TTL_SECONDS)
+    return entry if 0 <= age < ttl else None
+
+
+def load_repo_state(path=None):
+    path = path or repo_state_path()
+    try:
+        with open(path, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def cached_repo_state(key, now=None, path=None):
+    return fresh_repo_state(load_repo_state(path).get(key), now=now)
+
+
+def _save_repo_state(data, path):
+    tmp = None
+    try:
+        os.makedirs(os.path.dirname(path) or ".", mode=0o700,
+                    exist_ok=True)
+        tmp = f"{path}.tmp.{os.getpid()}.{secrets.token_hex(4)}"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2, sort_keys=True)
+            fh.write("\n")
+        os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
+        return True
+    except OSError:
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+        return False
+
+
+def save_repo_state_entry(key, entry, path=None):
+    path = path or repo_state_path()
+    data = load_repo_state(path)
+    data[key] = entry
+    return _save_repo_state(data, path)
+
+
+def drop_repo_state_entry(key, path=None):
+    path = path or repo_state_path()
+    data = load_repo_state(path)
+    if key not in data:
+        return False
+    del data[key]
+    return _save_repo_state(data, path)
+
+
+def failed_repo_state(now=None):
+    return {"checked_at": time.time() if now is None else now,
+            "failed": True}
+
+
+def repo_state_entry(sc, now=None):
+    """Cache entry from a git_status structuredContent, or None if
+    the shape is not one we can trust (the caller negative-caches).
+    Not a git repo, a detached HEAD and a branch without upstream
+    are successful, silent answers: behind is 0, so no warning,
+    and the 300s TTL keeps them from being rechecked every call."""
+    if not isinstance(sc, dict):
+        return None
+    checked_at = time.time() if now is None else now
+    if sc.get("available") is False:
+        return {"checked_at": checked_at, "branch": None,
+                "upstream": None, "ahead": "0", "behind": "0"}
+    branch = sc.get("branch")
+    if not isinstance(branch, str) or branch.startswith("("):
+        branch = None  # detached HEAD prints "(detached ..."
+    upstream = sc.get("upstream")
+    if not isinstance(upstream, str) or not upstream:
+        upstream = None
+    if upstream is None:
+        if sc.get("available") is not True and branch is None:
+            return None  # empty/foreign shape, not a git answer
+        ahead = behind = "0"
+    else:
+        if not (_count_ok(sc.get("ahead"))
+                and _count_ok(sc.get("behind"))):
+            return None
+        ahead = str(int(sc["ahead"]))
+        behind = str(int(sc["behind"]))
+    return {"checked_at": checked_at, "branch": branch,
+            "upstream": upstream, "ahead": ahead, "behind": behind}
+
+
 def host_entry(data, host):
     return data["hosts"].setdefault(
         host, {"default_env": {}, "repos": {}})
@@ -205,9 +362,10 @@ def _resolve_repo(host, spec, data):
                            "refused")
     entry = repos[name]
     cwd = expand_remote(entry["path"].rstrip("/"))
+    repo_path = cwd
     if sub:
         cwd = f"{cwd}/{sub}"
-    return cwd, name, entry
+    return cwd, name, entry, repo_path
 
 
 def resolve_target(host, at_repo, cwd_arg, data, environ=None):
@@ -232,11 +390,12 @@ def resolve_target(host, at_repo, cwd_arg, data, environ=None):
     hentry = data["hosts"].get(host) or {}
     env = validate_env(hentry.get("default_env") or {}, "default_env")
     if spec is not None:
-        cwd, name, entry = _resolve_repo(host, spec, data)
+        cwd, name, entry, repo_path = _resolve_repo(host, spec, data)
         env.update(validate_env(entry.get("env") or {}, f"@{name} env"))
         script = entry.get("env_script")
         return Target(host, cwd, name, env,
-                      validate_env_script(script) if script else None)
+                      validate_env_script(script) if script else None,
+                      repo_path)
     cwd = expand_remote(plain_cwd) if plain_cwd else None
     return Target(host, cwd, None, env, None)
 

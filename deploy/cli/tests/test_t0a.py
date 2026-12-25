@@ -54,8 +54,12 @@ class T0aBase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
+        # F5 @repo divergence check off by default: it runs a
+        # beside git_status thread that would race these tests'
+        # queued fake replies. test_repo_state.py opts back in.
         env = mock.patch.dict(os.environ, {
-            "MCP_CLI_STATE_DIR": self.tmp.name})
+            "MCP_CLI_STATE_DIR": self.tmp.name,
+            "MCP_REPO_CHECK": "0"})
         env.start()
         self.addCleanup(env.stop)
         for key in ("VM_CWD", "PI_CWD", "MCP_CWD", "MCP_MAX_CHARS",
