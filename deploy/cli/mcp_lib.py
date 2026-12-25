@@ -5,6 +5,7 @@ MCP_CLI_STATE_DIR). No sticky cwd: every invocation resolves
 @repo[/sub] / --cwd / VM_CWD|PI_CWD|MCP_CWD / host default afresh.
 """
 import copy
+import hashlib
 import json
 import os
 import re
@@ -12,7 +13,13 @@ import secrets
 import shlex
 import struct
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
+
+try:
+    import fcntl
+except ImportError:  # non-Unix: cache writes stay best-effort
+    fcntl = None
 
 HOSTS = {"vm": "custom.juju_vm_mcp", "pi": "custom.pi_muse"}
 HOST_LABEL = {"vm": "juju-vm", "pi": "pi"}
@@ -177,16 +184,28 @@ def save_repos(data, path=None):
 # repo-state.json beside repos.json: {key: entry}, key is
 # "host:" + the registry entry's own path. Entry is
 # {checked_at, branch, upstream, ahead, behind} (ahead/behind are
-# strings, as git_status sends them) or {checked_at, failed: true}
+# strings, as git_status sends them), {checked_at, failed: true}
 # (negative cache, shorter TTL, so a slow/broken repo costs at most
-# one bounded wait per minute, not one per call -- REVIEW-PLAN B1).
+# one bounded wait per minute, not one per call -- REVIEW-PLAN B1),
+# or {checked_at, dropped: true} (tombstone after a git mutation,
+# so a check that started before the mutation cannot resurrect the
+# pre-mutation counts -- REVIEW-F5 B3). checked_at is when the
+# observation started, and saves are monotonic under an inter-
+# process lock: an entry older than the stored one never replaces
+# it, so stale answers and older failed markers cannot overwrite a
+# fresher warning. A per-key O_EXCL claim file makes parallel cold
+# calls spawn exactly one check (REVIEW-F5 B2).
 # Every read/write here is best-effort: a missing, corrupt,
 # unwritable or future-dated cache is ignored, never an error, and
 # must never change a command's exit code, stdout or arguments.
-# Writes are atomic replaces at 0600; two processes writing at once
-# may lose one update, which costs one extra check.
+# Writes are atomic replaces at 0600. Load/save cost is bounded
+# (size and entry-count caps) so cache IO cannot grow the 1s
+# end-of-command bound (REVIEW-F5 B1).
 REPO_STATE_TTL_SECONDS = 300
 REPO_STATE_FAILED_TTL_SECONDS = 60
+REPO_CHECK_CLAIM_TTL_SECONDS = 20
+_REPO_STATE_MAX_BYTES = 1024 * 1024
+_REPO_STATE_MAX_ENTRIES = 512
 
 
 def repo_state_path():
@@ -201,8 +220,9 @@ def _count_ok(value):
     if isinstance(value, bool):
         return False
     if isinstance(value, int):
-        return value >= 0
-    return isinstance(value, str) and value.isdigit()
+        return 0 <= value <= 10 ** 12
+    return (isinstance(value, str) and value.isdigit()
+            and len(value) <= 12)
 
 
 def _repo_state_entry_ok(entry):
@@ -212,9 +232,10 @@ def _repo_state_entry_ok(entry):
     if isinstance(checked_at, bool) or not isinstance(
             checked_at, (int, float)):
         return False
-    if entry.get("failed") is True:
+    if entry.get("failed") is True or entry.get("dropped") is True:
         return True
-    if entry.get("failed") not in (None, False):
+    if entry.get("failed") not in (None, False) \
+            or entry.get("dropped") not in (None, False):
         return False
     for field_name in ("branch", "upstream"):
         value = entry.get(field_name)
@@ -230,6 +251,8 @@ def fresh_repo_state(entry, now=None):
     ignored rather than trusted for a whole TTL."""
     if not _repo_state_entry_ok(entry):
         return None
+    if entry.get("dropped"):
+        return None  # tombstone: forces a recheck, never warns
     now = time.time() if now is None else now
     age = now - entry["checked_at"]
     ttl = (REPO_STATE_FAILED_TTL_SECONDS if entry.get("failed")
@@ -240,9 +263,11 @@ def fresh_repo_state(entry, now=None):
 def load_repo_state(path=None):
     path = path or repo_state_path()
     try:
+        if os.path.getsize(path) > _REPO_STATE_MAX_BYTES:
+            return {}  # hand-grown cache: ignore, save rewrites it
         with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -264,7 +289,7 @@ def _save_repo_state(data, path):
         os.chmod(tmp, 0o600)
         os.replace(tmp, path)
         return True
-    except OSError:
+    except (OSError, ValueError, RecursionError):
         if tmp:
             try:
                 os.unlink(tmp)
@@ -273,20 +298,134 @@ def _save_repo_state(data, path):
         return False
 
 
+@contextmanager
+def _repo_state_lock(path):
+    """Inter-process lock for one load-modify-write of the cache,
+    so parallel saves cannot lose each other's entries or undo the
+    monotonic guard between load and replace. Best-effort: if the
+    lock file cannot be made, the write proceeds unlocked rather
+    than failing the command."""
+    fd = None
+    if fcntl is not None:
+        try:
+            os.makedirs(os.path.dirname(path) or ".", mode=0o700,
+                        exist_ok=True)
+            fd = os.open(path + ".lock",
+                         os.O_WRONLY | os.O_CREAT, 0o600)
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        except OSError:
+            if fd is not None:
+                os.close(fd)
+            fd = None
+    try:
+        yield
+    finally:
+        if fd is not None:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            except OSError:
+                pass
+            os.close(fd)
+
+
+def _entry_checked_at(entry):
+    if isinstance(entry, dict):
+        value = entry.get("checked_at")
+        if isinstance(value, (int, float)) \
+                and not isinstance(value, bool):
+            return value
+    return None
+
+
 def save_repo_state_entry(key, entry, path=None):
+    """Store entry unless a newer one is already stored for key
+    (monotonic guard, REVIEW-F5 B3). Returns True when written."""
     path = path or repo_state_path()
-    data = load_repo_state(path)
-    data[key] = entry
-    return _save_repo_state(data, path)
+    with _repo_state_lock(path):
+        data = load_repo_state(path)
+        existing_at = _entry_checked_at(data.get(key))
+        entry_at = _entry_checked_at(entry)
+        if existing_at is not None and entry_at is not None \
+                and entry_at < existing_at:
+            return False
+        data[key] = entry
+        if len(data) > _REPO_STATE_MAX_ENTRIES:
+            newest = sorted(
+                data.items(),
+                key=lambda item: _entry_checked_at(item[1]) or 0,
+                reverse=True)[:_REPO_STATE_MAX_ENTRIES]
+            data = dict(newest)
+        return _save_repo_state(data, path)
 
 
-def drop_repo_state_entry(key, path=None):
+def drop_repo_state_entry(key, path=None, now=None):
+    """Tombstone key after a git mutation: the next call rechecks,
+    and a check that started before the drop (older checked_at)
+    cannot resurrect the pre-mutation entry over the tombstone."""
+    return save_repo_state_entry(
+        key, {"checked_at": time.time() if now is None else now,
+              "dropped": True}, path=path)
+
+
+def _repo_check_claim_path(key, path):
+    digest = hashlib.sha256(key.encode("utf-8")).hexdigest()[:16]
+    return os.path.join(os.path.dirname(path) or ".",
+                        f"repo-check-{digest}.claim")
+
+
+def claim_repo_check(key, path=None):
+    """Claim the one beside-check for key (REVIEW-F5 B2). Returns
+    a token string for the claimer, "" when the claim file cannot
+    be made (proceed unclaimed: an unwritable state dir must not
+    suppress the warning), or None when another process holds a
+    fresh claim (do not spawn, do not wait). A claim older than
+    the TTL is stolen: its owner died without releasing it."""
     path = path or repo_state_path()
-    data = load_repo_state(path)
-    if key not in data:
-        return False
-    del data[key]
-    return _save_repo_state(data, path)
+    claim = _repo_check_claim_path(key, path)
+    token = f"{os.getpid()} {secrets.token_hex(8)}"
+    for _attempt in range(2):
+        try:
+            os.makedirs(os.path.dirname(claim) or ".", mode=0o700,
+                        exist_ok=True)
+            fd = os.open(claim, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                         0o600)
+        except FileExistsError:
+            try:
+                age = time.time() - os.path.getmtime(claim)
+            except OSError:
+                return None
+            if age <= REPO_CHECK_CLAIM_TTL_SECONDS:
+                return None
+            try:
+                os.unlink(claim)
+            except OSError:
+                return None
+            continue
+        except OSError:
+            return ""
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(token)
+        except OSError:
+            return ""
+        return token
+    return None
+
+
+def release_repo_check(key, token, path=None):
+    """Release a claim from claim_repo_check; a no-op for the
+    unclaimed "" token and when the claim was stolen meanwhile."""
+    if not token:
+        return
+    path = path or repo_state_path()
+    claim = _repo_check_claim_path(key, path)
+    try:
+        with open(claim, encoding="utf-8") as fh:
+            if fh.read() != token:
+                return
+        os.unlink(claim)
+    except OSError:
+        pass
 
 
 def failed_repo_state(now=None):

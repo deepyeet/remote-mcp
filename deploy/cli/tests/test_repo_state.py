@@ -1,7 +1,10 @@
 """F5 @repo divergence: beside git_status check, 300s/60s cache,
 cold warning after output, warm warning before it, negative cache
 for slow/failed checks (REVIEW-PLAN B1), lane/index.lock notes
-(B2: one short call per TTL; server runs GIT_OPTIONAL_LOCKS=0).
+(B2: one short call per TTL; server runs GIT_OPTIONAL_LOCKS=0),
+and REVIEW-F5 B1-B3: lock never across cache IO, one claimed check
+under parallel cold calls with no orphaned child, monotonic cache
+with tombstone drops and mutation invalidation on every path.
 
 The fake client dispatches by tool name, not by queue order: the
 check thread and the command race, and either may reach the fake
@@ -21,7 +24,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_t0a import T0aBase, fake_result, mcp  # noqa: E402
+from test_t0a import CLI_DIR, T0aBase, fake_result, mcp  # noqa: E402
 import mcp_lib  # noqa: E402
 
 REPO_PATH = "/home/muse/workspace/dev/repos/remote-mcp"
@@ -40,8 +43,42 @@ def git_sc(**extra):
     return sc
 
 
+class FakePopen:
+    """subprocess.Popen stand-in for the beside-check child:
+    communicate() runs the fake dispatch (draining, like the real
+    pipes), terminate()/kill() record instead of signalling."""
+
+    def __init__(self, fake, argv, stdin=None, stdout=None,
+                 stderr=None, text=None):
+        self.fake = fake
+        self.argv = argv
+        self.returncode = None
+        self.terminated = False
+        self.killed = False
+        fake.procs.append(self)
+
+    def communicate(self, input=None, timeout=None):
+        proc = self.fake(self.argv, input=input, capture_output=True,
+                         text=True, timeout=timeout)
+        self.returncode = proc.returncode
+        return proc.stdout, proc.stderr
+
+    def terminate(self):
+        self.terminated = True
+        if self.returncode is None:
+            self.returncode = -15
+
+    def kill(self):
+        self.killed = True
+        if self.returncode is None:
+            self.returncode = -9
+
+    def poll(self):
+        return self.returncode
+
+
 class RepoFake:
-    """subprocess.run stand-in dispatching by tool name."""
+    """subprocess.run/Popen stand-in dispatching by tool name."""
 
     def __init__(self, git_status=None, handlers=None):
         if git_status is None:
@@ -52,7 +89,13 @@ class RepoFake:
         self.git_status = git_status
         self.handlers = handlers or {}
         self.calls = []
+        self.procs = []
         self._lock = threading.Lock()
+
+    def popen(self, argv, stdin=None, stdout=None, stderr=None,
+              text=None):
+        return FakePopen(self, argv, stdin=stdin, stdout=stdout,
+                         stderr=stderr, text=text)
 
     def __call__(self, argv, input=None, capture_output=True,
                  text=True, timeout=None):
@@ -82,7 +125,8 @@ class RepoFake:
         elif tool == "exec_command":
             result = fake_result(
                 {"output": "hi\n", "running": False, "exit_code": 0,
-                 "session_id": "a" * 32, "next_offset": 3})
+                 "session_id": "a" * 32, "offset": 0,
+                 "next_offset": 3})
         elif tool == "write_stdin":
             result = fake_result(
                 {"output": "done\n", "running": False, "exit_code": 0,
@@ -127,6 +171,8 @@ class RepoBase(T0aBase):
         client = os.path.join(self.tmp.name, "bin", "client.py")
         code = 0
         with mock.patch.object(mcp.subprocess, "run", fake), \
+                mock.patch.object(mcp.subprocess, "Popen",
+                                  fake.popen), \
                 mock.patch.object(mcp, "client_path",
                                   lambda host: client), \
                 mock.patch.object(sys, "stdin", io.StringIO(stdin)), \
@@ -173,7 +219,7 @@ class TestColdWarm(RepoBase):
         self.assertEqual(fake.count("device_info"), 1)
         check = fake.calls_for("git_status")[0]
         self.assertEqual(check["args"], {"cwd": REPO_PATH})
-        # B1 drain contract + bounded thread.
+        # Drain contract (communicate) + bounded thread.
         self.assertTrue(check["capture_output"])
         self.assertEqual(check["timeout"], 10)
         # Main command arguments unchanged by the check.
@@ -274,7 +320,7 @@ class TestColdWarm(RepoBase):
                                       {"output": "out\n",
                                        "running": False,
                                        "exit_code": 7,
-                                       "session_id": "a" * 32,
+                                       "session_id": "a" * 32, "offset": 0,
                                        "next_offset": 4})})
         code, out, err, _ = self.run_repo(
             ["vm", "@remote-mcp", "x", "false"], fake)
@@ -570,7 +616,10 @@ class TestMutation(RepoBase):
             ["vm", "@remote-mcp", "x", "git pull"], fake)
         self.assertEqual(code, 0, err)
         self.assertIn(WARNING, err)  # warm warning before the pull
-        self.assertNotIn(KEY, self.cache())
+        # Tombstone, not deletion: a pre-pull check cannot
+        # resurrect the entry over it (B3).
+        self.assertTrue(self.cache()[KEY]["dropped"])
+        self.assertIsNone(mcp_lib.cached_repo_state(KEY))
         # Next call rechecks.
         code, _out, err, _ = self.run_repo(
             ["vm", "@remote-mcp", "device_info", "{}"], fake)
@@ -587,7 +636,7 @@ class TestMutation(RepoBase):
                 code, _out, _err, _fake = self.run_repo(
                     argv, RepoFake(), stdin=stdin)
                 self.assertEqual(code, 0)
-                self.assertNotIn(KEY, self.cache())
+                self.assertTrue(self.cache()[KEY]["dropped"])
 
     def test_cold_git_pull_no_stale_warning_no_resurrect(self):
         fake = RepoFake()
@@ -595,7 +644,7 @@ class TestMutation(RepoBase):
             ["vm", "@remote-mcp", "x", "git pull"], fake)
         self.assertEqual(code, 0, err)
         self.assertNotIn("warning", err)
-        self.assertNotIn(KEY, self.cache())
+        self.assertTrue(self.cache()[KEY]["dropped"])
 
     def test_non_mutation_keeps_entry(self):
         self.seed_cache(self.entry(age=10))
@@ -606,11 +655,357 @@ class TestMutation(RepoBase):
         self.assertIn(KEY, self.cache())
 
 
+class TestReviewF5(RepoBase):
+    """REVIEW-F5 blocking B1-B3, each with its named test."""
+
+    def make_check(self, cmd="device_info"):
+        target = mcp_lib.Target("vm", REPO_PATH, "remote-mcp",
+                                repo_path=REPO_PATH)
+        ctx = mcp.Ctx(target=target, data={})
+        check = mcp.RepoCheck(ctx, cmd)
+        ctx._repo_check = check
+        return ctx, check
+
+    def patched(self, fake):
+        client = os.path.join(self.tmp.name, "bin", "client.py")
+        return (mock.patch.object(mcp.subprocess, "run", fake),
+                mock.patch.object(mcp.subprocess, "Popen",
+                                  fake.popen),
+                mock.patch.object(mcp, "client_path",
+                                  lambda host: client))
+
+    def test_slow_save_finish_and_abandon_inside_bound_b1(self):
+        # B1: the lock is never held across cache IO. With the
+        # check thread blocked inside a slow save, finish returns
+        # inside the 1s wait bound (entry already recorded, warning
+        # printed) and abandon returns at once.
+        real_save = mcp_lib.save_repo_state_entry
+        for mode in ("finish", "abandon"):
+            with self.subTest(mode=mode):
+                if os.path.exists(mcp_lib.repo_state_path()):
+                    os.unlink(mcp_lib.repo_state_path())
+                entered, release = threading.Event(), threading.Event()
+
+                def slow_save(key, entry, path=None):
+                    entered.set()
+                    release.wait(5)
+                    return real_save(key, entry, path=path)
+
+                fake = RepoFake()
+                _ctx, check = self.make_check()
+                patches = self.patched(fake) + (
+                    mock.patch.object(mcp_lib,
+                                      "save_repo_state_entry",
+                                      slow_save),)
+                for patch in patches:
+                    patch.start()
+                try:
+                    check.before_call("device_info")
+                    self.assertTrue(entered.wait(2),
+                                    "check thread never saved")
+                    err = io.StringIO()
+                    started = time.monotonic()
+                    with redirect_stderr(err):
+                        getattr(check, mode)()
+                    elapsed = time.monotonic() - started
+                    if mode == "finish":
+                        self.assertLess(elapsed, 1.6)
+                        self.assertIn(WARNING, err.getvalue())
+                    else:
+                        self.assertLess(elapsed, 0.5)
+                finally:
+                    release.set()
+                    if check.thread is not None:
+                        check.thread.join(3)
+                    for patch in reversed(patches):
+                        patch.stop()
+
+    def test_parallel_cold_calls_one_check_b2(self):
+        # B2: 6 parallel cold CLI processes, exactly one
+        # git_status check; non-claimers neither spawn nor wait.
+        stub = os.path.join(self.tmp.name, "bin", "client.py")
+        os.makedirs(os.path.dirname(stub), exist_ok=True)
+        count = os.path.join(self.tmp.name, "calls.log")
+        with open(stub, "w", encoding="utf-8") as fh:
+            fh.write(
+                "import json, sys, time\n"
+                "sys.stdin.read()\n"
+                "name = sys.argv[sys.argv.index('--name') + 1]\n"
+                f"open({count!r}, 'a').write(name + chr(10))\n"
+                "if name == 'git_status':\n"
+                "    time.sleep(0.6)\n"
+                "    sc = {'available': True, 'branch': 'main',\n"
+                "          'upstream': 'origin/main', 'ahead': '27',\n"
+                "          'behind': '54', 'files': []}\n"
+                "else:\n"
+                "    sc = {'ok': True}\n"
+                "print(json.dumps({'structuredContent': sc,\n"
+                "                  'content': [], 'isError': False}))\n")
+        env = dict(os.environ)
+        env.update({"MCP_CLI_CLIENT_PY": stub,
+                    "MCP_CLI_STATE_DIR": self.tmp.name})
+        for key in ("MCP_REPO_CHECK", "VM_CWD", "PI_CWD", "MCP_CWD",
+                    "MCP_RAW"):
+            env.pop(key, None)
+        started = time.monotonic()
+        procs = [subprocess.Popen(
+            [sys.executable, os.path.join(CLI_DIR, "mcp"), "vm",
+             "@remote-mcp", "device_info", "{}"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, env=env) for _ in range(6)]
+        for proc in procs:
+            _out, err = proc.communicate(timeout=20)
+            self.assertEqual(proc.returncode, 0, err)
+        self.assertLess(time.monotonic() - started, 5)
+        with open(count, encoding="utf-8") as fh:
+            calls = fh.read().splitlines()
+        self.assertEqual(calls.count("git_status"), 1, calls)
+        self.assertEqual(calls.count("device_info"), 6, calls)
+
+    def test_claim_held_released_and_stale_stolen_b2(self):
+        token = mcp_lib.claim_repo_check(KEY)
+        self.assertTrue(token)
+        self.assertIsNone(mcp_lib.claim_repo_check(KEY))
+        mcp_lib.release_repo_check(KEY, "not-the-token")
+        self.assertIsNone(mcp_lib.claim_repo_check(KEY))
+        mcp_lib.release_repo_check(KEY, token)
+        token = mcp_lib.claim_repo_check(KEY)
+        self.assertTrue(token)
+        claim = mcp_lib._repo_check_claim_path(
+            KEY, mcp_lib.repo_state_path())
+        old = time.time() - mcp_lib.REPO_CHECK_CLAIM_TTL_SECONDS - 5
+        os.utime(claim, (old, old))
+        stolen = mcp_lib.claim_repo_check(KEY)
+        self.assertTrue(stolen)
+        self.assertNotEqual(stolen, token)
+        mcp_lib.release_repo_check(KEY, stolen)
+
+    def test_late_check_child_terminated_no_orphan_b2(self):
+        # B2: a late check's client child is terminated at finish,
+        # not orphaned to queue in the daemon for ~235s.
+        stub = os.path.join(self.tmp.name, "bin", "client.py")
+        os.makedirs(os.path.dirname(stub), exist_ok=True)
+        pid_file = os.path.join(self.tmp.name, "check.pid")
+        with open(stub, "w", encoding="utf-8") as fh:
+            fh.write(
+                "import json, os, sys, time\n"
+                "sys.stdin.read()\n"
+                "name = sys.argv[sys.argv.index('--name') + 1]\n"
+                "if name == 'git_status':\n"
+                f"    open({pid_file!r}, 'w').write(str(os.getpid()))\n"
+                "    time.sleep(30)\n"
+                "print(json.dumps({'structuredContent': {'ok': True},"
+                " 'content': [], 'isError': False}))\n")
+        out, err = io.StringIO(), io.StringIO()
+        started = time.monotonic()
+        with mock.patch.dict(os.environ,
+                             {"MCP_CLI_CLIENT_PY": stub}), \
+                redirect_stdout(out), redirect_stderr(err):
+            code = mcp.main(["vm", "@remote-mcp", "device_info",
+                             "{}"])
+        elapsed = time.monotonic() - started
+        self.assertEqual(code, 0, err.getvalue())
+        self.assertLess(elapsed, 3)
+        self.assertTrue(self.cache()[KEY]["failed"])
+        with open(pid_file, encoding="utf-8") as fh:
+            pid = int(fh.read())
+        deadline = time.monotonic() + 3
+        while True:
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            if time.monotonic() > deadline:
+                self.fail(f"check child {pid} survived finish")
+            time.sleep(0.05)
+
+    def test_save_monotonic_and_tombstone_b3(self):
+        # B3: an older entry, an older failed marker, and a
+        # pre-drop entry never overwrite what is stored.
+        now = time.time()
+        newer = self.entry(age=0)
+        newer["checked_at"] = now
+        self.assertTrue(mcp_lib.save_repo_state_entry(KEY, newer))
+        older = self.entry(age=0, behind="1")
+        older["checked_at"] = now - 10
+        self.assertFalse(mcp_lib.save_repo_state_entry(KEY, older))
+        self.assertEqual(self.cache()[KEY]["behind"], "54")
+        self.assertFalse(mcp_lib.save_repo_state_entry(
+            KEY, mcp_lib.failed_repo_state(now=now - 5)))
+        self.assertEqual(self.cache()[KEY]["behind"], "54")
+        # Tombstone blocks the pre-drop entry; a post-drop entry
+        # (newer stamp) replaces the tombstone.
+        self.assertTrue(mcp_lib.drop_repo_state_entry(
+            KEY, now=now + 10))
+        self.assertTrue(self.cache()[KEY]["dropped"])
+        self.assertIsNone(mcp_lib.cached_repo_state(KEY))
+        self.assertFalse(mcp_lib.save_repo_state_entry(KEY, newer))
+        fresh = self.entry(age=0, behind="0")
+        fresh["checked_at"] = now + 20
+        self.assertTrue(mcp_lib.save_repo_state_entry(KEY, fresh))
+        self.assertEqual(self.cache()[KEY]["behind"], "0")
+
+    def test_beside_check_cannot_overwrite_observe_b3(self):
+        # B3 within one process: observe settles, so the beside
+        # thread's older answer cannot overwrite the refresh.
+        def slow(args):
+            time.sleep(0.4)
+            return fake_result(git_sc())  # behind 54, pre-refresh
+        fake = RepoFake(git_status=slow)
+        _ctx, check = self.make_check()
+        patches = self.patched(fake)
+        for patch in patches:
+            patch.start()
+        try:
+            check.before_call("device_info")
+            check.observe_git_status(git_sc(behind="0"))
+            check.finish()
+            check.thread.join(3)
+        finally:
+            for patch in reversed(patches):
+                patch.stop()
+        self.assertEqual(self.cache()[KEY]["behind"], "0")
+
+    def test_pre_pull_check_cannot_resurrect_after_drop_b3(self):
+        def slow(args):
+            time.sleep(0.4)
+            return fake_result(git_sc())
+        fake = RepoFake(git_status=slow)
+        _ctx, check = self.make_check(cmd="x")
+        patches = self.patched(fake)
+        for patch in patches:
+            patch.start()
+        try:
+            check.before_call("exec_command")
+            check.note_exec("git pull")
+            check.finish()  # tombstone while check still running
+            check.thread.join(3)
+        finally:
+            for patch in reversed(patches):
+                patch.stop()
+        self.assertTrue(self.cache()[KEY]["dropped"])
+        self.assertIsNone(mcp_lib.cached_repo_state(KEY))
+
+    def test_older_failed_marker_keeps_fresh_warning_b3(self):
+        def slow_fail(args):
+            time.sleep(0.4)
+            return fake_result({}, [{"type": "text", "text": "no"}],
+                               is_error=True)
+        fake = RepoFake(git_status=slow_fail)
+        _ctx, check = self.make_check()
+        patches = self.patched(fake)
+        for patch in patches:
+            patch.start()
+        try:
+            check.before_call("device_info")
+            # Another process saves a fresh warning meanwhile.
+            mcp_lib.save_repo_state_entry(KEY, self.entry(age=0))
+            check.finish()
+            check.thread.join(3)
+        finally:
+            for patch in reversed(patches):
+                patch.stop()
+        self.assertEqual(self.cache()[KEY]["behind"], "54")
+        self.assertNotIn("failed", self.cache()[KEY])
+
+    def test_mutation_drops_when_disabled_b3(self):
+        # B3: -q, --raw and MCP_REPO_CHECK=0 suppress the warning,
+        # not the invalidation.
+        cases = [
+            (["vm", "@remote-mcp", "-q", "x", "git pull"], {}),
+            (["vm", "@remote-mcp", "--raw", "x", "git pull"], {}),
+            (["vm", "@remote-mcp", "x", "git pull"],
+             {"MCP_REPO_CHECK": "0"}),
+            (["vm", "@remote-mcp", "--raw", "exec_command",
+              '{"cmd": "git pull"}'], {}),
+        ]
+        for argv, env in cases:
+            with self.subTest(argv=argv, env=env):
+                self.seed_cache(self.entry(age=10))
+                with mock.patch.dict(os.environ, env):
+                    code, _out, err, fake = self.run_repo(
+                        argv, RepoFake())
+                self.assertEqual(code, 0, err)
+                self.assertEqual(fake.count("git_status"), 0)
+                self.assertTrue(self.cache()[KEY]["dropped"])
+
+    def test_batch_and_generic_pull_drop_b3(self):
+        self.seed_cache(self.entry(age=10))
+        code, _out, err, _fake = self.run_repo(
+            ["vm", "@remote-mcp", "b"], RepoFake(),
+            stdin='exec_command {"cmd": "git pull"}\n')
+        self.assertEqual(code, 0, err)
+        self.assertTrue(self.cache()[KEY]["dropped"])
+        self.seed_cache(self.entry(age=10))
+        code, _out, err, _fake = self.run_repo(
+            ["vm", "@remote-mcp", "exec_command",
+             '{"cmd": "git pull"}'], RepoFake())
+        self.assertEqual(code, 0, err)
+        self.assertTrue(self.cache()[KEY]["dropped"])
+        # Raw batch too: mutation noted before the raw exit.
+        self.seed_cache(self.entry(age=10))
+        code, _out, err, _fake = self.run_repo(
+            ["vm", "@remote-mcp", "--raw", "b"], RepoFake(),
+            stdin='exec_command {"cmd": "git pull"}\n')
+        self.assertEqual(code, 0, err)
+        self.assertTrue(self.cache()[KEY]["dropped"])
+
+    def test_running_pull_negative_caches_not_drop_b3(self):
+        # B3: a pull still running in the answer negative-caches
+        # (60s), so the next call cannot cache pre-pull counts for
+        # 300s; it does not tombstone-drop into an immediate
+        # recheck.
+        running = fake_result(
+            {"output": "", "running": True, "session_id": "a" * 32,
+             "offset": 0, "next_offset": 0})
+        for argv, stdin in (
+                (["vm", "@remote-mcp", "exec_command",
+                  '{"cmd": "git pull"}'], ""),
+                (["vm", "@remote-mcp", "b"],
+                 'exec_command {"cmd": "git pull"}\n')):
+            with self.subTest(argv=argv):
+                self.seed_cache(self.entry(age=10))
+                fake = RepoFake(handlers={
+                    "exec_command": lambda args: running})
+                if argv[-1] == "b":
+                    fake.handlers["batch"] = lambda args: [
+                        {"name": "exec_command", "result": running}]
+                code, _out, err, _ = self.run_repo(argv, fake,
+                                                   stdin=stdin)
+                self.assertEqual(code, 0, err)
+                entry = self.cache()[KEY]
+                self.assertTrue(entry["failed"])
+                self.assertNotIn("dropped", entry)
+                # Next call inside 60s: no check, no stale warning.
+                code, _out, err, _ = self.run_repo(
+                    ["vm", "@remote-mcp", "device_info", "{}"], fake)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(fake.count("git_status"), 0)
+                self.assertNotIn("warning", err)
+
+    def test_corrupt_deep_cache_and_huge_count_ignored(self):
+        with open(mcp_lib.repo_state_path(), "w",
+                  encoding="utf-8") as fh:
+            fh.write("[" * 5000 + "]" * 5000)
+        code, _out, err, fake = self.run_repo(
+            ["vm", "@remote-mcp", "device_info", "{}"], RepoFake())
+        self.assertEqual(code, 0, err)
+        self.assertIn(WARNING, err)
+        self.assertEqual(fake.count("git_status"), 1)
+        # A 5000-digit count is not trusted as fresh.
+        self.seed_cache(self.entry(age=0, behind="9" * 5000))
+        code, _out, err, fake = self.run_repo(
+            ["vm", "@remote-mcp", "device_info", "{}"], RepoFake())
+        self.assertEqual(code, 0, err)
+        self.assertEqual(fake.count("git_status"), 1)
+        self.assertIn(WARNING, err)
+
+
 class TestRealPipe(RepoBase):
     def test_reply_larger_than_pipe_buffer_completes(self):
         # B1 with a real subprocess and a real pipe: the
         # git_status reply is ~200KB (dirty tree, capped file
-        # list). capture_output drains it in the check thread;
+        # list). communicate() drains it in the check thread;
         # an unread PIPE + wait would deadlock past the 1s cap
         # and negative-cache instead of warning.
         stub = os.path.join(self.tmp.name, "bin", "client.py")

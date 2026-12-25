@@ -358,6 +358,27 @@ def _run_client(ctx, argv, payload, timeout=None, what="client"):
             f"client timed out after {timeout}s; outcome unknown, "
             "not replayed -- check state before retrying") from None
     if ctx.raw or os.environ.get("MCP_RAW") == "1":
+        # Record whether a mutating exec is still running in the
+        # raw answer before exiting: RepoCheck.finish (not
+        # abandon) runs for SystemExit, and drops only a completed
+        # mutation, negative-caching a running one (REVIEW-F5 B3).
+        try:
+            payload = json.loads(proc.stdout)
+            results = payload if isinstance(payload, list) \
+                else [payload]
+            ctx._exec_unfinished = any(
+                isinstance(item, dict)
+                and isinstance(item.get("result"), dict)
+                and isinstance(
+                    item["result"].get("structuredContent"), dict)
+                and item["result"]["structuredContent"].get(
+                    "running") is True
+                or isinstance(item, dict)
+                and isinstance(item.get("structuredContent"), dict)
+                and item["structuredContent"].get("running") is True
+                for item in results)
+        except (ValueError, AttributeError):
+            ctx._exec_unfinished = True  # outcome unknown
         sys.stdout.write(proc.stdout)
         sys.stderr.write(proc.stderr)
         raise SystemExit(proc.returncode)
@@ -1229,19 +1250,28 @@ def _maybe_local_cwd_hint(ctx):
 # warning printed before a write would not stop the write either.
 # Invariants: never change the exit code, stdout, or the arguments
 # sent; a crash anywhere in the check is swallowed.
-# REVIEW-PLAN B1: the check runs in a daemon thread with
-# subprocess.run(capture_output=True), which drains both pipes via
+# REVIEW-PLAN B1: the check thread drains both pipes via
 # communicate() -- a dirty-tree reply larger than the pipe buffer
 # cannot deadlock it -- and a late/failed check is negative-cached
 # for 60s, so a slow repo pays the 1s wait once a minute, not per
-# call. The server-side call is not killed when we stop waiting;
-# it ends by itself (git_status observe timeout 8s, thread
-# subprocess timeout 10s).
+# call.
 # REVIEW-PLAN B2: git_status is one short-lane call per repo per
 # TTL, which is what that lane is for; server-side it runs with
 # GIT_OPTIONAL_LOCKS=0 (repofiles.GitEnv), so it neither writes
 # the index nor contends for index.lock with the user's own git
 # command (pinned by internal/host git_hardening tests).
+# REVIEW-F5 B1: the in-process lock is never held across cache IO
+# or subprocess work, so finish/abandon cannot block behind a slow
+# save in the check thread; cache load/save cost is bounded in
+# mcp_lib. B2: a per-key claim file makes parallel cold calls
+# spawn exactly one check (non-claimers neither spawn nor wait),
+# and the check child is a Popen handle that finish/abandon
+# terminate instead of orphaning into the daemon lane queue.
+# B3: entries are stamped at observation start and saves are
+# monotonic, drops are tombstones, observe settles the beside
+# check, and a git mutation drops (or, while still running,
+# negative-caches) the entry however it was invoked -- vm x,
+# batch or generic exec_command, -q/--raw/MCP_REPO_CHECK=0 too.
 REPO_CHECK_SKIP = frozenset(
     {"repos", "tools", "wait", "bridge", "attach", "img"})
 REPO_CHECK_WAIT_SECONDS = 1.0
@@ -1255,7 +1285,8 @@ class RepoCheck:
     """Divergence check for one CLI invocation. Created in main,
     started lazily by call()/batch_call() at the first real tool
     call (so usage errors and local-only commands pay nothing and
-    spawn nothing), finished in main after the command."""
+    spawn nothing), finished in main after the command. Mutation
+    invalidation runs even when the warning itself is disabled."""
 
     def __init__(self, ctx, cmd):
         self.ctx = ctx
@@ -1282,11 +1313,26 @@ class RepoCheck:
         self.invalidated = False
         self._warned = False
         self._lock = threading.Lock()
+        self._generation = 0
+        self._claim_token = None
+        self._suppressed = False
+        self._proc = None
+        self._check_started_at = None
+        self._refresh_started_at = None
+        self._mutation_seen = False
+        self._mutation_running = False
 
     def _warning(self, entry):
-        if not entry or entry.get("failed"):
+        if not entry or entry.get("failed") or entry.get("dropped"):
             return None
-        branch, upstream = entry.get("branch"), entry.get("upstream")
+        def clean(value):
+            if not isinstance(value, str):
+                return None
+            text = "".join(ch for ch in value
+                           if ord(ch) >= 32 and ord(ch) != 127)
+            return text[:120] or None
+        branch = clean(entry.get("branch"))
+        upstream = clean(entry.get("upstream"))
         try:
             ahead = int(entry.get("ahead") or 0)
             behind = int(entry.get("behind") or 0)
@@ -1309,97 +1355,208 @@ class RepoCheck:
             except Exception:
                 pass
 
+    # -- lock discipline: fields only, never IO under the lock --
+
+    def _settle(self, invalidate=False):
+        with self._lock:
+            self.settled = True
+            if invalidate:
+                self.invalidated = True
+            self._generation += 1
+
+    def _terminate_proc(self):
+        with self._lock:
+            proc = self._proc
+        if proc is not None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+
+    def _release_claim(self):
+        with self._lock:
+            token, self._claim_token = self._claim_token, None
+        if token:
+            mcp_lib.release_repo_check(self.key, token)
+
+    def _save(self, entry):
+        try:
+            mcp_lib.save_repo_state_entry(self.key, entry)
+        except Exception:
+            pass
+
+    def _negative_cache(self, stamp):
+        """Settle, stop the check child, negative-cache from the
+        observation stamp, release the claim. IO is outside the
+        lock and bounded by mcp_lib's cache caps."""
+        self._settle(invalidate=True)
+        self._terminate_proc()
+        if self.key:
+            self._save(mcp_lib.failed_repo_state(now=stamp))
+        self._release_claim()
+
+    def _drop_for_mutation(self):
+        self._settle(invalidate=True)
+        self._terminate_proc()
+        if self.key:
+            try:
+                mcp_lib.drop_repo_state_entry(self.key)
+            except Exception:
+                pass
+        self._release_claim()
+
+    def note_exec(self, text, running=None):
+        """Record an exec/write_stdin text for mutation
+        invalidation, however it was invoked (vm x, batch,
+        generic). running=True means the mutating command was
+        still running in the answer the user got."""
+        if not text or not isinstance(text, str):
+            return
+        if _GIT_MUTATION_RE.search(text):
+            with self._lock:
+                self._mutation_seen = True
+                if running:
+                    self._mutation_running = True
+
+    def _mutation(self):
+        with self._lock:
+            seen, running = self._mutation_seen, self._mutation_running
+        if not seen:
+            text = getattr(self.ctx, "_exec_text", None)
+            seen = bool(text and _GIT_MUTATION_RE.search(text))
+        if seen and getattr(self.ctx, "_exec_unfinished", False):
+            running = True
+        return seen, running
+
     def before_call(self, tool=None, git_status_refresh=False):
         """First tool call of the command: warn from a fresh cache,
-        else start the beside-check thread. A git_status call that
-        describes this repo refreshes the cache itself (one call
-        in total, no duplicate warning over its own counts)."""
+        else claim and start the beside-check. A git_status call
+        that describes this repo refreshes the cache itself (one
+        call in total, no duplicate warning over its own counts).
+        A parallel cold call that loses the claim neither spawns
+        a check nor waits for one."""
         if not self.enabled or self.started:
             return
         self.started = True
+        proc = None
         try:
             if tool == "git_status" and git_status_refresh:
                 self.refresh_only = True
                 self.git_status_attempted = True
+                self._refresh_started_at = time.time()
                 return
             self.fresh = mcp_lib.cached_repo_state(self.key)
             if self.fresh is not None:
                 self._print_warning(self.fresh)
                 return
-            self.thread = threading.Thread(
-                target=self._run, daemon=True, name="repo-check")
-            self.thread.start()
-        except Exception:
-            pass  # finish() negative-caches a check that never ran
-
-    def _run(self):
-        entry = None
-        try:
-            proc = subprocess.run(
+            token = mcp_lib.claim_repo_check(self.key)
+            if token is None:
+                self._suppressed = True
+                return
+            with self._lock:
+                self._claim_token = token
+            self._check_started_at = time.time()
+            # Spawn synchronously so finish/abandon always hold a
+            # child handle to terminate; the thread only drains.
+            proc = subprocess.Popen(
                 [sys.executable, client_path(self.ctx.host),
                  "call-tool", "--name", "git_status",
                  "--arguments-stdin"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True)
+            with self._lock:
+                self._proc = proc
+            self.thread = threading.Thread(
+                target=self._run, args=(proc,), daemon=True,
+                name="repo-check")
+            self.thread.start()
+        except Exception:
+            # finish() negative-caches a check that never ran and
+            # releases the claim.
+            if self._check_started_at is None:
+                self._check_started_at = time.time()
+            if proc is not None:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+
+    def _run(self, proc):
+        with self._lock:
+            token = self._claim_token
+        entry = None
+        try:
+            stdout, _stderr = proc.communicate(
                 input=json.dumps({"cwd": self.repo_path}),
-                capture_output=True, text=True,
                 timeout=REPO_CHECK_TIMEOUT_SECONDS)
-            if proc.stdout.strip():
-                result = json.loads(proc.stdout)
+            if proc.returncode == 0 and stdout.strip():
+                result = json.loads(stdout)
                 if isinstance(result, dict) \
                         and not result.get("isError"):
                     entry = mcp_lib.repo_state_entry(
-                        result.get("structuredContent"))
+                        result.get("structuredContent"),
+                        now=self._check_started_at)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+                proc.communicate(timeout=2)
+            except Exception:
+                pass
+            entry = None
         except Exception:
             entry = None
         if entry is None:
-            entry = mcp_lib.failed_repo_state()
+            entry = mcp_lib.failed_repo_state(
+                now=self._check_started_at or time.time())
         with self._lock:
             self.entry = entry
-            if not self.settled and not self.invalidated:
-                mcp_lib.save_repo_state_entry(self.key, entry)
+            may_save = not self.settled and not self.invalidated
+        if may_save:
+            # Save and claim release outside the lock (B1): a slow
+            # save here cannot block finish/abandon, which read
+            # the recorded entry and return inside the bound. The
+            # monotonic guard stops this save landing over a
+            # tombstone/refresh that raced it.
+            self._save(entry)
+            if token:
+                mcp_lib.release_repo_check(self.key, token)
 
     def observe_git_status(self, sc):
         """Refresh the cache from the user's own git status answer.
-        No warning: that command prints the counts itself."""
+        No warning: that command prints the counts itself. Settles
+        the beside-check so its older answer cannot overwrite this
+        refresh (B3)."""
         if not self.enabled:
             return
         try:
             entry = mcp_lib.repo_state_entry(sc)
+            if entry is None:
+                return
             with self._lock:
-                if self.settled or self.invalidated:
+                if self.invalidated:
                     return
-                self.refreshed = entry is not None
-                if entry is not None:
-                    self.entry = entry
-                    mcp_lib.save_repo_state_entry(self.key, entry)
+                self.settled = True
+                self._generation += 1
+                self.refreshed = True
+                self.entry = entry
+            self._save(entry)
+            self._release_claim()
         except Exception:
             pass
 
-    def _mutation(self):
-        text = getattr(self.ctx, "_exec_text", None)
-        return bool(text and _GIT_MUTATION_RE.search(text))
-
-    def _drop_for_mutation(self):
-        # A git pull/fetch/... in vm x may have moved the branch:
-        # drop the entry so the next call rechecks, and invalidate
-        # a still-running beside-check so its pre-mutation answer
-        # cannot resurrect the stale entry after the drop. The
-        # lock serializes this against the thread's cache write.
-        with self._lock:
-            self.invalidated = True
-            self.settled = True
-            mcp_lib.drop_repo_state_entry(self.key)
-
     def abandon(self):
-        """Interrupt/SystemExit: never wait, never negative-cache;
-        the daemon thread dies with the process. A mutation still
-        drops the entry (one quick file write)."""
+        """Interrupt/SystemExit: never wait for the check, never
+        orphan its child. A mutation that may still be running
+        negative-caches instead of dropping, so the next call
+        cannot cache pre-mutation counts for a whole TTL."""
         try:
-            if self.enabled and self._mutation():
-                self._drop_for_mutation()
-            elif self.enabled:
-                with self._lock:
-                    self.invalidated = True
-                    self.settled = True
+            seen, _running = self._mutation()
+            if seen and self.key:
+                self._negative_cache(time.time())
+                return
+            self._settle(invalidate=True)
+            self._terminate_proc()
+            self._release_claim()
         except Exception:
             pass
 
@@ -1410,53 +1567,51 @@ class RepoCheck:
             pass
 
     def _finish(self):
-        if not self.enabled:
-            return
-        if self._mutation():
+        seen, running = self._mutation()
+        if seen and self.key:
             # No cold warning after a pull: its counts predate it.
             # A warm warning already printed before the command.
-            self._drop_for_mutation()
+            # Still running: negative-cache, not drop (B3). This
+            # runs even when the warning is disabled (-q/--raw/
+            # MCP_REPO_CHECK=0), or the stale entry would survive.
+            if running:
+                self._negative_cache(time.time())
+            else:
+                self._drop_for_mutation()
             return
-        if not self.started:
+        if not self.enabled or not self.started:
+            return
+        if self.refreshed:
+            self._release_claim()
             return
         if self.refresh_only:
-            if self.refreshed:
-                return
             # git status itself failed/was unusable: negative-cache
             # unless a fresh entry already covers the next calls.
             if self.git_status_attempted \
                     and mcp_lib.cached_repo_state(self.key) is None:
-                mcp_lib.save_repo_state_entry(
-                    self.key, mcp_lib.failed_repo_state())
+                self._save(mcp_lib.failed_repo_state(
+                    now=self._refresh_started_at or time.time()))
+            self._release_claim()
             return
         if self.fresh is not None:
             return  # warned (or negative-cache suppression) at start
+        if self._suppressed:
+            return  # another process holds the one check
         if self.thread is not None and self.thread.is_alive():
             self.thread.join(REPO_CHECK_WAIT_SECONDS)
-        if self.thread is not None and self.thread.is_alive():
-            with self._lock:
-                if self.entry is not None:
-                    entry = self.entry  # finished under the lock
-                else:
-                    # Late: settle now so the thread's eventual
-                    # answer cannot overwrite the negative cache
-                    # (in the real CLI the process exits here and
-                    # the daemon thread dies with it anyway).
-                    self.settled = True
-                    mcp_lib.save_repo_state_entry(
-                        self.key, mcp_lib.failed_repo_state())
-                    return
+        with self._lock:
+            entry = self.entry
+        if entry is not None:
+            # Recorded even if the thread is still saving it:
+            # warn now, do not wait for the save (B1).
             self._print_warning(entry)
+            self._release_claim()
             return
-        entry = self.entry
-        if entry is None:
-            # Thread crashed before recording an answer.
-            with self._lock:
-                self.settled = True
-                mcp_lib.save_repo_state_entry(
-                    self.key, mcp_lib.failed_repo_state())
-            return
-        self._print_warning(entry)
+        # Late, crashed, or never ran: settle, terminate the
+        # child so it cannot queue in the daemon (B2), and
+        # negative-cache from the check's start stamp so an older
+        # failure cannot overwrite a fresher warning (B3).
+        self._negative_cache(self._check_started_at or time.time())
 
 
 def _repo_check(ctx):
@@ -1488,6 +1643,9 @@ def call(ctx, tool, args, timeout=None):
         check.before_call(tool, git_status_refresh)
     if tool in CWD_TOOLS and ctx.target.cwd and "cwd" not in args:
         args["cwd"] = ctx.target.cwd
+    if check is not None and tool in ("exec_command", "write_stdin") \
+            and not getattr(ctx, "_exec_streaming", False):
+        check.note_exec(args.get("cmd") or args.get("input"))
     if timeout is None:
         timeout = mcp_lib.cli_call_timeout(tool, args)
     try:
@@ -1521,6 +1679,16 @@ def call(ctx, tool, args, timeout=None):
                         result.get("structuredContent"))
     sc = result.get("structuredContent")
     sc = sc if isinstance(sc, dict) else {}
+    if check is not None and tool in ("exec_command", "write_stdin") \
+            and not getattr(ctx, "_exec_streaming", False):
+        # Generic exec_command/write_stdin: a git mutation here
+        # invalidates the divergence cache like vm x does, and a
+        # still-running answer negative-caches instead of dropping
+        # (REVIEW-F5 B3). vm x sets _exec_streaming and notes its
+        # own text: its first-wait running flag is not the final
+        # state, and its polls carry no command text.
+        check.note_exec(args.get("cmd") or args.get("input"),
+                        running=sc.get("running") is True)
     if check is not None and git_status_refresh:
         check.observe_git_status(sc)
     return sc, result.get("content") or []
@@ -1541,6 +1709,12 @@ def batch_call(ctx, calls, fail_fast=False):
                 and "cwd" not in args):
             args["cwd"] = ctx.target.cwd
         prepared.append({"name": item["name"], "arguments": args})
+    if check is not None:
+        for item in calls:
+            if item["name"] in ("exec_command", "write_stdin"):
+                arguments = item.get("arguments") or {}
+                check.note_exec(arguments.get("cmd")
+                                or arguments.get("input"))
     argv = ["batch", "--calls-stdin"]
     if fail_fast:
         argv.append("--fail-fast")
@@ -1558,6 +1732,21 @@ def batch_call(ctx, calls, fail_fast=False):
                         or "batch: unparseable client output")
     if not isinstance(results, list):
         raise ToolError("batch: unexpected client output")
+    if check is not None:
+        for item, entry in zip(calls, results):
+            if item["name"] not in ("exec_command", "write_stdin") \
+                    or not isinstance(entry, dict) \
+                    or "error" in entry:
+                continue
+            result = entry.get("result") or {}
+            if not isinstance(result, dict) or result.get("isError"):
+                continue
+            sc = result.get("structuredContent") or {}
+            arguments = item.get("arguments") or {}
+            check.note_exec(
+                arguments.get("cmd") or arguments.get("input"),
+                running=isinstance(sc, dict)
+                and sc.get("running") is True)
     return results
 
 
@@ -1589,10 +1778,14 @@ def do_exec(ctx, rest):
         argv, cmd = ["bash", "-c", script], script
     if not cmd.strip():
         die("x: no command (args or stdin)")
-    # F5: a git pull/fetch/... here drops the divergence cache
-    # entry in RepoCheck.finish (original text, before any
-    # env_script wrapping).
+    # F5: a git pull/fetch/... here invalidates the divergence
+    # cache in RepoCheck.finish (original text, before any
+    # env_script wrapping), even with -q/--raw/MCP_REPO_CHECK=0.
     ctx._exec_text = cmd
+    ctx._exec_streaming = True
+    check = _repo_check(ctx)
+    if check is not None:
+        check.note_exec(cmd)
     if mcp_shortcuts is not None:
         mcp_shortcuts.sleep_warn(ctx, cmd)
     if ctx.target.env_script:
@@ -1618,6 +1811,7 @@ def do_exec(ctx, rest):
                 raise
             found = find_lost_exec(ctx, args["request_id"], err)
             if found is None:
+                ctx._exec_unfinished = True  # may still be running
                 return 1
             pos = Position(found["session_id"], 0)
             if found.get("running"):
@@ -1868,6 +2062,8 @@ def read_to_end(ctx, pos, capper, first=None):
                 # pos may already be past bytes it never showed.
                 resume_line(ctx, pos.session_id, start)
                 raise
+    if first is None:
+        ctx._exec_unfinished = True  # may still be running
     return 1 if first is None else exit_status(first)
 
 
@@ -1893,6 +2089,9 @@ def drain_without_offsets(ctx, sc, capper):
                 poll["output_mode"] = "tail"
                 capper.note_tail_switch()
             sc, _ = call(ctx, "write_stdin", poll)
+    except BaseException:
+        ctx._exec_unfinished = True  # may still be running
+        raise
     finally:
         # Like read_to_end: buffered capped output still prints
         # when a poll fails, and finish() cannot mask that error
@@ -2931,7 +3130,10 @@ def _main(argv):
     ctx._repo_check = check
     try:
         code = _dispatch(ctx, cmd, rest, host)
-    except (CliError, ToolError):
+    except (CliError, ToolError, SystemExit):
+        # SystemExit is the --raw client exit: the command ran to
+        # the answer it printed, so finish (mutation drop /
+        # negative-cache by running state), do not abandon.
         check.finish()
         raise
     except BaseException:
