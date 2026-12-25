@@ -1,4 +1,4 @@
-"""F3 CLI volume: batch slim, caps (incl. B3 error exemption),
+"""F3 CLI volume: batch slim, caps (F3d per-entry cut),
 code-search window, directory listing, notice order.
 
 Payloads use the real server shapes (internal/host/files.go,
@@ -170,8 +170,10 @@ class TestBatchSlim(F3Base):
         self.assertIn("src/internal/host/extra.go:41:"
                       "func boundedDiff() {", out)
         self.assertIn("[truncated: max_results]", out)
-        self.assertIn("[skipped binary=2 unreadable=1 "
-                      "dependency_dirs=1]", out)
+        # Skipped directories print once, as the list, not also
+        # as a dependency_dirs count.
+        self.assertIn("[skipped binary=2 unreadable=1]", out)
+        self.assertNotIn("dependency_dirs=", out)
         self.assertIn("[skipped_dependency_dirs: node_modules]", out)
         self.assertNotIn("files_visited", out)
         # Context and files mode share the vm search format.
@@ -347,35 +349,56 @@ class TestCaps(F3Base):
         self.assertIn("(--cap 0 for all)", lines[-1])
         self.assertEqual(len(os.listdir(self.spill)), 1)
 
-    def test_b3_error_in_middle_exempts_default_cap(self):
-        # exit!=0 in the omitted middle must print in full (B3).
+    def test_b3_failed_entry_full_others_cut_per_entry(self):
+        # F3d: a failed entry prints in full; the others share
+        # what is left of the default cap. The whole batch is NOT
+        # exempt (that was the rejected B2 widening).
         entries, stdin = self.big_batch(
             {"name": "exec_command", "result": fake_result(
                 exec_sc("failure detail here\n", exit_code=7))})
         code, out, err, _ = self.run_batch(entries, stdin)
+        self.assertEqual(code, 0, err)  # exit rule unchanged (M1)
         self.assertIn("failure detail here", out)
         self.assertIn("[exit 7]", out)
-        self.assertNotIn("output capped", out)
-        self.assertNotIn("chars omitted", out)
-        self.assertFalse(os.path.exists(self.spill))
-        # isError and rollback / available:false exempt too.
-        for middle in (
-                {"name": "exec_command", "result": fake_result(
+        self.assertIn("#1: exec_command (ERR)", out)
+        self.assertIn("[batch: 1 of 3 failed: #1 exec_command]", out)
+        self.assertIn("output capped at 32768 chars", out)
+        self.assertIn("chars omitted", out)
+        self.assertLess(len(out), 36000)
+        # Failure line before the cap pointer, pointer last.
+        lines = out.splitlines()
+        self.assertIn("output capped", lines[-1])
+        self.assertEqual(
+            lines[-2], "[batch: 1 of 3 failed: #1 exec_command]")
+        # The spill file holds everything, including both big reads.
+        spill = os.listdir(self.spill)
+        self.assertEqual(len(spill), 1)
+        with open(os.path.join(self.spill, spill[0])) as fh:
+            full = fh.read()
+        self.assertEqual(full.count("x" * 20000), 2)
+        self.assertIn("failure detail here", full)
+        # isError, rollback, available:false and a per-entry read
+        # error are failed entries too: full, ERR, listed, others cut.
+        for middle, needle in (
+                ({"name": "exec_command", "result": fake_result(
                     {"files": [{"status": "rollback_failed",
                                 "path": "/x"}]},
                     [{"type": "text", "text": "commit failed"}],
-                    is_error=True)},
-                {"name": "git_status", "result": fake_result({
+                    is_error=True)}, "commit failed"),
+                ({"name": "git_status", "result": fake_result({
                     "available": False, "path": "/r",
-                    "error": "not a repo"})},
-                {"name": "read", "result": fake_result({"entries": [
+                    "error": "not a repo"})}, "not a repo"),
+                ({"name": "read", "result": fake_result({"entries": [
                     {"path": "/x/missing",
-                     "error": "no such file"}]})}):
+                     "error": "no such file"}]})}, "no such file")):
             entries, stdin = self.big_batch(middle)
-            stdin = stdin.replace("exec_command", middle["name"])
             code, out, err, _ = self.run_batch(entries, stdin)
-            self.assertNotIn("output capped", out, middle)
-            self.assertFalse(os.path.exists(self.spill), middle)
+            self.assertIn(needle, out, middle)
+            self.assertIn("(ERR)", out, middle)
+            self.assertIn(f"[batch: 1 of 3 failed: #1 {middle['name']}]",
+                          out, middle)
+            self.assertIn("output capped at 32768 chars", out, middle)
+            self.assertLess(len(out), 36000, middle)
 
     def test_explicit_cap_still_caps_errors_and_cap0_disables(self):
         entries, stdin = self.big_batch(
@@ -476,20 +499,25 @@ class TestCaps(F3Base):
             {"exit_code": 0, "available": True, "error": ""}))
         self.assertTrue(mcp_shortcuts.has_error(
             {"files": [{"status": "rollback_conflict"}]}))
-        self.assertTrue(mcp_shortcuts.has_error(
+        # exists:false is a normal file_info answer, not a failure,
+        # even with an error field beside it (F3d).
+        self.assertFalse(mcp_shortcuts.entry_failed(
             {"entries": [{"exists": False, "error": "missing"}]}))
+        self.assertTrue(mcp_shortcuts.entry_failed(
+            {"entries": [{"path": "/x", "error": "missing"}]}))
 
-    def test_must_show_in_lined_middle_exempts_default_cap(self):
-        # B2: resume handles and loss indicators in the omitted
-        # middle must exempt the whole batch, like B3 errors.
-        # Lined blocks make the omission observable: the control
-        # below (all false/zero) is capped and loses its needle.
+    def test_must_show_end_lines_survive_per_entry_cut(self):
+        # REVIEW-F3 B2 ruling: no widened exemption. A batch over
+        # the default cap is cut per entry; each entry keeps its
+        # end, where the resume/truncated/skipped lines sit, and
+        # failed entries (errors, ok/complete false) print in full.
+        # Lined blocks make a middle omission observable.
         entries, stdin = self.big_batch(
             {"name": "exec_command", "result": fake_result(
                 exec_sc("middle-needle\n"))}, lined=True)
         code, out, err, _ = self.run_batch(entries, stdin)
         self.assertIn("output capped at 32768 chars", out)
-        self.assertNotIn("middle-needle", out)
+        self.assertIn("middle-needle", out)  # small entry, full share
         self.assertEqual(len(os.listdir(self.spill)), 1)
         os.unlink(os.path.join(self.spill,
                                os.listdir(self.spill)[0]))
@@ -543,47 +571,70 @@ class TestCaps(F3Base):
                     lined=True)
                 code, out, err, _ = self.run_batch(entries, stdin)
                 self.assertIn(needle, out)
-                self.assertNotIn("output capped", out)
-                self.assertNotIn("chars omitted", out)
-                self.assertEqual(os.listdir(self.spill), [])
-        # Generic output shares the predicate: a running exec
-        # result is never default-capped away from its handle.
+                # Cut, not exempt: the big reads do not print whole.
+                self.assertIn("output capped at 32768 chars", out)
+                self.assertIn("chars omitted", out)
+                self.assertLess(len(out), 36000)
+                spill = os.listdir(self.spill)
+                self.assertEqual(len(spill), 1)
+                os.unlink(os.path.join(self.spill, spill[0]))
+        # Generic output: running is not a failure, so the default
+        # cap applies (--cap 0 is the escape, named in the notice);
+        # a failed generic result prints whole (tested above).
         sc = exec_sc(("y" * 99 + "\n") * 400, running=True)
         code, out, err, _ = self.run_generic(
             ["vm", "exec_command", '{"cmd":"x"}'], [fake_result(sc)])
-        self.assertIn('"running": true', out)
-        self.assertIn("b" * 32, out)
-        self.assertNotIn("output capped", out)
+        self.assertIn("output capped at 32768 chars", out)
+        self.assertIn("(--cap 0 for all)", out)
 
-    def test_must_show_predicate_falsey_and_extra_shapes(self):
-        falsey = [
-            {"running": False, "has_more_output": False,
-             "truncated": False, "diff_truncated": False,
-             "files_truncated": False, "command_truncated": False,
-             "dropped_bytes": 0, "dropped_bytes_total": 0,
-             "skipped_bytes": 0, "stdin_pending": False,
-             "ok": True, "complete": True, "partial": False,
-             "contents_skipped": False,
-             "invalid_utf8_replaced": False, "errors": {},
-             "skipped": {"binary": 0, "unreadable": 0},
-             "skipped_dependency_dirs": [], "truncated_reason": ""},
+    def test_entry_failed_predicate_f3d(self):
+        # Failures (F3d): batch error, isError, exit!=0, signal,
+        # timed_out, wait_error, available/ok/complete false,
+        # entry/file error, non-empty errors, rollback status.
+        failed = [
+            {"error": "boom"}, {"isError": True},
+            {"exit_code": 7}, {"exit_code": -1},
+            {"signal": "TERM"}, {"timed_out": True},
+            {"wait_error": "lost"}, {"available": False},
+            {"ok": False}, {"complete": False},
+            {"entries": [{"path": "/x", "error": "missing"}]},
+            {"files": [{"path": "/x", "status": "rolled_back"}]},
+            {"files": [{"path": "/x", "status": "not_attempted"}]},
+            {"errors": ["boom"]}, {"errors": "boom"},
+            {"errors": {"unit": "boom"}}, {"totals": {"errors": 3}},
+            {"result": {"isError": True,
+                        "structuredContent": {"exit_code": 0}}},
+        ]
+        for value in failed:
+            self.assertTrue(mcp_shortcuts.entry_failed(value), value)
+        # Not failures: running, has_more_output, any truncated,
+        # skipped*, dropped bytes, exists:false (even with error),
+        # stdin pending/note, partial/altered content, and every
+        # false/zero/empty form. Exempting these switches the cap
+        # off for ordinary searches (B2 ruling).
+        not_failed = [
+            {"running": True}, {"has_more_output": True},
+            {"truncated": True}, {"diff_truncated": True},
+            {"files_truncated": True}, {"command_truncated": True},
+            {"truncated_reason": "max_results"},
+            {"skipped": {"binary": 2}},
+            {"skipped_dependency_dirs": ["node_modules"]},
+            {"dropped_bytes": 12}, {"skipped_bytes": 3},
+            {"exists": False},
+            {"entries": [{"exists": False, "error": "missing"}]},
+            {"stdin_pending": True},
+            {"stdin_note": "input still queued"},
+            {"partial": True}, {"contents_skipped": True},
+            {"invalid_utf8_replaced": True},
+            {"status": 500},  # http_probe data, not a tool error
+            {"running": False, "exit_code": 0, "available": True,
+             "ok": True, "complete": True, "error": "",
+             "errors": {}, "timed_out": False},
             {"errors": []}, {"errors": 0}, {"errors": ""},
             {"totals": {"errors": 0, "warnings": 5}},
-            {"status": 500},  # http_probe data, not a tool error
         ]
-        for value in falsey:
-            self.assertFalse(mcp_shortcuts.has_error(value), value)
-        truthy = [
-            {"command_truncated": True},
-            {"listening_tcp_truncated": True},
-            {"contents_skipped": True}, {"partial": True},
-            {"invalid_utf8_replaced": True},
-            {"errors": ["boom"]}, {"errors": "boom"},
-            {"skipped": {"binary": 1}},
-            {"stdin_note": "input still queued"},
-        ]
-        for value in truthy:
-            self.assertTrue(mcp_shortcuts.has_error(value), value)
+        for value in not_failed:
+            self.assertFalse(mcp_shortcuts.entry_failed(value), value)
 
     def test_cap_above_wire_cap_prints_everything(self):
         # B1: explicit cap > WIRE_CAP, total in (WIRE_CAP, cap]
@@ -838,8 +889,10 @@ class TestDirListing(F3Base):
             {"entries": [self.dir_entry()]})}]
         code, out, err, _ = self.run_batch(batch, "read {}\n")
         self.assertIn("entry000/", out)
+        # Batch has no --all to follow (M2): no such hint there.
         self.assertIn("[250 entries: 50 dirs, 200 files; "
-                      "first 200 shown, --all for the rest]", out)
+                      "first 200 shown]", out)
+        self.assertNotIn("--all", out)
         # --all after -- is a path, not the flag.
         sc = {"entries": [read_entry("--all", "content\n")]}
         code, out, err, fake = self.run_main(
@@ -847,6 +900,153 @@ class TestDirListing(F3Base):
         args = json.loads(fake.calls[0]["input"])
         self.assertEqual(args["paths"], ["--all"])
 
+
+class TestF3dPerEntryCut(F3Base):
+    def test_three_big_plus_fourth_stays_capped(self):
+        # PLAN section 12 table: three 169KB results plus a fourth
+        # entry. Under the rejected widening, a grep no-match, a
+        # missing file_info path, a skipped dir or a running
+        # command exempted all 507KB; per-entry cut keeps ~33KB.
+        big = ("x" * 99 + "\n") * 1690
+        base = [{"name": "read", "result": fake_result(
+            {"entries": [read_entry(f"/x/{i}", big)]})}
+            for i in range(3)]
+        fourths = [
+            ({"name": "exec_command", "result": fake_result(
+                exec_sc("", exit_code=1))}, True),
+            ({"name": "file_info", "result": fake_result(
+                {"entries": [{"path": "/x/missing",
+                              "exists": False}]})}, False),
+            ({"name": "search", "result": fake_result(search_sc(
+                skipped_dependency_dirs=["__pycache__"]))}, False),
+            ({"name": "exec_command", "result": fake_result(
+                exec_sc("part\n", running=True))}, False),
+            (None, False),
+        ]
+        for fourth, is_failed in fourths:
+            entries = base + ([fourth] if fourth else [])
+            stdin = "".join(f"{e['name']} {{}}\n" for e in entries)
+            with self.subTest(fourth=fourth and fourth["name"],
+                              failed=is_failed):
+                code, out, err, _ = self.run_batch(entries, stdin)
+                self.assertLess(len(out), 40000, len(out))
+                self.assertIn("output capped at 32768 chars", out)
+                if is_failed:
+                    self.assertIn(
+                        "[batch: 1 of 4 failed: #3 exec_command]", out)
+                    self.assertIn("#3: exec_command (ERR)", out)
+                else:
+                    self.assertNotIn("failed:", out)
+                for name in os.listdir(self.spill):
+                    os.unlink(os.path.join(self.spill, name))
+
+    def test_err_header_failure_line_and_exit_unchanged_m1(self):
+        # M1: ERR for every entry the failure helper counts, a
+        # failure line even when uncapped, and the exit code still
+        # 1 only for a batch error / isError entry.
+        entries = [
+            {"name": "exec_command", "result": fake_result(
+                exec_sc("boom\n", exit_code=7))},
+            {"name": "read", "result": fake_result({"entries": [
+                {"path": "/x/missing", "error": "no such file"}]})},
+            {"name": "git_status", "result": fake_result(
+                {"available": False, "path": "/r",
+                 "error": "not a repo"})},
+            {"name": "file_info", "result": fake_result(
+                {"entries": [{"path": "/x/missing",
+                              "exists": False}]})},
+            {"name": "exec_command",
+             "result": fake_result(exec_sc())},
+        ]
+        stdin = ("exec_command {}\nread {}\ngit_status {}\n"
+                 "file_info {}\nexec_command {}\n")
+        code, out, err, _ = self.run_batch(entries, stdin)
+        self.assertEqual(code, 0, err)
+        self.assertIn("#0: exec_command (ERR)", out)
+        self.assertIn("#1: read (ERR)", out)
+        self.assertIn("#2: git_status (ERR)", out)
+        self.assertIn("#3: file_info (ok)", out)
+        self.assertIn("#4: exec_command (ok)", out)
+        self.assertEqual(
+            out.splitlines()[-1],
+            "[batch: 3 of 5 failed: #0 exec_command, #1 read, "
+            "#2 git_status]")
+        self.assertNotIn("output capped", out)
+        # isError still exits 1, and is listed as failed.
+        entries = [{"name": "device_info", "result": fake_result(
+            {"error": "boom"}, [{"type": "text", "text": "boom"}],
+            is_error=True)}]
+        code, out, err, _ = self.run_batch(entries, "device_info\n")
+        self.assertEqual(code, 1)
+        self.assertIn("#0: device_info (ERR)", out)
+        self.assertIn("[batch: 1 of 1 failed: #0 device_info]", out)
+
+    def test_explicit_cap_covers_failed_failure_line_prints(self):
+        # An explicit --cap covers the whole text, failed entries
+        # included, but the failure line still prints (in the tail,
+        # before the pointer).
+        big = ("x" * 99 + "\n") * 300
+        entries = [
+            {"name": "read", "result": fake_result(
+                {"entries": [read_entry("/x/a", big)]})},
+            {"name": "exec_command", "result": fake_result(
+                exec_sc("failure\n", exit_code=7))},
+        ]
+        code, out, err, _ = self.run_batch(
+            entries, "read {}\nexec_command {}\n",
+            prefix=("--cap", "2000"))
+        self.assertIn("output capped at 2000 chars", out)
+        self.assertIn("[batch: 1 of 2 failed: #1 exec_command]", out)
+        lines = out.splitlines()
+        self.assertIn("output capped", lines[-1])
+        self.assertLess(len(out), 2600)
+
+    def test_share_allocations_floor_and_redistribution(self):
+        alloc = mcp_shortcuts._share_allocations
+        # At least 2000 each, even with no budget left.
+        self.assertEqual(alloc([100000] * 10, 0), [2000] * 10)
+        self.assertEqual(alloc([100000] * 10, -5000), [2000] * 10)
+        # Short entries keep their length; leftover redistributes.
+        self.assertEqual(alloc([100, 100, 100000], 32768),
+                         [100, 100, 32568])
+        self.assertEqual(alloc([5000, 5000], 32768), [5000, 5000])
+        self.assertEqual(alloc([], 32768), [])
+
+    def test_per_entry_spill_failure_prints_everything(self):
+        # Default cap + unwritable spill: never lose output (M8).
+        real = os.path.join(self.tmp.name, "real-spill")
+        os.makedirs(real)
+        os.symlink(real, self.spill)
+        big = "x" * 40000 + "\n"
+        entries = [{"name": "read", "result": fake_result(
+            {"entries": [read_entry("/x/a", big)]})}]
+        code, out, err, _ = self.run_batch(entries, "read {}\n")
+        self.assertEqual(code, 0)
+        self.assertIn(big, out)
+        self.assertIn("cap spill failed", err)
+        self.assertIn("printing full output", err)
+
+    def test_replayed_exec_key_shows_not_json_fallback(self):
+        sc = exec_sc("hi\n", replayed=True)
+        entries = [{"name": "exec_command",
+                    "result": fake_result(sc)}]
+        code, out, err, _ = self.run_batch(
+            entries, 'exec_command {"cmd":"x"}\n')
+        self.assertIn("hi\n[replayed]", out)
+        self.assertNotIn('"replayed"', out)
+        self.assertNotIn("command_bytes", out)
+
+    def test_read_invalid_utf8_note_on_stderr_m3(self):
+        # M3: vm read prints altered content only with a stderr
+        # note; stdout stays the content.
+        entry = read_entry("/x/a", "altered\n",
+                           invalid_utf8_replaced=True)
+        code, out, err, _ = self.run_main(
+            ["vm", "r", "/x/a"],
+            [fake_result({"entries": [entry]})])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out, "altered\n")
+        self.assertIn("[invalid_utf8_replaced]", err)
 
 class TestNoticeOrder(F3Base):
     def test_notice_is_last_line_with_merged_streams(self):

@@ -3,8 +3,10 @@
 
   vm [@repo[/sub]] [--cwd DIR|@repo] [global flags] <subcmd> ...
   Global flags: --cap N (output cap+spill; batch text and generic
-    tool output default to 32768 chars unless an error is present,
-    exec/git diff/batch --json only when --cap/MCP_MAX_CHARS is set;
+    tool output default to 32768 chars (failed batch entries print
+    in full, the others share the cap; failed generic output is
+    whole), exec/git diff/batch --json only when --cap/MCP_MAX_CHARS
+    is set;
     --cap 0 = no cap), --raw, --raw-ansi, -q, --timeout SEC,
     --no-stream (or MCP_STREAM=0), --allow-sleep, --probe-other,
     -h/--help.
@@ -45,8 +47,12 @@
                           structured git (aliases: g s|l|d).
   vm batch [--json] [--fail-fast]   via client.py (stdin DSL/JSON);
                           text bodies are slim per tool and capped
-                          at 32768 by default (errors exempt,
-                          --cap 0 for all); --json has no default cap.
+                          at 32768 by default (failed entries print
+                          in full, --cap 0 for all); --json has no
+                          default cap. A failed entry (exit!=0,
+                          error, ...) is marked ERR and listed at
+                          the end, but the batch exit code is 1
+                          only for a batch error / isError entry.
   Concurrent vm commands may overlap (daemon lanes); their order is
   not guaranteed. Use one batch when order matters.
   vm edit path 'old' 'new' [n] | edit path [n] with OLD/NEW stdin markers
@@ -72,9 +78,9 @@
              [--env-script PATH]]
   vm tools               list tool names
   vm <tool> [json|-]     any other remote-mcp tool; - reads JSON stdin;
-                          output capped at 32768 by default (errors
-                          exempt); add --cap 0 before the tool for
-                          full output (e.g. piping into jq)
+                          output capped at 32768 by default (failed
+                          output prints whole); add --cap 0 before
+                          the tool for full output (e.g. piping to jq)
 Relative paths resolve on the remote host (default cwd /home/muse).
 Empty stdin for write/overwrite/append is refused.
   vm read|search '{json}' still calls the remote read/search tool. MCP_RAW=1 = --raw.
@@ -178,8 +184,14 @@ SUBHELP = {
          "  of {\"name\":...,\"arguments\":{...}}. Runs via client.py batch.\n"
          "  Text bodies are slim per tool (read content, exec output,\n"
          "  search path:line:text, git as in vm git, else JSON minus\n"
-         "  nulls) and capped at 32768 chars by default unless an\n"
-         "  error is present; --cap 0 for all, --json has no default.\n"
+         "  nulls) and capped at 32768 chars by default: failed\n"
+         "  entries (exit!=0, error, available:false, rollback, ...)\n"
+         "  print in full, are marked ERR and listed at the end; the\n"
+         "  others share what is left (at least 2000 chars each, cut\n"
+         "  head/tail, spill file holds everything). --cap N covers\n"
+         "  the whole text, --cap 0 for all, --json has no default\n"
+         "  cap. Exit code is 1 only for a batch error / isError\n"
+         "  entry, not for a failed entry such as exit!=0.\n"
          "  Concurrent vm commands may overlap; order between separate\n"
          "  calls is not guaranteed -- use one batch when it matters.",
     "e": "edit path 'old' 'new' [n] | e path [n] with @@@OLD@@@/@@@NEW@@@ stdin",
@@ -1644,10 +1656,10 @@ def main(argv):
     text = "".join(parts)
     if mcp_shortcuts is not None:
         # Default 32768 cap for generic tool output only here and
-        # in batch text; a must-show line exempts it (B3/B2),
+        # in batch text; a failed result prints whole (F3d),
         # --cap 0 disables it, --raw never reaches this point.
-        exempt = (mcp_shortcuts.has_error(sc)
-                  or mcp_shortcuts.has_error(content))
+        exempt = (mcp_shortcuts.entry_failed(sc)
+                  or mcp_shortcuts.entry_failed(content))
         mcp_shortcuts.cap_text(ctx, text, use_default=not ctx.raw,
                                exempt=exempt)
     else:

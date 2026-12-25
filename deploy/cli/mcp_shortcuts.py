@@ -50,9 +50,14 @@ def sleep_warn(ctx, cmd):
 # --- --cap spill ----------------------------------------------------------
 # Explicit --cap/MCP_MAX_CHARS caps exec, git diff, batch and generic
 # tool output. Batch text and generic tool output also get a default
-# cap (F3c), unless a must-show line is present (B3/B2: the default
-# cap must never hide an error, a resume handle, or a loss
-# indicator; an explicit cap still caps, with spill).
+# cap (F3c/d): a failed result is never shortened by it -- in a
+# batch the failed entries print in full and the others share what
+# is left of the cap (per-entry cut, so each entry keeps its end,
+# where the resume/truncated/skipped lines sit); generic output
+# that failed prints whole. Widening the exemption to every
+# must-show line would switch the cap off for ordinary searches
+# (REVIEW-F3 B2 ruling), so running/truncated/skipped/dropped are
+# not failures. An explicit cap still caps everything, with spill.
 
 DEFAULT_CAP = 32768
 
@@ -271,9 +276,9 @@ def resolve_cap(ctx, use_default=False, exempt=False):
     """(cap_or_None, is_default). ctx.cap is None when neither --cap
     nor MCP_MAX_CHARS was given, 0 for an explicit no-cap, else the
     explicit cap. The default applies only where use_default is set
-    (batch text, generic tool output) and never when exempt (a
-    must-show line is present, B3/B2). An explicit cap is never
-    exempted."""
+    (batch text, generic tool output) and never when exempt (the
+    generic result failed, F3d). An explicit cap is never exempted.
+    Batch text does its own per-entry default cut (cap_batch)."""
     if ctx.cap is not None:
         return (ctx.cap or None), False
     if use_default and not exempt:
@@ -283,32 +288,13 @@ def resolve_cap(ctx, use_default=False, exempt=False):
 
 _ERROR_STATUSES = {"rolled_back", "rollback_failed",
                    "rollback_conflict", "not_attempted"}
-# Must-show booleans: true means a resume handle, queued input, or
-# an altered/partial result sits in the output (B2).
-_MUST_SHOW_TRUE = {"isError", "running", "has_more_output",
-                   "timed_out", "stdin_pending", "partial",
-                   "contents_skipped", "invalid_utf8_replaced"}
-# Must-show booleans: false means the thing asked about failed or
-# is incomplete. complete:false (diagnostics did not check every
-# file) is a loss indicator, so it exempts; a bare numeric status
-# (http_probe 500) is requested data, not a tool error, and does
-# not -- the probe result is the answer, capped like other data.
-_MUST_SHOW_FALSE = {"available", "exists", "ok", "complete"}
-# Loss counters: a positive count means bytes were dropped/skipped.
-_LOSS_COUNT_KEYS = {"dropped_bytes", "dropped_bytes_total",
-                    "skipped_bytes"}
-
-
-def _positive(item):
-    return (isinstance(item, (int, float))
-            and not isinstance(item, bool) and item > 0)
 
 
 def _has_content(item):
     """Non-empty errors/skipped shape: a positive count
-    (totals.errors, skipped.binary), a non-empty string/list, or
-    a dict with any such value (host_overview errors, search
-    skipped). All-zero/empty shapes do not exempt."""
+    (totals.errors), a non-empty string/list, or a dict with any
+    such value (host_overview errors). All-zero/empty shapes are
+    not failures."""
     if isinstance(item, bool):
         return item
     if isinstance(item, (int, float)):
@@ -322,47 +308,47 @@ def _has_content(item):
     return bool(item)
 
 
-def has_error(value):
-    """True when a result carries a must-show line the default cap
-    must not hide (B3/B2): a tool/entry error or non-empty errors,
-    ok/available/exists/complete false, a nonzero exit, a
-    signal/timeout/wait error, an atomic_edit rollback status, a
-    running/has-more resume handle, queued stdin, or a loss
-    indicator (truncated / *_truncated / truncated_reason,
-    dropped/skipped bytes, search skipped counts/dirs, partial or
-    altered content). False/zero/empty forms never exempt. Only
-    dict structure is scanned, never output/content text."""
+def entry_failed(value):
+    """True when a result counts as failed (PLAN F3d), so the
+    default cap must not shorten it and a batch header says ERR:
+    a batch error, isError, a nonzero exit_code, a signal,
+    timed_out, wait_error, available/complete/ok false, an error
+    inside entries[]/files[] (unless that entry has exists:false
+    -- a missing path is a normal file_info answer), a non-empty
+    errors, or an atomic_edit rollback status. Not failures:
+    running, has_more_output, any truncated, skipped*, dropped
+    bytes, exists:false; the batch bodies print those at the end
+    of an entry and the per-entry cut keeps the end. A bare
+    numeric status (http_probe 500) is requested data. Only dict
+    structure is scanned, never output/content text."""
     if isinstance(value, dict):
         for key, item in value.items():
-            if key == "error" and item:
+            if key == "error" and item \
+                    and value.get("exists") is not False:
                 return True
-            if key in ("errors", "skipped",
-                       "skipped_dependency_dirs") \
-                    and _has_content(item):
+            if key == "errors" and _has_content(item):
                 return True
-            if key in _MUST_SHOW_TRUE and item is True:
+            if key in ("isError", "timed_out") and item is True:
                 return True
-            if key in _MUST_SHOW_FALSE and item is False:
-                return True
-            if (key == "truncated" or key.endswith("_truncated")) \
-                    and item is True:
-                return True
-            if key == "truncated_reason" and item:
-                return True
-            if key in _LOSS_COUNT_KEYS and _positive(item):
+            if key in ("available", "ok", "complete") \
+                    and item is False:
                 return True
             if key == "exit_code" and isinstance(item, (int, float)) \
                     and not isinstance(item, bool) and item != 0:
                 return True
-            if key in ("signal", "wait_error", "stdin_note") and item:
+            if key in ("signal", "wait_error") and item:
                 return True
             if key == "status" and item in _ERROR_STATUSES:
                 return True
-            if has_error(item):
+            if entry_failed(item):
                 return True
     elif isinstance(value, list):
-        return any(has_error(item) for item in value)
+        return any(entry_failed(item) for item in value)
     return False
+
+
+# Older name; the predicate is the F3d failure helper above.
+has_error = entry_failed
 
 
 def strip_nulls(value):
@@ -404,6 +390,132 @@ def cap_text(ctx, text, use_default=False, exempt=False):
         sys.stdout.write(text)
         if text and not text.endswith("\n"):
             print()
+
+
+def _head_tail(text, limit):
+    """text cut to about limit chars: 25% head, an omitted-chars
+    marker, 75% tail (newline-snapped like Capper.finish, F3b), so
+    the end of an entry -- where its resume/truncated/skipped
+    lines sit -- survives the cut."""
+    if len(text) <= limit:
+        return text
+    head_n = limit // 4
+    tail_n = max(0, limit - head_n - 48)  # room for the marker
+    head = text[:head_n]
+    # Snap to a line boundary only when it keeps most of the head:
+    # a header line followed by one huge line would otherwise snap
+    # the head away to just the header.
+    cut = head.rfind("\n")
+    if cut >= head_n // 2:
+        head = head[:cut + 1]
+    tail = text[len(text) - tail_n:] if tail_n else ""
+    nl = tail.find("\n")
+    if 0 <= nl < min(len(tail) - 1, tail_n // 2):
+        tail = tail[nl + 1:]
+    omitted = len(text) - len(head) - len(tail)
+    out = head
+    if out and not out.endswith("\n"):
+        out += "\n"
+    out += f"[... {omitted} chars omitted ...]\n"
+    out += tail
+    if out and not out.endswith("\n"):
+        out += "\n"
+    return out
+
+
+def _write_spill(ctx, text):
+    """Write the full text to a fresh 0600 spill file; return its
+    path. Raises CliError/OSError when it cannot."""
+    directory = _spill_dir()
+    host = mcp_lib.HOST_LABEL[ctx.host]
+    for _ in range(10):
+        name = (f"{host}-{int(time.time())}-"
+                f"{secrets.token_hex(3)}.log")
+        path = os.path.join(directory, name)
+        try:
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                         0o600)
+        except FileExistsError:
+            continue
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(text)
+        except OSError:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+            raise
+        return path
+    die("--cap: cannot create spill file")
+
+
+def _share_allocations(lengths, budget):
+    """Equal shares of budget for entries of the given lengths:
+    entries shorter than their share keep their full length and
+    the leftover is redistributed; every entry gets at least
+    min(its length, 2000) chars, even when that exceeds budget
+    (failed entries already spent it, F3d)."""
+    floor_total = sum(min(n, 2000) for n in lengths)
+    pool = max(budget, floor_total)
+    alloc = [0] * len(lengths)
+    pending = [i for i, n in enumerate(lengths) if n > 0]
+    left = pool
+    while pending:
+        share = left // len(pending)
+        done = [i for i in pending if lengths[i] <= share]
+        if not done:
+            for i in pending:
+                alloc[i] = share
+            for i in pending[:left - share * len(pending)]:
+                alloc[i] += 1
+            break
+        for i in done:
+            alloc[i] = lengths[i]
+            left -= lengths[i]
+            pending.remove(i)
+    return alloc
+
+
+def cap_batch(ctx, segments, failed, failure_line=""):
+    """Print batch text segments (header + body, each ending in a
+    newline) under the cap rules of F3c/d. An explicit --cap (or
+    --cap 0, or --raw) covers the whole text as before, failure
+    line included at the end. Under the default cap, a batch over
+    the limit prints failed entries in full; the others share
+    what is left equally, at least 2000 chars each, cut head/tail.
+    The spill file holds everything and its pointer is the last
+    line, after the failure line; if the spill cannot be written,
+    everything prints uncapped (M8: never lose output)."""
+    full = "".join(segments)
+    if failure_line:
+        full += failure_line + "\n"
+    if ctx.cap is not None or ctx.raw or len(full) <= DEFAULT_CAP:
+        cap_text(ctx, full, use_default=False)
+        return
+    failed_len = sum(len(seg) for seg, bad in zip(segments, failed)
+                     if bad)
+    if failure_line:
+        failed_len += len(failure_line) + 1
+    rest = [i for i, bad in enumerate(failed) if not bad]
+    alloc = _share_allocations(
+        [len(segments[i]) for i in rest], DEFAULT_CAP - failed_len)
+    display = list(segments)
+    for i, limit in zip(rest, alloc):
+        display[i] = _head_tail(segments[i], limit)
+    try:
+        spill_path = _write_spill(ctx, full)
+    except (CliError, OSError) as err:
+        print(f"[{ctx.label}] cap spill failed ({err}); "
+              "printing full output", file=sys.stderr)
+        sys.stdout.write(full)
+        return
+    sys.stdout.write("".join(display))
+    if failure_line:
+        print(failure_line)
+    print(f"[{ctx.label}] output capped at {DEFAULT_CAP} chars; "
+          f"full output ({len(full)} chars): {spill_path} "
+          "(--cap 0 for all)")
 
 
 # --- zero-cost ENOENT hints ----------------------------------------------
@@ -565,8 +677,11 @@ def dir_listing_text(entry, show_all=False, batch=False):
         summary = (f"[{total}{plus} entries: {dirs}{plus} dirs, "
                    f"{total - dirs}{plus} files")
         if cut:
-            summary += (f"; first {DIR_LIST_LIMIT} shown, "
-                        "--all for the rest")
+            # Batch has no --all to follow (REVIEW-F3 M2): name it
+            # only in the read shortcut, where it works.
+            summary += f"; first {DIR_LIST_LIMIT} shown"
+            if not batch:
+                summary += ", --all for the rest"
         if server_truncated:
             summary += "; server truncated, count is a lower bound"
         lines.append(summary + "]")
@@ -624,9 +739,11 @@ def read_entries_text(entries, start=1, line_numbers=False,
                 text_parts.append(content)
                 if content and not content.endswith("\n"):
                     text_parts.append("\n")
-            if batch and entry.get("invalid_utf8_replaced"):
+            # Inline in batch, on stderr in the shortcut (M3): the
+            # content was altered, say so either way.
+            if entry.get("invalid_utf8_replaced"):
                 note("[invalid_utf8_replaced]\n")
-            if batch and entry.get("note"):
+            if entry.get("note"):
                 note(f"[{entry['note']}]\n")
         elif isinstance(entry.get("entries"), list):
             listing, cut = dir_listing_text(entry, show_all, batch)
@@ -877,13 +994,17 @@ def search_text(sc, root=None, files_only=False, count_only=False,
             lines.append("[no matches]")
     if batch:
         skipped = sc.get("skipped") or {}
+        dep_dirs = sc.get("skipped_dependency_dirs")
         if isinstance(skipped, dict):
-            shown = [f"{k}={v}" for k, v in skipped.items() if v]
+            # Skipped directories print once, as the list below,
+            # not also as a dependency_dirs count.
+            shown = [f"{k}={v}" for k, v in skipped.items()
+                     if v and not (k == "dependency_dirs" and dep_dirs)]
             if shown:
                 lines.append(f"[skipped {' '.join(shown)}]")
-        if sc.get("skipped_dependency_dirs"):
+        if dep_dirs:
             lines.append("[skipped_dependency_dirs: "
-                         + ", ".join(sc["skipped_dependency_dirs"]) + "]")
+                         + ", ".join(dep_dirs) + "]")
     if sc.get("truncated"):
         reason = sc.get("truncated_reason")
         note(f"[truncated: {reason}]" if batch and reason
@@ -1152,7 +1273,8 @@ _EXEC_KEYS = {
     "dropped_bytes_total", "timed_out", "stdin_pending", "exit_code",
     "signal", "wait_error", "finished_at", "output", "output_bytes",
     "offset", "next_offset", "skipped_bytes", "dropped_bytes",
-    "truncated", "has_more_output", "stdin_note", "request_id"}
+    "truncated", "has_more_output", "stdin_note", "request_id",
+    "replayed"}
 
 
 def exec_text(sc, host="vm"):
@@ -1167,6 +1289,8 @@ def exec_text(sc, host="vm"):
     parts = [output]
     if output and not output.endswith("\n"):
         parts.append("\n")
+    if sc.get("replayed"):
+        parts.append("[replayed]\n")
     exit_code = sc.get("exit_code")
     if exit_code:
         parts.append(f"[exit {exit_code}]\n")
@@ -1480,20 +1604,29 @@ def do_batch(ctx, rest, batch_fn):
     any_error = any(is_err for _body, is_err in bodies)
     if as_json:
         # --json never gets the default cap (F3c); an explicit
-        # --cap/MCP_MAX_CHARS still applies.
+        # --cap/MCP_MAX_CHARS still applies. No failure line: the
+        # output stays parseable JSON.
         cap_text(ctx, json.dumps(results, ensure_ascii=False) + "\n")
         return 1 if any_error else 0
-    lines = []
-    for idx, (item, (body, is_err)) in enumerate(zip(calls, bodies)):
-        lines.append(f"=== [{ctx.label}] #{idx}: {item['name']} "
-                     f"({'ERR' if is_err else 'ok'}) ===")
+    # M1: the header says ERR for every entry the failure helper
+    # counts (exit!=0, per-entry error, available:false, rollback,
+    # ...), not only transport errors. The exit code rule is
+    # unchanged: 1 only for a batch error / isError entry.
+    failed = [is_err or entry_failed(entry)
+              for (_body, is_err), entry in zip(bodies, results)]
+    segments = []
+    for idx, (item, (body, _is_err)) in enumerate(zip(calls, bodies)):
+        segment = (f"=== [{ctx.label}] #{idx}: {item['name']} "
+                   f"({'ERR' if failed[idx] else 'ok'}) ===\n")
         if body:
-            lines.append(body.rstrip("\n"))
-    # B3/B2: any must-show line in the batch (error, exit!=0,
-    # rollback, running/resume, truncated/dropped/skipped, ...)
-    # exempts the whole text output from the default cap,
-    # wherever it sits.
-    exempt = any(has_error(entry) for entry in results)
-    cap_text(ctx, "\n".join(lines) + "\n",
-             use_default=not ctx.raw, exempt=exempt)
+            segment += body.rstrip("\n") + "\n"
+        segments.append(segment)
+    failure_line = ""
+    bad = [idx for idx, flag in enumerate(failed) if flag]
+    if bad:
+        failure_line = (
+            f"[batch: {len(bad)} of {len(calls)} failed: "
+            + ", ".join(f"#{idx} {calls[idx]['name']}" for idx in bad)
+            + "]")
+    cap_batch(ctx, segments, failed, failure_line)
     return 1 if any_error else 0
