@@ -36,67 +36,550 @@ type EditBlockInput struct {
 
 const maxEditBytes = 4 << 20
 
-// boundedDiff renders a single-hunk unified diff between before and after
-// using common prefix/suffix lines, capped in lines and bytes.
-func boundedDiff(path, before, after string) (string, bool) {
-	split := func(s string) []string {
-		lines := strings.SplitAfter(s, "\n")
-		if n := len(lines); n > 0 && lines[n-1] == "" {
-			lines = lines[:n-1]
-		}
-		return lines
+// boundedDiff renders a unified diff between before and after with
+// separate hunks (3 context lines; hunks merge when their contexts
+// touch or overlap), capped at 200 body lines and 16 KiB.
+//
+// A truncated diff is display-only: truncation can cut a hunk in the
+// middle, so the result is not an applyable patch. Callers report the
+// truncated flag beside it (diff_truncated) and must not present a
+// truncated diff as a patch. An untruncated diff is a valid unified
+// diff for path (see diffHeaderPath for the quoting decision).
+//
+// Work is bounded before and during the line diff, not just by the
+// output caps: inputs over diffMaxSplitLines lines per side take the
+// streaming single-hunk path (boundedDiffLarge, O(input bytes) time,
+// O(output cap) extra memory); the Myers middle is refused up front
+// when it exceeds the line/product/byte bounds below, the edit count
+// is capped, snake comparisons are counted against a work cap, and
+// the backtrack trace stores at most O(diffMaxEdits^2) int32 values.
+// Every refusal falls back to the old single-hunk shape (all middle
+// lines deleted, then all inserted), which the output caps then cut.
+const (
+	diffContextLines   = 3
+	diffMaxBodyLines   = 200
+	diffMaxBytes       = 16 << 10
+	diffMaxSplitLines  = 20000
+	diffMaxMiddleLines = 4000
+	diffMaxMiddleBytes = 16 << 20
+	diffMaxMiddleProd  = 16000000
+	diffMaxEdits       = 1000
+	diffMaxMyersWork   = 4000000
+)
+
+// diffOp is one line of a diff: ' ' context, '-' deleted, '+'
+// inserted. oldIdx/newIdx are the 0-based line indices on each side;
+// for an insertion oldIdx is the old line count before the insertion
+// point, and for a deletion newIdx is the new line count before it,
+// so a hunk header can be read off its first op.
+type diffOp struct {
+	kind           byte
+	oldIdx, newIdx int
+}
+
+// diffEmitter applies the body-line and byte caps shared by the
+// multi-hunk and large-input renderers.
+type diffEmitter struct {
+	b         strings.Builder
+	lines     int
+	truncated bool
+}
+
+func (e *diffEmitter) emit(prefix, line string) {
+	if e.truncated {
+		return
 	}
-	bl := split(before)
-	al := split(after)
+	if e.lines >= diffMaxBodyLines {
+		e.truncated = true
+		return
+	}
+	suffix := ""
+	if !strings.HasSuffix(line, "\n") {
+		suffix = "\n\\ No newline at end of file\n"
+	}
+	if e.b.Len()+len(prefix)+len(line)+len(suffix) > diffMaxBytes {
+		// One line can exceed the whole cap (a minified file); emit
+		// a partial line up to the cap instead of blowing through
+		// it, and mark the diff truncated (display-only).
+		if room := diffMaxBytes - e.b.Len(); room > len(prefix) {
+			e.b.WriteString(prefix)
+			e.b.WriteString(line[:room-len(prefix)])
+			e.lines++
+		}
+		e.truncated = true
+		return
+	}
+	e.b.WriteString(prefix)
+	e.b.WriteString(line)
+	e.b.WriteString(suffix)
+	e.lines++
+}
+
+func (e *diffEmitter) finish() (string, bool) {
+	if e.truncated {
+		if s := e.b.String(); s != "" && !strings.HasSuffix(s, "\n") {
+			e.b.WriteString("\n")
+		}
+		e.b.WriteString("... diff truncated ...\n")
+	}
+	return e.b.String(), e.truncated
+}
+
+// diffHeaderPath renders one ---/+++ header name. Decision (F2/B5):
+// spaces and ordinary printable ASCII stay unquoted, which git apply
+// accepts; a path containing a control character, DEL, a quote, a
+// backslash or any non-ASCII byte is C-quoted the way git quotes it
+// ("a/caf\303\251.txt", "a/new\nline.txt"), so a newline in a file
+// name cannot inject fake header lines and git apply still decodes
+// the exact name. Both shapes are covered by git-apply tests.
+func diffHeaderPath(prefix, path string) string {
+	needsQuote := false
+	for i := 0; i < len(path); i++ {
+		if c := path[i]; c < 0x20 || c >= 0x7f || c == '"' || c == '\\' {
+			needsQuote = true
+			break
+		}
+	}
+	if !needsQuote {
+		return prefix + path
+	}
+	var b strings.Builder
+	b.WriteByte('"')
+	b.WriteString(prefix)
+	for i := 0; i < len(path); i++ {
+		switch c := path[i]; c {
+		case '"':
+			b.WriteString(`\"`)
+		case '\\':
+			b.WriteString(`\\`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\t':
+			b.WriteString(`\t`)
+		case '\r':
+			b.WriteString(`\r`)
+		default:
+			if c < 0x20 || c >= 0x7f {
+				fmt.Fprintf(&b, `\%03o`, c)
+			} else {
+				b.WriteByte(c)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+func countDiffLines(s string) int {
+	if s == "" {
+		return 0
+	}
+	n := strings.Count(s, "\n")
+	if !strings.HasSuffix(s, "\n") {
+		n++
+	}
+	return n
+}
+
+func splitDiffLines(s string) []string {
+	lines := strings.SplitAfter(s, "\n")
+	if n := len(lines); n > 0 && lines[n-1] == "" {
+		lines = lines[:n-1]
+	}
+	return lines
+}
+
+func boundedDiff(path, before, after string) (string, bool) {
+	if before == after {
+		return "", false
+	}
+	// Bound the split itself: a 32 MiB rename target of tiny lines
+	// would otherwise allocate a slice per line on both sides before
+	// any middle bound could trip.
+	if countDiffLines(before) > diffMaxSplitLines ||
+		countDiffLines(after) > diffMaxSplitLines {
+		return boundedDiffLarge(path, before, after)
+	}
+	bl := splitDiffLines(before)
+	al := splitDiffLines(after)
 	pre := 0
 	for pre < len(bl) && pre < len(al) && bl[pre] == al[pre] {
 		pre++
 	}
 	suf := 0
-	for suf < len(bl)-pre && suf < len(al)-pre && bl[len(bl)-1-suf] == al[len(al)-1-suf] {
+	for suf < len(bl)-pre && suf < len(al)-pre &&
+		bl[len(bl)-1-suf] == al[len(al)-1-suf] {
 		suf++
 	}
-	const ctxLines = 3
-	start := pre - ctxLines
-	if start < 0 {
-		start = 0
+	ops := make([]diffOp, 0, len(bl)+len(al))
+	for i := 0; i < pre; i++ {
+		ops = append(ops, diffOp{' ', i, i})
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "--- a/%s\n+++ b/%s\n@@ -%d,%d +%d,%d @@\n",
-		path, path, start+1, len(bl)-suf-start, start+1, len(al)-suf-start)
-	truncated := false
-	lines := 0
-	emit := func(prefix, line string) {
-		if truncated {
+	midA := bl[pre : len(bl)-suf]
+	midB := al[pre : len(al)-suf]
+	if midOps, ok := myersDiffOps(midA, midB); ok {
+		for _, op := range midOps {
+			op.oldIdx += pre
+			op.newIdx += pre
+			ops = append(ops, op)
+		}
+	} else {
+		// Fallback: the pre-F2 single hunk over the whole middle.
+		for i := range midA {
+			ops = append(ops, diffOp{'-', pre + i, pre})
+		}
+		for j := range midB {
+			ops = append(ops, diffOp{'+', pre + len(midA), pre + j})
+		}
+	}
+	for i := 0; i < suf; i++ {
+		ops = append(ops, diffOp{' ', len(bl) - suf + i, len(al) - suf + i})
+	}
+	return renderDiffOps(path, bl, al, ops)
+}
+
+// myersDiffOps diffs the middle lines a and b. ok=false means a bound
+// tripped and the caller must fall back; it never returns a partial
+// or approximate edit script.
+func myersDiffOps(a, b []string) ([]diffOp, bool) {
+	return myersDiffOpsBounded(a, b, diffMaxMyersWork)
+}
+
+func myersDiffOpsBounded(a, b []string, workCap int) ([]diffOp, bool) {
+	n, m := len(a), len(b)
+	// Input bound first (B5): discovering >diffMaxEdits edits must
+	// not itself be unbounded work on a huge middle.
+	if n > diffMaxMiddleLines || m > diffMaxMiddleLines ||
+		int64(n)*int64(m) > diffMaxMiddleProd {
+		return nil, false
+	}
+	if n == 0 {
+		ops := make([]diffOp, 0, m)
+		for j := range b {
+			ops = append(ops, diffOp{'+', 0, j})
+		}
+		return ops, true
+	}
+	if m == 0 {
+		ops := make([]diffOp, 0, n)
+		for i := range a {
+			ops = append(ops, diffOp{'-', i, 0})
+		}
+		return ops, true
+	}
+	if d := n - m; d > diffMaxEdits || d < -diffMaxEdits {
+		return nil, false
+	}
+	middleBytes := 0
+	for _, line := range a {
+		middleBytes += len(line)
+	}
+	for _, line := range b {
+		middleBytes += len(line)
+	}
+	if middleBytes > diffMaxMiddleBytes {
+		return nil, false
+	}
+	// Compare line identities, not bytes: hashing each middle line
+	// once makes every snake comparison O(1) even for very long
+	// lines, so the work counter below bounds real work.
+	ids := make(map[string]int32, n+m)
+	encode := func(lines []string) []int32 {
+		out := make([]int32, len(lines))
+		for i, line := range lines {
+			id, ok := ids[line]
+			if !ok {
+				id = int32(len(ids))
+				ids[line] = id
+			}
+			out[i] = id
+		}
+		return out
+	}
+	aIDs, bIDs := encode(a), encode(b)
+
+	maxD := diffMaxEdits
+	if n+m < maxD {
+		maxD = n + m
+	}
+	offset := maxD
+	v := make([]int, 2*maxD+1)
+	v[offset+1] = 0
+	// trace[d] is the compact V from before iteration d (k from
+	// -(d-1) to d-1), for backtracking. Total storage is
+	// O(maxD^2) int32 values, capped by diffMaxEdits.
+	trace := make([][]int32, 0, maxD+1)
+	work := 0
+	foundD := -1
+	for d := 0; d <= maxD && foundD < 0; d++ {
+		if d == 0 {
+			trace = append(trace, nil)
+		} else {
+			seg := make([]int32, 2*d-1)
+			for i := range seg {
+				seg[i] = int32(v[offset-(d-1)+i])
+			}
+			trace = append(trace, seg)
+		}
+		for k := -d; k <= d; k += 2 {
+			work++
+			if work > workCap {
+				return nil, false
+			}
+			var x int
+			if k == -d || (k != d && v[offset+k-1] < v[offset+k+1]) {
+				x = v[offset+k+1]
+			} else {
+				x = v[offset+k-1] + 1
+			}
+			y := x - k
+			for x < n && y < m && aIDs[x] == bIDs[y] {
+				x++
+				y++
+				work++
+				if work > workCap {
+					return nil, false
+				}
+			}
+			v[offset+k] = x
+			if x >= n && y >= m {
+				foundD = d
+				break
+			}
+		}
+	}
+	if foundD < 0 {
+		// More than diffMaxEdits edits: fall back.
+		return nil, false
+	}
+	rev := make([]diffOp, 0, n+m)
+	x, y := n, m
+	for d := foundD; d > 0; d-- {
+		seg := trace[d]
+		at := func(k int) int { return int(seg[k+(d-1)]) }
+		k := x - y
+		var prevK int
+		if k == -d || (k != d && at(k-1) < at(k+1)) {
+			prevK = k + 1
+		} else {
+			prevK = k - 1
+		}
+		prevX := at(prevK)
+		prevY := prevX - prevK
+		for x > prevX && y > prevY {
+			rev = append(rev, diffOp{' ', x - 1, y - 1})
+			x--
+			y--
+		}
+		if x == prevX {
+			rev = append(rev, diffOp{'+', x, y - 1})
+			y--
+		} else {
+			rev = append(rev, diffOp{'-', x - 1, y})
+			x--
+		}
+	}
+	for x > 0 && y > 0 {
+		rev = append(rev, diffOp{' ', x - 1, y - 1})
+		x--
+		y--
+	}
+	if x != 0 || y != 0 {
+		return nil, false
+	}
+	ops := make([]diffOp, len(rev))
+	for i, op := range rev {
+		ops[len(rev)-1-i] = op
+	}
+	return ops, true
+}
+
+// diffHunkStart is the @@ start field: a zero-count side is named by
+// the line before the hunk (so an empty side at the top is -0,0),
+// any other side by its 1-based first line.
+func diffHunkStart(pos, count int) int {
+	if count == 0 {
+		return pos
+	}
+	return pos + 1
+}
+
+func renderDiffOps(path string, bl, al []string, ops []diffOp) (string, bool) {
+	type span struct{ start, end int }
+	var spans []span
+	first, prev := -1, -1
+	flush := func() {
+		if first < 0 {
 			return
 		}
-		if lines >= 200 || b.Len() > 16<<10 {
-			truncated = true
-			return
+		start := first - diffContextLines
+		if start < 0 {
+			start = 0
 		}
-		b.WriteString(prefix)
-		b.WriteString(line)
-		if !strings.HasSuffix(line, "\n") {
-			b.WriteString("\n\\ No newline at end of file\n")
+		end := prev + diffContextLines + 1
+		if end > len(ops) {
+			end = len(ops)
 		}
-		lines++
+		spans = append(spans, span{start, end})
 	}
-	for i := start; i < pre; i++ {
-		emit(" ", bl[i])
+	for i, op := range ops {
+		if op.kind == ' ' {
+			continue
+		}
+		if first < 0 {
+			first, prev = i, i
+			continue
+		}
+		// Merge when the context windows touch or overlap: a gap of
+		// at most 2*context equal lines leaves no omitted line.
+		if i-prev-1 > 2*diffContextLines {
+			flush()
+			first = i
+		}
+		prev = i
 	}
-	for i := pre; i < len(bl)-suf; i++ {
-		emit("-", bl[i])
+	flush()
+	if len(spans) == 0 {
+		return "", false
 	}
-	for i := pre; i < len(al)-suf; i++ {
-		emit("+", al[i])
+	var e diffEmitter
+	e.b.WriteString("--- " + diffHeaderPath("a/", path) + "\n")
+	e.b.WriteString("+++ " + diffHeaderPath("b/", path) + "\n")
+	for _, sp := range spans {
+		if e.truncated {
+			break
+		}
+		oldCount, newCount := 0, 0
+		for _, op := range ops[sp.start:sp.end] {
+			if op.kind != '+' {
+				oldCount++
+			}
+			if op.kind != '-' {
+				newCount++
+			}
+		}
+		fmt.Fprintf(&e.b, "@@ -%d,%d +%d,%d @@\n",
+			diffHunkStart(ops[sp.start].oldIdx, oldCount), oldCount,
+			diffHunkStart(ops[sp.start].newIdx, newCount), newCount)
+		for _, op := range ops[sp.start:sp.end] {
+			if e.truncated {
+				break
+			}
+			switch op.kind {
+			case ' ':
+				e.emit(" ", bl[op.oldIdx])
+			case '-':
+				e.emit("-", bl[op.oldIdx])
+			case '+':
+				e.emit("+", al[op.newIdx])
+			}
+		}
 	}
-	for i := len(bl) - suf; i < len(bl) && i < len(bl)-suf+ctxLines; i++ {
-		emit(" ", bl[i])
+	return e.finish()
+}
+
+func nextDiffLine(s string, pos int) (string, int, bool) {
+	if pos >= len(s) {
+		return "", pos, false
 	}
-	if truncated {
-		b.WriteString("... diff truncated ...\n")
+	if i := strings.IndexByte(s[pos:], '\n'); i >= 0 {
+		return s[pos : pos+i+1], pos + i + 1, true
 	}
-	return b.String(), truncated
+	return s[pos:], len(s), true
+}
+
+// prevDiffLine returns the line ending at end, not crossing bound,
+// and its start offset.
+func prevDiffLine(s string, bound, end int) (string, int, bool) {
+	if end <= bound {
+		return "", end, false
+	}
+	searchEnd := end
+	if s[end-1] == '\n' {
+		searchEnd = end - 1
+	}
+	start := bound
+	if i := strings.LastIndexByte(s[bound:searchEnd], '\n'); i >= 0 {
+		start = bound + i + 1
+	}
+	return s[start:end], start, true
+}
+
+// boundedDiffLarge is the single-hunk path for inputs too many lines
+// to split. It trims common prefix/suffix lines by scanning (no
+// per-line allocation), then emits context plus the capped middle.
+// Header counts cover the whole middle even when emission truncates.
+func boundedDiffLarge(path, before, after string) (string, bool) {
+	bp, ap, pre := 0, 0, 0
+	for {
+		bl, bn, bok := nextDiffLine(before, bp)
+		al, an, aok := nextDiffLine(after, ap)
+		if !bok || !aok || bl != al {
+			break
+		}
+		bp, ap, pre = bn, an, pre+1
+	}
+	bEnd, aEnd := len(before), len(after)
+	for {
+		bl, bs, bok := prevDiffLine(before, bp, bEnd)
+		al, as, aok := prevDiffLine(after, ap, aEnd)
+		if !bok || !aok || bl != al {
+			break
+		}
+		bEnd, aEnd = bs, as
+	}
+	var ctxBefore []string
+	for end := bp; len(ctxBefore) < diffContextLines; {
+		line, start, ok := prevDiffLine(before, 0, end)
+		if !ok {
+			break
+		}
+		ctxBefore = append([]string{line}, ctxBefore...)
+		end = start
+	}
+	var ctxAfter []string
+	for pos := bEnd; len(ctxAfter) < diffContextLines; {
+		line, next, ok := nextDiffLine(before, pos)
+		if !ok {
+			break
+		}
+		ctxAfter = append(ctxAfter, line)
+		pos = next
+	}
+	midBefore := before[bp:bEnd]
+	midAfter := after[ap:aEnd]
+	oldCount := len(ctxBefore) + countDiffLines(midBefore) + len(ctxAfter)
+	newCount := len(ctxBefore) + countDiffLines(midAfter) + len(ctxAfter)
+	pos := pre - len(ctxBefore)
+	var e diffEmitter
+	e.b.WriteString("--- " + diffHeaderPath("a/", path) + "\n")
+	e.b.WriteString("+++ " + diffHeaderPath("b/", path) + "\n")
+	fmt.Fprintf(&e.b, "@@ -%d,%d +%d,%d @@\n",
+		diffHunkStart(pos, oldCount), oldCount,
+		diffHunkStart(pos, newCount), newCount)
+	for _, line := range ctxBefore {
+		e.emit(" ", line)
+	}
+	for p := 0; !e.truncated; {
+		line, next, ok := nextDiffLine(midBefore, p)
+		if !ok {
+			break
+		}
+		e.emit("-", line)
+		p = next
+	}
+	for p := 0; !e.truncated; {
+		line, next, ok := nextDiffLine(midAfter, p)
+		if !ok {
+			break
+		}
+		e.emit("+", line)
+		p = next
+	}
+	for _, line := range ctxAfter {
+		e.emit(" ", line)
+	}
+	return e.finish()
 }
 
 func (r *Runtime) editBlock(in EditBlockInput) (protocol.Result, error) {
@@ -360,6 +843,7 @@ type GitStatusInput struct {
 type GitDiffInput struct {
 	Path     string `json:"path,omitempty"`
 	Cwd      string `json:"cwd,omitempty"`
+	Ref      string `json:"ref,omitempty"`
 	Staged   bool   `json:"staged,omitempty"`
 	File     string `json:"file,omitempty"`
 	MaxBytes int    `json:"max_bytes,omitempty"`
@@ -511,9 +995,80 @@ func validateGitFile(file string) error {
 	return nil
 }
 
+// parseGitDiffRef validates a git_diff ref: a single REF, or a range
+// A..B / A...B. Splitting happens before validateGitRef, which
+// rejects ".." and ":" in any single side, so ":/text", "HEAD:path"
+// and nested ranges ("a..b..c") are refused. Both sides of a range
+// are required: "A.." (git's A..HEAD shorthand) is refused rather
+// than guessed. Pathspec-looking sides (".", "./x", "/x", a leading
+// or trailing dot, "//", "/.") are refused; reflog and ancestry
+// syntax (HEAD@{1}, HEAD~2, HEAD^) passes through to git, which
+// reports an unresolvable ref as available=false like any other git
+// failure (the pre-F2 conflation, kept deliberately). Every error
+// starts with "invalid git ref " for the audit error class.
+func parseGitDiffRef(ref string) (isRange bool, err error) {
+	if ref == "" {
+		return false, nil
+	}
+	sides := []string{ref}
+	if strings.Contains(ref, "...") {
+		sides, isRange = strings.Split(ref, "..."), true
+	} else if strings.Contains(ref, "..") {
+		sides, isRange = strings.Split(ref, ".."), true
+	}
+	if len(sides) > 2 {
+		return false, fmt.Errorf("invalid git ref %q", ref)
+	}
+	for _, side := range sides {
+		if validateGitRef(side) != nil ||
+			strings.HasPrefix(side, ".") || strings.HasPrefix(side, "/") ||
+			strings.HasSuffix(side, ".") || strings.HasSuffix(side, "/") ||
+			strings.Contains(side, "//") || strings.Contains(side, "/.") {
+			return false, fmt.Errorf("invalid git ref %q", ref)
+		}
+	}
+	return isRange, nil
+}
+
+// gitDiffArgs pins the argv shape: the ref (if any) sits before a
+// "--" that is always present, so a ref can never be read as a path
+// and the optional file filter is always a pathspec.
+func gitDiffArgs(staged bool, ref, file string, stat bool) []string {
+	args := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv"}
+	if staged {
+		args = append(args, "--cached")
+	}
+	if stat {
+		args = append(args, "--stat")
+	}
+	if ref != "" {
+		args = append(args, ref)
+	}
+	args = append(args, "--")
+	if file != "" {
+		args = append(args, file)
+	}
+	return args
+}
+
 func (r *Runtime) gitDiff(ctx context.Context, in GitDiffInput) (protocol.Result, error) {
 	if err := validateGitFile(in.File); err != nil {
 		return protocol.Result{}, err
+	}
+	// Semantics (F2/M4): no ref diffs the worktree (or, staged, the
+	// index against HEAD). A single ref diffs that ref against the
+	// worktree, or against the index when staged (--cached REF is
+	// legitimate and allowed). A range diffs the two endpoints
+	// (A...B from their merge base) and cannot combine with staged,
+	// because there is no index side left to compare.
+	isRange, err := parseGitDiffRef(in.Ref)
+	if err != nil {
+		return protocol.Result{}, err
+	}
+	if in.Staged && isRange {
+		return protocol.Result{}, fmt.Errorf(
+			"invalid git ref %q: staged cannot be combined with a range; use staged with a single ref, or drop staged for a range",
+			in.Ref)
 	}
 	maxBytes := in.MaxBytes
 	if maxBytes == 0 {
@@ -526,30 +1081,22 @@ func (r *Runtime) gitDiff(ctx context.Context, in GitDiffInput) (protocol.Result
 	if err != nil {
 		return protocol.Result{}, err
 	}
-	base := []string{"diff", "--no-color", "--no-ext-diff", "--no-textconv"}
-	if in.Staged {
-		base = append(base, "--cached")
-	}
-	statArgs := append(append([]string{}, base...), "--stat")
-	diffArgs := append([]string{}, base...)
-	if in.File != "" {
-		statArgs = append(statArgs, "--", in.File)
-		diffArgs = append(diffArgs, "--", in.File)
-	}
-	stat, stderr, err := runGit(ctx, dir, statArgs...)
-	if err != nil {
+	unavailable := func(stderr string, err error) (protocol.Result, error) {
 		return protocol.JSONResult(map[string]any{
-			"available": false, "path": dir,
+			"available": false, "path": dir, "ref": in.Ref, "staged": in.Staged,
 			"error": truncate(firstNonEmpty(stderr, err.Error()), 500),
 		}), nil
 	}
-	diff, _, err := runGit(ctx, dir, diffArgs...)
+	stat, stderr, err := runGit(ctx, dir, gitDiffArgs(in.Staged, in.Ref, in.File, true)...)
 	if err != nil {
-		return protocol.JSONResult(map[string]any{
-			"available": false, "path": dir, "error": truncate(err.Error(), 500),
-		}), nil
+		return unavailable(stderr, err)
 	}
-	truncated := false
+	diff, stderr, capped, err := runGitCap(ctx, dir, maxBytes+65536,
+		gitDiffArgs(in.Staged, in.Ref, in.File, false)...)
+	if err != nil {
+		return unavailable(stderr, err)
+	}
+	truncated := capped
 	if len(diff) > maxBytes {
 		diff = diff[:maxBytes]
 		if i := strings.LastIndex(diff, "\n"); i > 0 {
@@ -558,7 +1105,7 @@ func (r *Runtime) gitDiff(ctx context.Context, in GitDiffInput) (protocol.Result
 		truncated = true
 	}
 	return protocol.JSONResult(map[string]any{
-		"available": true, "path": dir, "staged": in.Staged,
+		"available": true, "path": dir, "ref": in.Ref, "staged": in.Staged,
 		"stat": truncate(strings.TrimSpace(stat), 4096),
 		"diff": diff, "diff_truncated": truncated,
 	}), nil
