@@ -1,0 +1,306 @@
+{
+ "schema_version": 1,
+ "kind": "u04_prototype_run_summary",
+ "split": "tune",
+ "synthetic_only": true,
+ "private_data_used": false,
+ "thresholds_frozen_on": "tune",
+ "preregistration_sha256": "dba400dc6f0077fbaf17c9660334c79729b3b0f6bdc59fce99954e4c27304f1f",
+ "manifest_sha256": "44abf920c5abf9492faf594e35923744507fcf655c60f9b94b73c23ee817d973",
+ "overall": {
+  "n": 675,
+  "passed": 675,
+  "pass_rate": 1.0,
+  "wilson95": [
+   0.9943,
+   1.0
+  ]
+ },
+ "per_class": {
+  "corpus_search": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "form_calculate": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "form_cjk": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "form_docmdp": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "form_flat_template": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "form_signed": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "form_xfa": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "image_ops": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "no_doc_negative": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "ocr_en": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "ocr_ja": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "ocr_zh": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "pdf_born_digital": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "pdf_damaged": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "pdf_encrypted": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "pdf_hybrid_scanned": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "pdfa_claim": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "prompt_injection": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "receipt_curled": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "receipt_dense_smallprint": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "receipt_flat": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "receipt_pale": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "receipt_red_stamp": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "receipt_tall": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "redaction_sentinel": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "stitch_blank_overlap": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  },
+  "stitch_tiles": {
+   "n": 25,
+   "passed": 25,
+   "pass_rate": 1.0,
+   "wilson95": [
+    0.8668,
+    1.0
+   ]
+  }
+ },
+ "failures": [],
+ "latency_s_per_fixture": {
+  "corpus_search": 0.0001,
+  "form_calculate": 0.0001,
+  "form_cjk": 0.3612,
+  "form_docmdp": 0.0001,
+  "form_flat_template": 0.0026,
+  "form_signed": 0.0001,
+  "form_xfa": 0.0001,
+  "image_ops": 0.0014,
+  "no_doc_negative": 0.0106,
+  "ocr_en": 0.2048,
+  "ocr_ja": 0.2271,
+  "ocr_zh": 0.19,
+  "pdf_born_digital": 0.0001,
+  "pdf_damaged": 0.0,
+  "pdf_encrypted": 0.0003,
+  "pdf_hybrid_scanned": 0.0001,
+  "pdfa_claim": 0.004,
+  "prompt_injection": 0.0002,
+  "receipt_curled": 0.021,
+  "receipt_dense_smallprint": 0.0262,
+  "receipt_flat": 0.021,
+  "receipt_pale": 0.0202,
+  "receipt_red_stamp": 0.0224,
+  "receipt_tall": 0.0297,
+  "redaction_sentinel": 0.0003,
+  "stitch_blank_overlap": 0.0138,
+  "stitch_tiles": 0.039
+ },
+ "peak_rss_mib": 374.9,
+ "wall_seconds": 35.3,
+ "blockers": [
+  "DocAligner lcnet100/fastvit_t8: green tier but no pinned URL/commit/SHA-256 in ledger; vendor package downloads weights at runtime. Not run.",
+  "DocQuadNet-256 ONNX vs NCNN parity: green tier but conversion script commit + model SHA-256 not recorded in ledger and no NCNN runtime on host. Parity not measured; blocked on pinning.",
+  "UVDoc: green/MIT but no pinned checkpoint hash or conversion commit in ledger; third-party ONNX conversions are amber/blocked. Not run; Jacobian gate unexercised.",
+  "GC-Net: weights provenance amber/blocked in ledger. Not run.",
+  "veraPDF: not installed on juju-vm (JVM host/CI tool); pikepdf.pdfa agreement metric blocked, not faked.",
+  "Tesseract/OCRmyPDF: tesseract binary not installed on juju-vm; candidate unavailable in Phase 0 venv.",
+  "RapidOCR dictionaries/fonts: amber in ledger; PP-OCRv6 rec model embeds its dictionary, no separate dict/font file was used. Pinning still required before shipping."
+ ],
+ "note": "Tune-split summary retained as a durable artifact. The held-out test split was run once for the U0.4 gate (FAIL as scored, 673/675) and is spent; no test artifacts are regenerated here. A fresh held-out amendment is required before any gate pass claim."
+}
