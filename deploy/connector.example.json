@@ -4,6 +4,7 @@
   "tools": [
     "apply_patch",
     "atomic_edit",
+    "code_search",
     "copy_path",
     "create_directory",
     "device_info",

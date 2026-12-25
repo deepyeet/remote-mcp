@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/deepyeet/remote-mcp/internal/codeidx"
 	"github.com/deepyeet/remote-mcp/internal/protocol"
 )
 
@@ -44,6 +45,8 @@ type Runtime struct {
 	calls    chan struct{}
 	stop     chan struct{}
 	disabled map[string]bool
+	features Features
+	codeIdx  *codeidx.Manager
 }
 
 // SetDisabledTools removes tools from this instance server-side: they
@@ -125,6 +128,10 @@ func (r *Runtime) Close() error {
 	}
 	r.closed = true
 	close(r.stop)
+	if r.codeIdx != nil {
+		r.codeIdx.Close()
+		r.codeIdx = nil
+	}
 	ss := make([]*session, 0, len(r.sessions))
 	for _, s := range r.sessions {
 		ss = append(ss, s)
@@ -346,6 +353,12 @@ func (r *Runtime) Call(ctx context.Context, principal, name string, raw json.Raw
 			return protocol.Result{}, err
 		}
 		return r.search(ctx, in)
+	case "code_search":
+		var in CodeSearchInput
+		if err := decodeArgs(raw, &in); err != nil {
+			return protocol.Result{}, err
+		}
+		return r.codeSearch(ctx, in)
 	case "view_image":
 		var in ImageInput
 		if err := decodeArgs(raw, &in); err != nil {
@@ -659,15 +672,20 @@ func cleanANSISchema() map[string]any {
 func (r *Runtime) Tools() []protocol.Tool {
 	r.mu.Lock()
 	disabled := r.disabled
+	features := r.features
 	r.mu.Unlock()
-	if len(disabled) == 0 {
+	if len(disabled) == 0 && features.CodeIndex {
 		return Tools()
 	}
 	out := []protocol.Tool{}
 	for _, t := range Tools() {
-		if !disabled[t.Name] {
-			out = append(out, t)
+		if disabled[t.Name] {
+			continue
 		}
+		if t.Name == "code_search" && !features.CodeIndex {
+			continue
+		}
+		out = append(out, t)
 	}
 	return out
 }
@@ -685,6 +703,7 @@ func Tools() []protocol.Tool {
 		{Name: "apply_patch", Description: "Apply a *** Begin Patch / *** End Patch textual patch with Add File, Update File, Delete File, optional Move to and @@ hunks. Context must match exactly and unambiguously after the previous hunk; an @@ anchor selects the first matching line. A hunk with only + lines appends at end of file, or directly after its @@ anchor. Update edits the existing file in place, keeping its owner, mode, hard links and attributes, and restores the original bytes if a write fails; Move to renames that same file. Unchanged lines keep their line endings. Delete File removes a file or symlink without reading it. All edits are validated before writing; a filesystem failure during commit reports completed paths. The multi-file patch is not a filesystem transaction.", InputSchema: obj(map[string]any{"patch": str("Patch text, up to 1 MiB"), "cwd": str("Base for relative patch paths")}, "patch")},
 		{Name: "move_path", Description: "Rename a file, directory or symlink within one filesystem, like mv without copying: the entry keeps its inode, owner, mode and hard links, and a final symlink is renamed, not followed. Never replaces an existing destination unless overwrite=true, which replaces it atomically like rename(2); a directory can replace only an empty directory. Fails across filesystems instead of copying. Parent directories must exist.", InputSchema: obj(map[string]any{"from": str("Existing native path"), "to": str("New native path"), "cwd": str("Base for relative paths"), "overwrite": boolean("Atomically replace an existing destination")}, "from", "to")},
 		{Name: "search", Description: "Find files and search their contents without a shell; read-only. Without pattern, lists entries under path that match glob. With pattern (an RE2 regular expression, or a fixed string with literal), returns matching lines with line numbers, and with context_lines the lines around each match. Skips dot-named entries unless include_hidden; dependency and cache directories below path (node_modules, bower_components, __pycache__, Python virtual environments and CACHEDIR.TAG directories such as Rust target) unless include_dependencies, naming the ones skipped; binary files (NUL in the first 8 KiB) and files over 16 MiB, and does not follow symlinks. Results are bounded by max_results, max_bytes, 200000 visited entries and 20 seconds, and report truncation and skip counts. Uses normal OS file permissions.", ReadOnly: true, InputSchema: obj(map[string]any{"path": str("File or directory to search; default the working directory"), "cwd": str("Base for relative paths"), "pattern": str("RE2 regular expression matched against each line; omit to list files"), "literal": boolean("Treat pattern as a fixed string"), "case_insensitive": boolean("Match pattern case-insensitively"), "glob": str("Only paths matching this glob: *.go matches base names at any depth; a glob containing / matches the relative path, and ** spans directories, e.g. internal/**/*_test.go"), "exclude": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": 32, "description": "Globs to skip, e.g. node_modules or build/**; matching directories are not descended"}, "include_hidden": boolean("Include dot-named files and directories such as .github (and .git)"), "include_dependencies": boolean("Also descend dependency and cache directories that are skipped by default. Naming one as path searches it either way"), "context_lines": integer("With pattern, also return up to this many lines before and after each match as before/after arrays; default 0. Lines already returned for the previous match are not repeated, and after stops before the next match", 0, 10), "max_depth": integer("Maximum directory depth below path; default 64; 1 covers only direct entries", 1, 64), "max_results": integer("Maximum matches or entries; default 200", 1, 2000), "max_bytes": integer("Approximate result budget in bytes; default 65536", 1024, 1048576)})},
+		{Name: "code_search", Description: "Ranked multi-word code lookup inside a git repository, from an in-memory index refreshed on every call: BM25F over declarations (Go) or 40-line windows, symbol x4, path x3, body x1, test files x0.7. Query is words, not a pattern: identifiers match whole and by camelCase/snake_case parts, CJK text by character pairs. Returns repo_root, results (path, start_line, end_line, symbol, score, snippet), files_indexed, files_skipped, truncated, index_ms. Honours .gitignore; symlinks never followed; secret-named files (.env*, *.pem, *.key, *secret*, ...) and binaries skipped and counted; nothing written to disk. Outside a git repository it errors: use search for exact text or regular expressions. Read-only; opt-in per instance (code_index.enabled).", ReadOnly: true, InputSchema: obj(map[string]any{"query": str("Words to rank by, 1-512 bytes, e.g. rollback concurrent write conflict"), "path": str("File or directory inside the repository to restrict to; default the working directory"), "cwd": str("Base for relative paths"), "glob": str("Only paths matching this glob: *.go matches base names at any depth; a glob containing / matches the relative path, and ** spans directories"), "max_results": integer("Maximum hits; default 10, maximum 50", 1, 50), "max_bytes": integer("Snippet byte budget across hits; default 16384, maximum 65536", 1024, 65536)}, "query")},
 		{Name: "view_image", Description: "Return a PNG/JPEG/GIF image as MCP image content. Maximum 2 MiB file and 40 million pixels; no resizing. Uses normal OS file permissions.", ReadOnly: true, InputSchema: obj(map[string]any{"path": str("Native image path"), "cwd": str("Base for relative paths")}, "path")},
 		{Name: "host_overview", Description: "One-call structured host snapshot, read-only and bounded: hostname/OS/arch, uptime, loadavg, memory, disk usage per real mount, failed systemd user units, top 5 processes by CPU (250ms sample) and by memory, listening TCP addresses (no process attribution), thermal zones. Partial failures appear in an errors field instead of failing the call.", ReadOnly: true, InputSchema: obj(map[string]any{})},
 		{Name: "unit_status", Description: "Status of one systemd --user unit via systemctl show: LoadState, ActiveState, SubState, Result, ExecMainPID, ExecMainStatus, NRestarts, ActiveEnterTimestamp, UnitFileState. Read-only; user units only, never system units.", ReadOnly: true, InputSchema: obj(map[string]any{"name": str("User unit name, e.g. remote-mcp.service")}, "name")},

@@ -1,1 +1,1 @@
-{"allowed_callers":["node:REPLACE_WITH_MUSE_VM_MAGICDNS_NAME"],"audit_log":"/home/muse/.local/state/remote-mcp/audit.jsonl","token_sha256":"REPLACE_WITH_64_HEX_CHARS_FROM_gen-token"}
+{"allowed_callers":["node:REPLACE_WITH_MUSE_VM_MAGICDNS_NAME"],"audit_log":"/home/muse/.local/state/remote-mcp/audit.jsonl","token_sha256":"REPLACE_WITH_64_HEX_CHARS_FROM_gen-token","code_index":{"enabled":false}}

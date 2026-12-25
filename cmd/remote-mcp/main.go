@@ -197,6 +197,10 @@ func run() error {
 	if len(cfg.DisabledTools) > 0 {
 		log.Printf("disabled_tools: %v", cfg.DisabledTools)
 	}
+	runtime.SetFeatures(host.Features{CodeIndex: cfg.CodeIndex.Enabled})
+	if cfg.CodeIndex.Enabled {
+		log.Printf("code_index: enabled (code_search, in-memory)")
+	}
 
 	call := func(ctx context.Context, principal, tool string, args json.RawMessage) (protocol.Result, error) {
 		start := time.Now()

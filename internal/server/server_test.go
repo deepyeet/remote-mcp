@@ -61,6 +61,23 @@ func TestLoadConfigFailClosed(t *testing.T) {
 	if _, err := LoadConfig(writeConfig(t, 0o600, func(c map[string]any) { c["surprise"] = true })); err == nil {
 		t.Fatal("unknown field accepted")
 	}
+	// code_index: absent means disabled; enabled parses; a typo'd
+	// sub-field fails startup instead of silently staying off.
+	cfg, err := LoadConfig(writeConfig(t, 0o600, nil))
+	if err != nil || cfg.CodeIndex.Enabled {
+		t.Fatalf("absent code_index: enabled=%v err=%v", cfg.CodeIndex.Enabled, err)
+	}
+	cfg, err = LoadConfig(writeConfig(t, 0o600, func(c map[string]any) {
+		c["code_index"] = map[string]any{"enabled": true}
+	}))
+	if err != nil || !cfg.CodeIndex.Enabled {
+		t.Fatalf("code_index enabled: %v %v", cfg, err)
+	}
+	if _, err := LoadConfig(writeConfig(t, 0o600, func(c map[string]any) {
+		c["code_index"] = map[string]any{"enabeld": true}
+	})); err == nil {
+		t.Fatal("code_index typo field accepted")
+	}
 }
 
 func TestCheckToken(t *testing.T) {

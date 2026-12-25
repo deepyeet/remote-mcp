@@ -16,6 +16,10 @@
   vm search [-C N] [-i] [-F] [-g GLOB] [-x GLOB] [-H] [--deps] [-d N]
         [-n N] [-l] [-c] [--files] <pattern> [path]
                           RE2 search; exit 1 no matches, 3 truncated.
+  vm code-search <words...> [-g GLOB] [-n N]
+                          ranked code lookup in the cwd/@repo git
+                          repository (code_search; opt-in per
+                          instance); exit 1 no hits.
   vm git [status|log [N] [ref] [-f FILE]|diff [-S] [--stat] [ref]
          [-- FILE]|show <ref> [--stat]|blame <file[:a-b]>]
                           structured git (aliases: g s|l|d).
@@ -69,7 +73,8 @@ except ImportError:  # older install without T1 module beside it
 OLD_MARKS = ("@@@OLD@@@", "<<<OLD")
 NEW_MARKS = ("@@@NEW@@@", ">>>NEW")
 KNOWN = {"x", "r", "s", "e", "w", "wf", "w!", "wa", "w+", "p", "tools",
-         "img", "repos", "g", "b", "wait", "bridge", "atomic-edit"}
+         "img", "repos", "g", "b", "wait", "bridge", "atomic-edit",
+         "code-search"}
 # Full-word forms lead in docs; single letters stay as aliases. For an
 # AI caller they cost the same tokens and are far less overloaded.
 ALIASES = {"exec": "x", "read": "r", "search": "s", "git": "g",
@@ -107,6 +112,10 @@ SUBHELP = {
                    "new_string,expected_replacements?}]}]} or bare "
                    "files array; hash-guarded multi-file edit, "
                    "existing text files only",
+    "code-search": "code-search <words...> [-g GLOB] [-n N]  ranked "
+                   "multi-word lookup (code_search) in the git "
+                   "repository at the cwd/@repo; words are ranked, "
+                   "not a pattern; exit 1 no hits",
     "img": "image <remote-path> (alias img)  prints [host] /tmp/remote-mcp-*.ext "
            "(WxH, N bytes); -q prints path only",
     "repos": "repos list | repos sync [path...] | repos add <name> <path> "
@@ -493,6 +502,55 @@ def do_atomic_edit(ctx, rest):
     return 0
 
 
+def do_code_search(ctx, rest):
+    words = []
+    args = {}
+    i = 0
+    while i < len(rest):
+        tok = rest[i]
+        if tok in ("-g", "--glob", "-n"):
+            if i + 1 >= len(rest):
+                die(f"code-search: {tok} needs a value")
+            if tok == "-n":
+                try:
+                    args["max_results"] = int(rest[i + 1])
+                except ValueError:
+                    die("code-search: -n needs an integer")
+            else:
+                args["glob"] = rest[i + 1]
+            i += 2
+        elif tok == "--":
+            words.extend(rest[i + 1:])
+            break
+        elif tok.startswith("-") and tok != "-":
+            die(f"code-search: unknown flag {tok!r} "
+                "([-g GLOB] [-n N]; -- before words starting with -)")
+        else:
+            words.append(tok)
+            i += 1
+    if not words:
+        die("code-search: <words...> [-g GLOB] [-n N]")
+    args["query"] = " ".join(words)
+    sc, _ = call(ctx, "code_search", args)
+    results = sc.get("results") or []
+    if sc.get("truncated"):
+        print("code-search: index truncated (repository over the "
+              "file cap); results may be incomplete", file=sys.stderr)
+    for hit in results:
+        head = f"{hit.get('path')}:{hit.get('start_line')}-{hit.get('end_line')}"
+        if hit.get("symbol"):
+            head += f" {hit['symbol']}"
+        print(head)
+        if hit.get("snippet"):
+            print(hit["snippet"])
+        print()
+    if not results:
+        if sc.get("hint"):
+            print(f"code-search: {sc['hint']}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def do_tools(ctx):
     try:
         proc = subprocess.run([sys.executable, client_path(ctx.host),
@@ -739,6 +797,8 @@ def main(argv):
         return do_patch(ctx, rest)
     if cmd == "atomic-edit":
         return do_atomic_edit(ctx, rest)
+    if cmd == "code-search":
+        return do_code_search(ctx, rest)
     if cmd == "img":
         return do_img(ctx, rest)
     if cmd == "repos":
