@@ -2,9 +2,12 @@
 """Low-token remote-mcp CLI. `vm` is `mcp vm`; hosts: vm=juju-vm, pi=Pi.
 
   vm [@repo[/sub]] [--cwd DIR|@repo] [global flags] <subcmd> ...
-  Global flags: --cap N (opt-in output cap+spill for exec/git diff/batch), --raw,
-    --raw-ansi, -q, --timeout SEC, --no-stream (or MCP_STREAM=0), --allow-sleep,
-    --probe-other, -h/--help.
+  Global flags: --cap N (output cap+spill; batch text and generic
+    tool output default to 32768 chars unless an error is present,
+    exec/git diff/batch --json only when --cap/MCP_MAX_CHARS is set;
+    --cap 0 = no cap), --raw, --raw-ansi, -q, --timeout SEC,
+    --no-stream (or MCP_STREAM=0), --allow-sleep, --probe-other,
+    -h/--help.
     -C N is context lines for search/read only. Cwd precedence: @repo/--cwd >
     VM_CWD/PI_CWD > MCP_CWD > host default. No sticky cwd.
   Full words lead; single letters are aliases (same token count for an
@@ -18,16 +21,20 @@
   vm attach <32-hex session>|--request <32-hex id> [--from N]
                           output of a running or finished (30 min) command
                           from byte N, then its exit code.
-  vm read [-t N] [-n] [-C N] <path[:a-b|a-|-b|line]...>  content only.
-                          Exit 1 any error, 3 truncated.
+  vm read [-t N] [-n] [-C N] [--all] <path[:a-b|a-|-b|line]...>
+                          content only; a directory lists name/ for
+                          dirs, first 200 entries (--all for the
+                          rest). Exit 1 any error, 3 truncated/cut.
   vm search [-C N] [-i] [-F] [-g GLOB] [-x GLOB] [-H] [--deps] [-d N]
         [-n N] [-l] [-c] [--files] <pattern> [path]
                           RE2 search; exit 1 no matches, 3 truncated.
   vm code-search <words...> [-g GLOB] [-n N] [--lines N]
                           ranked code lookup in the cwd/@repo git
                           repository (code_search; opt-in per
-                          instance); --lines N truncates each hit
-                          body to N lines; exit 1 no hits.
+                          instance); bodies default to the 10-line
+                          window with the most query words, --lines N
+                          is the first N lines, --lines 0 all;
+                          exit 1 no hits.
   vm lsp status|diagnostics [--warnings]|definition|references|hover
          <path:line> <symbol>|symbols <path>|find <query>|
          rename <path:line> <old> <new> [--dry-run]
@@ -36,7 +43,10 @@
   vm git [status|log [N] [ref] [-f FILE]|diff [-S] [--stat] [ref]
          [-- FILE]|show <ref> [--stat]|blame <file[:a-b]>]
                           structured git (aliases: g s|l|d).
-  vm batch [--json] [--fail-fast]   via client.py (stdin DSL/JSON).
+  vm batch [--json] [--fail-fast]   via client.py (stdin DSL/JSON);
+                          text bodies are slim per tool and capped
+                          at 32768 by default (errors exempt,
+                          --cap 0 for all); --json has no default cap.
   Concurrent vm commands may overlap (daemon lanes); their order is
   not guaranteed. Use one batch when order matters.
   vm edit path 'old' 'new' [n] | edit path [n] with OLD/NEW stdin markers
@@ -61,7 +71,10 @@
   vm repos [list|sync [path...]|add <name> <path> [--env K=V]...
              [--env-script PATH]]
   vm tools               list tool names
-  vm <tool> [json|-]     any other remote-mcp tool; - reads JSON stdin
+  vm <tool> [json|-]     any other remote-mcp tool; - reads JSON stdin;
+                          output capped at 32768 by default (errors
+                          exempt); add --cap 0 before the tool for
+                          full output (e.g. piping into jq)
 Relative paths resolve on the remote host (default cwd /home/muse).
 Empty stdin for write/overwrite/append is refused.
   vm read|search '{json}' still calls the remote read/search tool. MCP_RAW=1 = --raw.
@@ -139,14 +152,17 @@ def normalize_cmd(cmd, rest):
     return ALIASES.get(cmd, cmd)
 SUBHELP = {
     "x": "exec cmd... (alias x) | x 'shell string' | x <<'EOF' script EOF\n"
-         "  --cap N caps displayed output (spill file keeps the rest);\n"
+         "  --cap N caps displayed output (spill file keeps the rest;\n"
+         "  --cap 0 = no cap, exec has no default cap);\n"
          "  output streams unless --cap, --no-stream or MCP_STREAM=0;\n"
          "  still running after 0.7s: prints its attach line;\n"
          "  if the connection drops, resume with attach <session>;\n"
          "  sleep >60s / sleep-poll loops warn on stderr, never refuse.",
-    "r": "read [-t N|--tail N] [-n|--line-numbers] [-C N] <spec...>\n"
+    "r": "read [-t N|--tail N] [-n|--line-numbers] [-C N] [--all] <spec...>\n"
          "  spec: path, path:a-b, path:a-, path:-b, path:line (-C expands);\n"
-         "  back-compat: r path a-b. Multiple ranged specs use one batch.",
+         "  back-compat: r path a-b. Multiple ranged specs use one batch.\n"
+         "  A directory lists name/ for dirs, first 200 entries, exit 3\n"
+         "  when cut; --all shows the rest (no effect on files).",
     "s": "search [-C N] [-i] [-F] [-g GLOB] [-x GLOB]... [-H] [--deps] "
          "[-d N] [-n N] [-l] [-c] [--files] <pattern> [path]",
     "attach": "attach <32-hex session> [--from N]  print a session's\n"
@@ -160,6 +176,10 @@ SUBHELP = {
     "b": "batch [--json] [--fail-fast] < stdin\n"
          "  DSL: one `tool {json}` per line (# comments), or a JSON array\n"
          "  of {\"name\":...,\"arguments\":{...}}. Runs via client.py batch.\n"
+         "  Text bodies are slim per tool (read content, exec output,\n"
+         "  search path:line:text, git as in vm git, else JSON minus\n"
+         "  nulls) and capped at 32768 chars by default unless an\n"
+         "  error is present; --cap 0 for all, --json has no default.\n"
          "  Concurrent vm commands may overlap; order between separate\n"
          "  calls is not guaranteed -- use one batch when it matters.",
     "e": "edit path 'old' 'new' [n] | e path [n] with @@@OLD@@@/@@@NEW@@@ stdin",
@@ -173,8 +193,11 @@ SUBHELP = {
     "code-search": "code-search <words...> [-g GLOB] [-n N] [--lines N]  ranked "
                    "multi-word lookup (code_search) in the git "
                    "repository at the cwd/@repo; words are ranked, "
-                   "not a pattern; --lines N truncates each hit body "
-                   "to N lines (marker shows the rest); exit 1 no hits",
+                   "not a pattern; bodies default to the 10-line "
+                   "window with the most distinct query words "
+                   "([+N lines a-b] marks the rest), --lines N is "
+                   "the first N lines, --lines 0 shows all; "
+                   "exit 1 no hits",
     "lsp": "lsp status\n"
            "  lsp diagnostics [--warnings|--info|--hint] [--lang LANG] "
            "[-n N] [paths...]\n"
@@ -729,47 +752,21 @@ def do_attach(ctx, rest):
 
 
 def render_read_entries(ctx, entries, start=1, line_numbers=False,
-                        headers=None):
-    status = 0
-    for idx, e in enumerate(entries):
-        if headers is not None:
-            print(f"== {headers[idx]}")
-        elif len(entries) > 1:
-            print(f"== {e.get('path')}")
-        if e.get("error"):
-            print(f"{e.get('path')}: {e['error']}", file=sys.stderr)
-            maybe_hint(ctx, e.get("path") or "", e["error"])
-            status = 1
-            continue
-        if "content" in e:
-            content = e["content"]
-            if line_numbers:
-                first = e.get("start_line")
-                if first is None:
-                    first = start
-                lines = content.split("\n")
-                if lines and lines[-1] == "":
-                    lines.pop()
-                for off, line in enumerate(lines):
-                    if first is None:
-                        print(line)
-                    else:
-                        print(f"{first + off}\t{line}")
-            else:
-                sys.stdout.write(content)
-                if content and not content.endswith("\n"):
-                    print()
-        elif isinstance(e.get("entries"), list):
-            for sub in e["entries"]:
-                print(sub.get("path") or sub.get("name")
-                      or json.dumps(sub, ensure_ascii=False))
-        else:
-            slim_scalars(e)
-        if e.get("truncated"):
-            print(f"[truncated size={e.get('size')}]", file=sys.stderr)
-            status = status or 3
+                        headers=None, show_all=False):
+    # Shared format with batch read (mcp_shortcuts.read_entries_text):
+    # content only, == path headers for several entries, directory
+    # listings cut at 200 unless --all. Errors/truncation go to
+    # stderr here; status is 1 on any error, else 3 on truncation
+    # or a cut listing, else 0.
+    text, status, stderr_text, errors = \
+        mcp_shortcuts.read_entries_text(
+            entries, start=start, line_numbers=line_numbers,
+            headers=headers, show_all=show_all)
+    sys.stdout.write(text)
+    sys.stderr.write(stderr_text)
+    for path, error in errors:
+        maybe_hint(ctx, path, error)
     return status
-
 
 
 def parse_count(s):
@@ -909,6 +906,24 @@ def do_atomic_edit(ctx, rest):
     return 0
 
 
+CODE_SEARCH_BODY_LINES = 10
+
+
+def _code_search_window(body, query_words):
+    """Start index of the 10-line window holding the most distinct
+    query words (case-insensitive substring, so rollback matches
+    rollbackCommitted); ties go to the earliest window."""
+    width = CODE_SEARCH_BODY_LINES
+    lowered = [line.lower() for line in body]
+    best_start, best_score = 0, -1
+    for start in range(len(body) - width + 1):
+        window = "\n".join(lowered[start:start + width])
+        score = sum(1 for word in query_words if word in window)
+        if score > best_score:
+            best_start, best_score = start, score
+    return best_start
+
+
 def do_code_search(ctx, rest):
     words = []
     args = {}
@@ -921,7 +936,8 @@ def do_code_search(ctx, rest):
                 rest[i + 1] if i + 1 < len(rest) else None)
             if value is None:
                 die("code-search: --lines needs a value")
-            lines = _int_flag("code-search --lines", value)
+            # --lines 0 shows all; --lines N is the first N lines.
+            lines = _int_flag("code-search --lines", value, minimum=0)
             i += 1 if "=" in tok else 2
         elif tok in ("-g", "--glob", "-n"):
             if i + 1 >= len(rest):
@@ -952,20 +968,48 @@ def do_code_search(ctx, rest):
     if sc.get("truncated"):
         print("code-search: index truncated (repository over the "
               "file cap); results may be incomplete", file=sys.stderr)
+    query_words = list(dict.fromkeys(
+        re.findall(r"[a-z0-9_]+", args["query"].lower())))
+    any_cut = False
     for hit in results:
         head = f"{hit.get('path')}:{hit.get('start_line')}-{hit.get('end_line')}"
         if hit.get("symbol"):
             head += f" {hit['symbol']}"
         print(head)
         if hit.get("snippet"):
-            snippet = hit["snippet"]
-            if lines is not None:
-                body = snippet.splitlines()
-                if len(body) > lines:
-                    snippet = "\n".join(body[:lines]) + (
-                        f"\n[... {len(body) - lines} more lines; "
-                        f"--lines {len(body)} to show all]")
-            print(snippet)
+            body = hit["snippet"].splitlines()
+            if lines is None:
+                # Default: the 10-line window with the most distinct
+                # query words, [+N lines a-b] where lines are left
+                # out so the omitted range can be read directly.
+                if len(body) > CODE_SEARCH_BODY_LINES:
+                    any_cut = True
+                    start = _code_search_window(body, query_words)
+                    end = start + CODE_SEARCH_BODY_LINES
+                    first = hit.get("start_line")
+
+                    def mark(count, offset):
+                        if isinstance(first, int):
+                            return (f"[+{count} lines, "
+                                    f"{first + offset}-"
+                                    f"{first + offset + count - 1}]")
+                        return f"[+{count} lines]"
+
+                    if start:
+                        print(mark(start, 0))
+                    print("\n".join(body[start:end]))
+                    if end < len(body):
+                        print(mark(len(body) - end, end))
+                else:
+                    print(hit["snippet"])
+            elif lines == 0:
+                print(hit["snippet"])
+            elif len(body) > lines:
+                print("\n".join(body[:lines]) + (
+                    f"\n[... {len(body) - lines} more lines; "
+                    f"--lines {len(body)} to show all]"))
+            else:
+                print(hit["snippet"])
         print()
     if not results:
         where = ctx.target.cwd or mcp_lib.HOST_HOME
@@ -975,6 +1019,9 @@ def do_code_search(ctx, rest):
         if sc.get("hint"):
             print(f"code-search: {sc['hint']}", file=sys.stderr)
         return 1
+    if any_cut:
+        print(f"bodies cut to {CODE_SEARCH_BODY_LINES} lines; "
+              "--lines 0 shows all")
     return 0
 
 
@@ -1459,7 +1506,7 @@ def parse_global(argv):
             if tok == "--cwd":
                 cwd_arg = val
             elif tok == "--cap":
-                opts["cap"] = _int_flag("--cap", val)
+                opts["cap"] = _int_flag("--cap", val, minimum=0)
             else:
                 opts["timeout"] = _int_flag("--timeout", val)
             i += 2
@@ -1469,7 +1516,7 @@ def parse_global(argv):
             i += 1
             continue
         if tok.startswith("--cap="):
-            opts["cap"] = _int_flag("--cap", tok[6:])
+            opts["cap"] = _int_flag("--cap", tok[6:], minimum=0)
             i += 1
             continue
         if tok in ("--raw", "--raw-ansi", "-q", "--quiet",
@@ -1492,7 +1539,8 @@ def parse_global(argv):
     cmd, rest = argv[i], argv[i + 1:]
     if opts["cap"] is None and os.environ.get("MCP_MAX_CHARS"):
         opts["cap"] = _int_flag("MCP_MAX_CHARS",
-                                os.environ["MCP_MAX_CHARS"])
+                                os.environ["MCP_MAX_CHARS"],
+                                minimum=0)
     if os.environ.get("MCP_ALLOW_SLEEP") == "1":
         opts["allow_sleep"] = True
     if os.environ.get("MCP_STREAM") == "0":
@@ -1568,18 +1616,64 @@ def main(argv):
     if not isinstance(args, dict):
         die(f"{cmd}: JSON argument must be an object")
     sc, content = call(ctx, cmd, args)
+    parts = []
     if sc:
-        print(json.dumps(sc, ensure_ascii=False))
+        parts.append(json.dumps(sc, ensure_ascii=False) + "\n")
     for item in content:
         if isinstance(item, dict) and item.get("type") == "text":
             if item.get("text") and item["text"] != "tool completed":
-                print(item["text"])
+                parts.append(item["text"] + "\n")
         else:
-            print(json.dumps(item, ensure_ascii=False))
+            parts.append(json.dumps(item, ensure_ascii=False) + "\n")
+    text = "".join(parts)
+    if mcp_shortcuts is not None:
+        # Default 32768 cap for generic tool output only here and
+        # in batch text; an error in the result exempts it (B3),
+        # --cap 0 disables it, --raw never reaches this point.
+        exempt = (mcp_shortcuts.has_error(sc)
+                  or mcp_shortcuts.has_error(content))
+        mcp_shortcuts.cap_text(ctx, text, use_default=not ctx.raw,
+                               exempt=exempt)
+    else:
+        sys.stdout.write(text)
     return 0
 
 
+class _OrderedStderr:
+    """stderr that flushes stdout before every write, so a notice
+    (truncated, capped, still running) lands after the data it
+    describes when both go to the same pipe/file (2>&1). stdout to
+    a pipe is block-buffered; stderr is not, so without this the
+    notice prints first. Thread prints go through sys.stderr too."""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def write(self, text):
+        if text:
+            try:
+                sys.stdout.flush()
+            except (BrokenPipeError, OSError):
+                pass
+        return self._stream.write(text)
+
+    def writelines(self, lines):
+        for line in lines:
+            self.write(line)
+
+    def flush(self):
+        try:
+            sys.stdout.flush()
+        except (BrokenPipeError, OSError):
+            pass
+        self._stream.flush()
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
 if __name__ == "__main__":
+    sys.stderr = _OrderedStderr(sys.stderr)
     signal.signal(signal.SIGTERM, raise_terminated)
     try:
         raise SystemExit(main(sys.argv[1:]))

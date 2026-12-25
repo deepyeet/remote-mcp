@@ -241,8 +241,9 @@ class TestCodeSearchLines(T0aBase):
         self.assertIn("line9", out)
 
     def test_lines_usage_errors(self):
+        # --lines 0 means all (F3e), so it is not a usage error.
         for argv in (["vm", "code-search", "f", "--lines"],
-                     ["vm", "code-search", "f", "--lines", "0"],
+                     ["vm", "code-search", "f", "--lines", "-1"],
                      ["vm", "code-search", "f", "--lines", "many"]):
             code, out, err, fake = self.run_main(argv)
             self.assertEqual(code, 2, argv)
