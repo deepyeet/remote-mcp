@@ -16,10 +16,11 @@ from dataclasses import dataclass, field
 HOSTS = {"vm": "custom.juju_vm_mcp", "pi": "custom.pi_muse"}
 HOST_LABEL = {"vm": "juju-vm", "pi": "pi"}
 HOST_HOME = "/home/muse"
-# Exact 20 server tools accepting cwd (internal/host/runtime.go).
+# Exact 21 server tools accepting cwd (internal/host/runtime.go).
 CWD_TOOLS = frozenset({
     "exec_command", "read", "write_file", "apply_patch", "move_path",
-    "search", "view_image", "edit_block", "read_multiple_files",
+    "search", "view_image", "edit_block", "atomic_edit",
+    "read_multiple_files",
     "tail_file", "git_status", "git_diff", "git_log", "git_show",
     "git_blame", "file_info", "directory_tree", "copy_path",
     "create_directory", "wait_for",

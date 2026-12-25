@@ -1,0 +1,137 @@
+package host
+
+// Cross-file allowlist consistency: a tool is only real when every
+// wiring point agrees — runtime Tools()/Call, client.py ALL_TOOLS,
+// connector.example.json, install_client.py count text, and the CLI
+// CWD_TOOLS set (exactly the tools whose schema accepts cwd). This
+// test is the guard the next-wave review found missing.
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func repoRoot(t *testing.T) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	// internal/host/<this file> -> repo root
+	return filepath.Dir(filepath.Dir(filepath.Dir(file)))
+}
+
+func readRepoFile(t *testing.T, rel string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(repoRoot(t), rel))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// quotedBlock extracts the double-quoted strings between start and the
+// next closing brace at column zero-ish (Python set literals here).
+func quotedBlock(t *testing.T, text, start string) map[string]bool {
+	t.Helper()
+	i := strings.Index(text, start)
+	if i < 0 {
+		t.Fatalf("marker %q not found", start)
+	}
+	rest := text[i+len(start):]
+	j := strings.Index(rest, "}")
+	if j < 0 {
+		t.Fatalf("block after %q not closed", start)
+	}
+	out := map[string]bool{}
+	for _, m := range regexp.MustCompile(`"([a-z_]+)"`).FindAllStringSubmatch(rest[:j], -1) {
+		out[m[1]] = true
+	}
+	return out
+}
+
+func setDiff(a, b map[string]bool) []string {
+	var out []string
+	for k := range a {
+		if !b[k] {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func TestToolAllowlistConsistency(t *testing.T) {
+	runtimeTools := map[string]bool{}
+	cwdTools := map[string]bool{}
+	for _, tool := range Tools() {
+		if runtimeTools[tool.Name] {
+			t.Fatalf("duplicate tool %q in Tools()", tool.Name)
+		}
+		runtimeTools[tool.Name] = true
+		props, _ := tool.InputSchema["properties"].(map[string]any)
+		if _, ok := props["cwd"]; ok {
+			cwdTools[tool.Name] = true
+		}
+	}
+	if !runtimeTools["atomic_edit"] {
+		t.Fatal("atomic_edit missing from Tools()")
+	}
+
+	clientTools := quotedBlock(t, readRepoFile(t, "deploy/client.py"), "ALL_TOOLS: set[str] = {")
+	if d := setDiff(runtimeTools, clientTools); len(d) > 0 {
+		t.Errorf("in runtime Tools() but not client.py ALL_TOOLS: %v", d)
+	}
+	if d := setDiff(clientTools, runtimeTools); len(d) > 0 {
+		t.Errorf("in client.py ALL_TOOLS but not runtime Tools(): %v", d)
+	}
+
+	var connector struct {
+		Tools []string `json:"tools"`
+	}
+	if err := json.Unmarshal([]byte(readRepoFile(t, "deploy/connector.example.json")), &connector); err != nil {
+		t.Fatal(err)
+	}
+	connectorTools := map[string]bool{}
+	for _, name := range connector.Tools {
+		if connectorTools[name] {
+			t.Errorf("duplicate %q in connector.example.json", name)
+		}
+		connectorTools[name] = true
+	}
+	if d := setDiff(runtimeTools, connectorTools); len(d) > 0 {
+		t.Errorf("in runtime Tools() but not connector.example.json: %v", d)
+	}
+	if d := setDiff(connectorTools, runtimeTools); len(d) > 0 {
+		t.Errorf("in connector.example.json but not runtime Tools(): %v", d)
+	}
+
+	cliCwd := quotedBlock(t, readRepoFile(t, "deploy/cli/mcp_lib.py"), "CWD_TOOLS = frozenset({")
+	if d := setDiff(cwdTools, cliCwd); len(d) > 0 {
+		t.Errorf("schema accepts cwd but missing from CLI CWD_TOOLS: %v", d)
+	}
+	if d := setDiff(cliCwd, cwdTools); len(d) > 0 {
+		t.Errorf("in CLI CWD_TOOLS but schema has no cwd: %v", d)
+	}
+
+	install := readRepoFile(t, "deploy/install_client.py")
+	m := regexp.MustCompile(`\(default: all (\d+)\)`).FindStringSubmatch(install)
+	if m == nil {
+		t.Fatal("install_client.py count text not found")
+	}
+	if n, _ := strconv.Atoi(m[1]); n != len(runtimeTools) {
+		t.Errorf("install_client.py says all %d, runtime has %d tools", n, len(runtimeTools))
+	}
+
+	cli := readRepoFile(t, "deploy/cli/mcp")
+	if !strings.Contains(cli, `"atomic-edit"`) || !strings.Contains(cli, "do_atomic_edit") {
+		t.Error("CLI full-word atomic-edit subcommand not wired")
+	}
+}

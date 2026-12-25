@@ -42,6 +42,7 @@ ALL_TOOLS: set[str] = {
     "docker_logs",
     "docker_stats",
     "edit_block",
+    "atomic_edit",
     "read_multiple_files",
     "tail_file",
     "git_status",

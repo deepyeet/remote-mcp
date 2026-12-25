@@ -24,6 +24,9 @@
   vm write|overwrite path [mode] <<'MCP_EOF'   write create-only / overwrite
   vm append path <<'MCP_EOF'            append (blind retry duplicates)
   vm patch [cwd] <<'MCP_EOF'            apply_patch
+  vm atomic-edit [--dry-run] <<'MCP_EOF'  atomic_edit; stdin JSON
+      {"files":[{path,expected_sha256,edits:[{old_string,new_string}]}]}
+      or a bare files array. Hash-guarded, existing text files only.
   vm image <remote-path> view_image; prints local /tmp path, never base64.
   vm wait unit|port|file|bridge ... [-t SEC] [-q]
                           wait_for in <=30s slices; exit 0 matched,
@@ -66,7 +69,7 @@ except ImportError:  # older install without T1 module beside it
 OLD_MARKS = ("@@@OLD@@@", "<<<OLD")
 NEW_MARKS = ("@@@NEW@@@", ">>>NEW")
 KNOWN = {"x", "r", "s", "e", "w", "wf", "w!", "wa", "w+", "p", "tools",
-         "img", "repos", "g", "b", "wait", "bridge"}
+         "img", "repos", "g", "b", "wait", "bridge", "atomic-edit"}
 # Full-word forms lead in docs; single letters stay as aliases. For an
 # AI caller they cost the same tokens and are far less overloaded.
 ALIASES = {"exec": "x", "read": "r", "search": "s", "git": "g",
@@ -99,6 +102,11 @@ SUBHELP = {
     "e": "edit path 'old' 'new' [n] | e path [n] with @@@OLD@@@/@@@NEW@@@ stdin",
     "w": "write path [mode] < stdin (create-only); overwrite/append likewise",
     "p": "patch [cwd] < patch (*** Begin Patch ...)",
+    "atomic-edit": "atomic-edit [--dry-run] < JSON "
+                   "{files:[{path,expected_sha256,edits:[{old_string,"
+                   "new_string,expected_replacements?}]}]} or bare "
+                   "files array; hash-guarded multi-file edit, "
+                   "existing text files only",
     "img": "image <remote-path> (alias img)  prints [host] /tmp/remote-mcp-*.ext "
            "(WxH, N bytes); -q prints path only",
     "repos": "repos list | repos sync [path...] | repos add <name> <path> "
@@ -430,6 +438,43 @@ def do_patch(ctx, rest):
     return 0
 
 
+def do_atomic_edit(ctx, rest):
+    dry_run = False
+    for tok in rest:
+        if tok == "--dry-run":
+            dry_run = True
+        else:
+            die("atomic-edit: [--dry-run] < JSON on stdin")
+    raw = sys.stdin.read()
+    if not raw.strip():
+        die("atomic-edit: empty stdin; pipe the JSON files spec")
+    try:
+        spec = json.loads(raw)
+    except ValueError:
+        die("atomic-edit: stdin is not JSON")
+    if isinstance(spec, list):
+        args = {"files": spec}
+    elif isinstance(spec, dict) and isinstance(spec.get("files"), list):
+        args = dict(spec)
+    else:
+        die('atomic-edit: stdin must be {"files":[...]} or a '
+            "bare files array")
+    if dry_run:
+        args["dry_run"] = True
+    sc, _ = call(ctx, "atomic_edit", args)
+    for f in sc.get("files", []):
+        print(f"{f.get('status')} {f.get('path')} "
+              f"sha256={f.get('sha256')} "
+              f"replacements={f.get('replacements')}")
+        if f.get("diff"):
+            sys.stdout.write(f["diff"])
+            if not f["diff"].endswith("\n"):
+                print()
+    if not sc.get("files"):
+        slim_scalars(sc)
+    return 0
+
+
 def do_tools(ctx):
     proc = subprocess.run([sys.executable, client_path(ctx.host),
                            "list-tools"], capture_output=True, text=True)
@@ -667,6 +712,8 @@ def main(argv):
         return do_write(ctx, "wa", rest)
     if cmd == "p":
         return do_patch(ctx, rest)
+    if cmd == "atomic-edit":
+        return do_atomic_edit(ctx, rest)
     if cmd == "img":
         return do_img(ctx, rest)
     if cmd == "repos":

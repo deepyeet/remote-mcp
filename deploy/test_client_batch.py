@@ -45,7 +45,7 @@ def main():
     for tool in ("host_overview", "unit_status", "unit_logs",
                  "docker_ps", "docker_logs", "docker_stats"):
         assert tool in client.ALLOWED_TOOLS, tool
-    assert len(client.ALL_TOOLS) == 36, len(client.ALL_TOOLS)
+    assert len(client.ALL_TOOLS) == 37, len(client.ALL_TOOLS)
 
     class StubClient:
         def send(self, method, params):
