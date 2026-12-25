@@ -43,20 +43,32 @@ def load_prereg() -> dict:
     return gen.load_prereg()
 
 
-def manifest_index() -> dict[str, tuple[str, str, str]]:
-    manifest = json.loads((BENCH / "fixtures" / "manifest.json").read_text())
+def manifest_index(manifest_name: str = "manifest.json") -> dict:
+    manifest = json.loads((BENCH / "fixtures" / manifest_name).read_text())
     return {fid: (fid.rsplit("/", 2)[0], fid.rsplit("/", 2)[1], sha)
             for fid, sha, _size in manifest["fixtures"]}
 
 
 def iter_fixtures(split: str, classes: list[str] | None = None):
-    """Yield (entry, data) for one split, hash-verified vs the manifest."""
-    prereg = load_prereg()
-    index = manifest_index()
+    """Yield (entry, data) for one split, hash-verified vs the manifest.
+
+    heldout_v2 (U2.0b one-shot) regenerates from the U2.0a amendment
+    preregistration and hash-checks against the heldout slim manifest,
+    with the amendment per-class n (50, 100 for zero-tolerance classes).
+    tune/test keep the v1 preregistration/manifest exactly.
+    """
+    if split == gen.HELDOUT_SPLIT:
+        prereg = gen.load_amendment()
+        index = manifest_index("heldout_v2-manifest.json")
+    else:
+        prereg = load_prereg()
+        index = manifest_index()
     for class_index, cls in enumerate(prereg["classes"]):
         if classes and cls["name"] not in classes:
             continue
-        for i in range(prereg["splits"][split]):
+        n = (gen.class_n(prereg, cls) if split == gen.HELDOUT_SPLIT
+             else prereg["splits"][split])
+        for i in range(n):
             data, entry = gen.generate_one(prereg, class_index, cls, split, i)
             fid = entry["fixture_id"]
             if index[fid][2] != entry["sha256"]:
