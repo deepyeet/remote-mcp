@@ -1036,7 +1036,8 @@ def do_lsp(ctx, rest):
         try:
             sc, _ = call(ctx, "lsp_navigate", args)
         except ToolError as err:
-            if "language server rejected" in err.text:
+            if ("language server rejected" in err.text
+                    or "symbol not found on line" in err.text):
                 raise ToolError(
                     err.text + "\nhint: check the symbol is on that "
                     "line (the definition line, not a comment or a "
