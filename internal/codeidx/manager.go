@@ -161,6 +161,17 @@ type repoIndex struct {
 	termRefs    []int32
 	freeIDs     []uint32
 	orphanTerms int
+	// peakSegments/peakRejected remember the largest the segments
+	// and rejected maps have been, so shrinkMaps can rebuild them
+	// after a peak-then-shrink instead of retaining peak bucket
+	// capacity the estimate no longer charges for.
+	peakSegments int
+	peakRejected int
+	// rejectedEst is the rejected map's share of estBytes
+	// (cloned Rel length + entry charge per file), maintained by
+	// setRejected/deleteRejected and folded into overheadEst at
+	// commit.
+	rejectedEst int64
 	// overheadEst is the snapshot+rejected share of estBytes,
 	// adjusted by delta when a snapshot commits.
 	overheadEst int64
@@ -184,8 +195,8 @@ type repoIndex struct {
 // share, slice growth waste) is charged once and kept until the
 // dictionary resets, so peak churn stays visible to eviction.
 const (
-	dictTermOverhead = 56
-	dictSlotEst      = 24
+	dictTermOverhead = 40
+	dictSlotEst      = 20
 	repoBaseEst      = 8192
 )
 
@@ -193,6 +204,14 @@ func (r *repoIndex) intern(term string) uint32 {
 	if id, ok := r.dict[term]; ok {
 		return id
 	}
+	// Clone on first retain. Tokens are substrings of chunk bodies
+	// (strings.ToLower returns already-lowercase input unchanged),
+	// so storing the substring would pin the whole body backing
+	// array for the dictionary's lifetime: a sparse-token near-1MiB
+	// file held ~900KB of heap per unique token against a
+	// len(term) estimate (REVIEW-U5 B2'). The clone's allocation is
+	// what dictTermOverhead charges for.
+	term = strings.Clone(term)
 	var id uint32
 	if n := len(r.freeIDs); n > 0 {
 		id = r.freeIDs[n-1]
@@ -283,6 +302,94 @@ func (r *repoIndex) resetDictionary() {
 	r.orphanTerms = 0
 }
 
+// compactDictionary rebuilds dict/terms/termRefs at live size and
+// remaps term ids in every resident segment, when freed ids
+// dominate. Refcounting alone bounds the live dictionary, but the
+// slices and map buckets keep peak capacity: after a peak-then-
+// shrink (200 files x 1000 terms, then 199 deleted) heap stayed
+// 2.55x the shrunk estimate, so a shrunk repo admitted neighbours
+// against heap it still held (REVIEW-U5 B2'). Compaction releases
+// that capacity and the slot estimate with it. It runs at update
+// commit, never on the warm path, and only when dead ids exceed
+// half the live dictionary, so its O(total termCount entries) scan
+// is paid for by the deletions that freed those ids. Reports
+// whether it compacted.
+func (r *repoIndex) compactDictionary() bool {
+	if len(r.freeIDs) <= 1024 || len(r.freeIDs)*2 <= len(r.dict) {
+		return false
+	}
+	r.sweepOrphans() // orphans are dead weight; do not carry them over
+	remap := make([]uint32, len(r.terms))
+	terms := make([]string, 0, len(r.dict))
+	refs := make([]int32, 0, len(r.dict))
+	dict := make(map[string]uint32, len(r.dict))
+	for oldID, term := range r.terms {
+		if term == "" {
+			continue // freed slot
+		}
+		remap[oldID] = uint32(len(terms))
+		dict[term] = remap[oldID]
+		terms = append(terms, term)
+		refs = append(refs, r.termRefs[oldID])
+	}
+	for _, seg := range r.segments {
+		for _, tf := range segTermCounts(seg) {
+			for i := range tf {
+				tf[i].id = remap[tf[i].id]
+			}
+			sort.Slice(tf, func(i, j int) bool { return tf[i].id < tf[j].id })
+		}
+	}
+	r.estBytes.Add(-int64(len(r.terms)-len(terms)) * dictSlotEst)
+	r.dict, r.terms, r.termRefs, r.freeIDs = dict, terms, refs, nil
+	return true
+}
+
+// shrinkMaps rebuilds the segments/rejected maps at live size after
+// a peak-then-shrink, for the same reason compactDictionary rebuilds
+// the dictionary: Go maps never return bucket capacity on delete.
+func (r *repoIndex) shrinkMaps() {
+	if r.peakSegments > 1024 && len(r.segments)*4 < r.peakSegments {
+		segments := make(map[string]*segment, len(r.segments))
+		for rel, seg := range r.segments {
+			segments[rel] = seg
+		}
+		r.segments = segments
+		r.peakSegments = len(segments)
+	}
+	if r.peakRejected > 1024 && len(r.rejected)*4 < r.peakRejected {
+		rejected := make(map[string]repofiles.File, len(r.rejected))
+		for rel, file := range r.rejected {
+			rejected[rel] = file
+		}
+		r.rejected = rejected
+		r.peakRejected = len(rejected)
+	}
+}
+
+// setRejected remembers file as unindexable at this identity. Rel
+// is cloned: it is a substring of the ls-files output, and a
+// rejected entry outlives the snapshot that produced it, so
+// retaining it would pin that whole listing (REVIEW-U5 B2').
+func (r *repoIndex) setRejected(file repofiles.File) {
+	file.Rel = strings.Clone(file.Rel)
+	if old, ok := r.rejected[file.Rel]; ok {
+		r.rejectedEst -= int64(len(old.Rel) + 128)
+	}
+	r.rejected[file.Rel] = file
+	r.rejectedEst += int64(len(file.Rel) + 128)
+	if len(r.rejected) > r.peakRejected {
+		r.peakRejected = len(r.rejected)
+	}
+}
+
+func (r *repoIndex) deleteRejected(rel string) {
+	if old, ok := r.rejected[rel]; ok {
+		delete(r.rejected, rel)
+		r.rejectedEst -= int64(len(old.Rel) + 128)
+	}
+}
+
 func (r *repoIndex) termFreq(tokens []string) ([]termCount, int) {
 	if len(tokens) == 0 {
 		return nil, 0
@@ -309,6 +416,9 @@ func (r *repoIndex) addSegment(seg *segment) {
 		r.removeSegment(old)
 	}
 	r.segments[seg.rel] = seg
+	if len(r.segments) > r.peakSegments {
+		r.peakSegments = len(r.segments)
+	}
 	r.totalChunks += len(seg.chunks)
 	r.bodyLenTotal += seg.bodyLenTotal
 	r.symbolLenTotal += seg.symbolLenTotal
@@ -442,7 +552,7 @@ func (m *Manager) update(ctx context.Context, repo *repoIndex) error {
 		if seg := repo.segments[rel]; seg != nil {
 			repo.removeSegment(seg)
 		}
-		delete(repo.rejected, rel)
+		repo.deleteRejected(rel)
 	}
 	built := 0
 	for _, file := range snap.Files {
@@ -467,13 +577,13 @@ func (m *Manager) update(ctx context.Context, repo *repoIndex) error {
 		switch outcome {
 		case readOK:
 			repo.addSegment(seg)
-			delete(repo.rejected, file.Rel)
+			repo.deleteRejected(file.Rel)
 			built++
 		case readRejected:
 			if old := repo.segments[file.Rel]; old != nil {
 				repo.removeSegment(old)
 			}
-			repo.rejected[file.Rel] = file
+			repo.setRejected(file)
 		case readTransient:
 			if old := repo.segments[file.Rel]; old != nil && old.file != file {
 				// The indexed bytes are no longer the file's bytes.
@@ -488,7 +598,7 @@ func (m *Manager) update(ctx context.Context, repo *repoIndex) error {
 	// Snapshot+rejected share of the estimate, by delta so warm
 	// queries do not drift. Applied before the final cap check so
 	// the check sees the full resident estimate.
-	overhead := snapshotEst(snap) + int64(len(repo.rejected))*128
+	overhead := snapshotEst(snap) + repo.rejectedEst
 	repo.estBytes.Add(overhead - repo.overheadEst)
 	repo.overheadEst = overhead
 	if repo.estBytes.Load() > m.opts.MaxRepoBytes {
@@ -509,19 +619,21 @@ func (m *Manager) update(ctx context.Context, repo *repoIndex) error {
 	repo.skipped = skipped
 	if len(repo.segments) == 0 {
 		repo.resetDictionary()
-	} else if repo.orphanTerms > 1024 && repo.orphanTerms > len(repo.dict)/4 {
+	} else if !repo.compactDictionary() &&
+		repo.orphanTerms > 1024 && repo.orphanTerms > len(repo.dict)/4 {
 		repo.sweepOrphans()
 	}
+	repo.shrinkMaps()
 	return nil
 }
 
 // snapshotEst estimates a snapshot's resident share: the Files slice
-// (48 B per File), the ls-files output backing the Rel strings
-// share, and map-entry share per file.
+// (48 B per File) and the ls-files output backing the Rel strings
+// share (len(Rel)+1 per file), with rounding margin.
 func snapshotEst(snap *repofiles.Snapshot) int64 {
 	est := int64(256)
 	for _, f := range snap.Files {
-		est += int64(96 + len(f.Rel) + 1)
+		est += int64(64 + len(f.Rel) + 1)
 	}
 	return est
 }

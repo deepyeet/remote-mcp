@@ -1,6 +1,6 @@
 package codeidx
 
-// Regression tests for REVIEW-U5 findings B1-B4 and M1.
+// Regression tests for REVIEW-U5 findings B1-B4, B2' and M1.
 
 import (
 	"context"
@@ -351,6 +351,12 @@ func TestSecretNamePathComponents(t *testing.T) {
 		".netrc", ".npmrc", ".pypirc", "auth.json",
 		"service-account.json", "config/service_account_key.json",
 		".aws/config", ".ssh/config", "nested/cert.pem",
+		// Backup suffixes and the remaining common shapes
+		// (REVIEW-U5 delta M1 residuals).
+		"prod.env.bak", "cert.p12.bak", "backup.keystore.bak",
+		"mycreds.txt", ".docker/config.json", ".kube/config",
+		"kubeconfig", "kubeconfig.yaml", "terraform.tfstate",
+		"terraform.tfstate.backup", "prod.tfvars",
 	}
 	for _, rel := range secret {
 		if !secretName(rel) {
@@ -360,6 +366,8 @@ func TestSecretNamePathComponents(t *testing.T) {
 	ordinary := []string{
 		"config.yaml", "normal.go", "token.txt", "auth/token.go",
 		"valid_rsa.go", "keyboard.go", "monkey.txt", "env/config.go",
+		"docker/config.go", "kube/config.go", "environment.go",
+		"env.go", "state.go",
 		"secretary/notes.txt", // contains "secret": excluded, see below
 	}
 	for _, rel := range ordinary[:len(ordinary)-1] {
@@ -403,4 +411,182 @@ func TestQueuedQueryCancellation(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("cancelled queued query did not return")
 	}
+}
+
+// --- B2': retained substrings must not pin file bodies, and
+// peak-then-shrink must release dictionary capacity. These assert
+// measured live heap against the estimate, because the failure mode
+// is exactly heap the estimate cannot see: before the fix the
+// sparse-token shape held 663x its estimate. ---
+
+// heapAlloc returns live heap after two GCs, so retained-but-dead
+// objects from earlier phases do not count.
+func heapAlloc() uint64 {
+	runtime.GC()
+	runtime.GC()
+	var ms runtime.MemStats
+	runtime.ReadMemStats(&ms)
+	return ms.HeapAlloc
+}
+
+// assertHeapWithinEst fails when the heap a search retained is far
+// beyond what the estimate charged for it. The slack absorbs fixed
+// manager/test overhead and allocator rounding on small indexes;
+// the pinning shapes it guards against overshoot by tens of MB.
+func assertHeapWithinEst(t *testing.T, baseline uint64, est int64) {
+	t.Helper()
+	delta := int64(heapAlloc()) - int64(baseline)
+	if bound := est*2 + 2<<20; delta > bound {
+		t.Errorf("retained heap delta %d bytes vs estimate %d (bound %d, ratio %.1fx)",
+			delta, est, bound, float64(delta)/float64(est))
+	}
+}
+
+// B2': one unique lowercase token per near-1MiB file. The token is a
+// substring of the chunk body and strings.ToLower returns it
+// unchanged, so interning it uncloned pinned every file body.
+func TestSparseTokenHeapWithinEstimate(t *testing.T) {
+	root := makeRepo(t, map[string]string{})
+	const files = 20
+	for i := 0; i < files; i++ {
+		token := fmt.Sprintf("sparsetoken%c%c", 'a'+i/26, 'a'+i%26)
+		writeFile(t, root, fmt.Sprintf("f%02d.txt", i),
+			strings.Repeat(" ", 600<<10)+token+"\n")
+	}
+	m := NewManager(Options{})
+	defer m.Close()
+	baseline := heapAlloc()
+	res := search(t, m, root, "sparsetokenaa")
+	if len(res.Results) != 1 || res.FilesIndexed != files {
+		t.Fatalf("sparse search: %+v", res)
+	}
+	assertHeapWithinEst(t, baseline, repoEst(t, m, root))
+	runtime.KeepAlive(m)
+}
+
+// B2': a chunk symbol from the definition regex (Python shape) is a
+// capture substring of a line, itself a substring of the whole file
+// text; retaining it uncloned pinned every file body. The Go shape
+// covers the declaration-symbol path the same way (the parser copies
+// ident names today, so it is coverage, not the regression guard).
+func TestSymbolPinningHeapWithinEstimate(t *testing.T) {
+	pad := strings.Repeat(" ", 600<<10)
+	shapes := []struct {
+		name    string
+		rel     func(i int) string
+		content func(i int) string
+		query   string
+	}{
+		{"python",
+			func(i int) string { return fmt.Sprintf("f%02d.py", i) },
+			func(i int) string {
+				return fmt.Sprintf("def somefunc%c%c():\n    return 1\n# %s\n",
+					'a'+i/26, 'a'+i%26, pad)
+			},
+			"somefuncaa"},
+		{"go",
+			func(i int) string { return fmt.Sprintf("f%02d.go", i) },
+			func(i int) string {
+				return fmt.Sprintf("package p\n\n// %s\nfunc SomeFunc%c%c() {}\n",
+					pad, 'A'+i/26, 'A'+i%26)
+			},
+			"somefuncaa"},
+	}
+	for _, shape := range shapes {
+		t.Run(shape.name, func(t *testing.T) {
+			root := makeRepo(t, map[string]string{})
+			const files = 20
+			for i := 0; i < files; i++ {
+				writeFile(t, root, shape.rel(i), shape.content(i))
+			}
+			m := NewManager(Options{})
+			defer m.Close()
+			baseline := heapAlloc()
+			res := search(t, m, root, shape.query)
+			if len(res.Results) == 0 || res.FilesIndexed != files {
+				t.Fatalf("symbol search: %+v", res)
+			}
+			if res.Results[0].Symbol == "" {
+				t.Fatalf("hit carries no symbol: %+v", res.Results[0])
+			}
+			assertHeapWithinEst(t, baseline, repoEst(t, m, root))
+			runtime.KeepAlive(m)
+		})
+	}
+}
+
+// B2': peak-then-shrink. 200 files x 1000 unique terms, then delete
+// 199: the dictionary slices, map buckets and segment map must be
+// rebuilt at live size, not retain peak capacity against a shrunk
+// estimate, and the surviving file must still rank (term ids are
+// remapped by compaction).
+func TestPeakShrinkReleasesDictionary(t *testing.T) {
+	root := makeRepo(t, map[string]string{})
+	const files = 200
+	for i := 0; i < files; i++ {
+		prefix := fmt.Sprintf("tok%c%c", 'a'+i/26, 'a'+i%26)
+		writeFile(t, root, fmt.Sprintf("f%03d.txt", i), uniqueTokens(prefix, 1000))
+	}
+	m := NewManager(Options{})
+	defer m.Close()
+	baseline := heapAlloc()
+	res := search(t, m, root, "tokaaaaaab")
+	if len(res.Results) != 1 || res.FilesIndexed != files {
+		t.Fatalf("peak search: %+v", res)
+	}
+	peakEst := repoEst(t, m, root)
+
+	for i := 1; i < files; i++ {
+		if err := os.Remove(filepath.Join(root, fmt.Sprintf("f%03d.txt", i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res = search(t, m, root, "tokaaaaaab")
+	if len(res.Results) != 1 || res.Results[0].Path != "f000.txt" ||
+		res.FilesIndexed != 1 {
+		t.Fatalf("shrunk search (compaction remap): %+v", res)
+	}
+	// A deleted file's terms are gone, not just uncounted.
+	if res := search(t, m, root, "tokabaaaab"); len(res.Results) != 0 {
+		t.Fatalf("deleted file term still hits after shrink: %+v", res.Results)
+	}
+	est := repoEst(t, m, root)
+	if est > peakEst/4 {
+		t.Errorf("estimate after shrink %d, peak %d: want under a quarter", est, peakEst)
+	}
+	m.mu.Lock()
+	repo := m.repos[root]
+	m.mu.Unlock()
+	repo.mu.Lock()
+	dictLen, freeLen, termsCap := len(repo.dict), len(repo.freeIDs), cap(repo.terms)
+	// Accounting invariant: the charged estimate equals the sum of
+	// its parts after compaction released the peak slot charge.
+	wantEst := int64(repoBaseEst) + repo.overheadEst +
+		int64(len(repo.terms))*dictSlotEst
+	for id, term := range repo.terms {
+		if repo.termRefs[id] > 0 {
+			wantEst += int64(len(term) + dictTermOverhead)
+		}
+	}
+	for _, seg := range repo.segments {
+		wantEst += seg.estBytes
+	}
+	repo.mu.Unlock()
+	if est != wantEst {
+		t.Errorf("estimate accounting drift after compaction: charged %d, parts sum %d",
+			est, wantEst)
+	}
+	if freeLen > 1024 && freeLen*2 > dictLen {
+		t.Errorf("dictionary not compacted after shrink: %d live, %d free ids",
+			dictLen, freeLen)
+	}
+	if termsCap > dictLen*2+1024 {
+		t.Errorf("terms capacity %d retained for %d live terms", termsCap, dictLen)
+	}
+	assertHeapWithinEst(t, baseline, est)
+	if delta := int64(heapAlloc()) - int64(baseline); delta > 4<<20 {
+		t.Errorf("retained heap after shrink %d bytes, want under 4MiB (peak est %d)",
+			delta, peakEst)
+	}
+	runtime.KeepAlive(m)
 }

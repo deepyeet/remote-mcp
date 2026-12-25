@@ -88,12 +88,15 @@ func tfCount(tf []termCount, id uint32) int {
 // name. Every path component is checked, not just the base name, so
 // secrets/db.txt and credentials/prod.json are excluded like
 // mysecret.txt. Patterns (case-insensitive, per component): .env*
-// and *.env, *.pem / *.pem.*, *.key / *.key.*, *.p12, *.pfx, *.jks,
-// *.keystore, *.kdbx, id_rsa / id_ed25519 / id_ecdsa / id_dsa (also
-// after a _/-/. prefix, e.g. my_id_rsa), *credential*, *secret*,
-// creds / creds.* / creds_* / creds-*, .netrc, .npmrc, .pypirc,
-// auth.json, *service-account* / *service_account*, and the .aws /
-// .ssh / .gnupg directories. Generic names like token.txt are
+// and *.env / *.env.* (a backup suffix does not un-secret a file:
+// prod.env.bak, cert.p12.bak), *.pem / *.pem.*, *.key / *.key.*,
+// *.p12 / *.pfx / *.jks / *.keystore / *.kdbx (each also with a
+// trailing .*), *.tfstate / *.tfvars (likewise), id_rsa /
+// id_ed25519 / id_ecdsa / id_dsa (also after a _/-/. prefix, e.g.
+// my_id_rsa), *credential*, *secret*, *creds*, .netrc, .npmrc,
+// .pypirc, auth.json, *service-account* / *service_account*,
+// kubeconfig, and the .aws / .ssh / .gnupg / .docker / .kube
+// directories. Generic names like token.txt are
 // deliberately not excluded: token is ordinary code vocabulary.
 // This limits accidental exposure through snippets; it is not a
 // security boundary, since read and search already have the
@@ -111,27 +114,27 @@ func secretName(rel string) bool {
 func secretComponent(c string) bool {
 	switch {
 	case strings.HasPrefix(c, ".env"),
-		strings.HasSuffix(c, ".env"),
+		strings.HasSuffix(c, ".env"), strings.Contains(c, ".env."),
 		strings.HasSuffix(c, ".pem"), strings.Contains(c, ".pem."),
 		strings.HasSuffix(c, ".key"), strings.Contains(c, ".key."),
-		strings.HasSuffix(c, ".p12"),
-		strings.HasSuffix(c, ".pfx"),
-		strings.HasSuffix(c, ".jks"),
-		strings.HasSuffix(c, ".keystore"),
-		strings.HasSuffix(c, ".kdbx"),
+		strings.HasSuffix(c, ".p12"), strings.Contains(c, ".p12."),
+		strings.HasSuffix(c, ".pfx"), strings.Contains(c, ".pfx."),
+		strings.HasSuffix(c, ".jks"), strings.Contains(c, ".jks."),
+		strings.HasSuffix(c, ".keystore"), strings.Contains(c, ".keystore."),
+		strings.HasSuffix(c, ".kdbx"), strings.Contains(c, ".kdbx."),
+		strings.HasSuffix(c, ".tfstate"), strings.Contains(c, ".tfstate."),
+		strings.HasSuffix(c, ".tfvars"), strings.Contains(c, ".tfvars."),
 		strings.Contains(c, "credential"),
 		strings.Contains(c, "secret"),
+		strings.Contains(c, "creds"),
 		strings.Contains(c, "service-account"),
-		strings.Contains(c, "service_account"):
+		strings.Contains(c, "service_account"),
+		c == "kubeconfig", strings.HasPrefix(c, "kubeconfig."):
 		return true
 	}
 	switch c {
 	case ".netrc", ".npmrc", ".pypirc", "auth.json",
-		".aws", ".ssh", ".gnupg", "creds":
-		return true
-	}
-	if strings.HasPrefix(c, "creds.") || strings.HasPrefix(c, "creds_") ||
-		strings.HasPrefix(c, "creds-") {
+		".aws", ".ssh", ".gnupg", ".docker", ".kube":
 		return true
 	}
 	for _, key := range []string{"id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"} {
@@ -221,6 +224,12 @@ func (r *repoIndex) buildSegment(ctx context.Context, root string, file repofile
 		text = strings.ToValidUTF8(text, "�")
 	}
 	lines := splitLines(text)
+	// Clone Rel: it is a substring of the ls-files output, and the
+	// segment outlives the snapshot that produced it, so retaining
+	// it would pin that whole listing (REVIEW-U5 B2'). The
+	// snapshot's own Rel strings pin the current listing, whose
+	// bytes snapshotEst charges for.
+	file.Rel = strings.Clone(file.Rel)
 	seg := &segment{rel: file.Rel, file: file, testFile: isTestPath(file.Rel)}
 	pathTokens, err := tokenizeCtx(ctx, file.Rel)
 	if err != nil {
@@ -231,7 +240,13 @@ func (r *repoIndex) buildSegment(ctx context.Context, root string, file repofile
 		if err := ctx.Err(); err != nil {
 			return nil, readTransient, err
 		}
-		c := &chunk{start: rc.start, end: rc.end, symbol: rc.symbol}
+		// Clone the symbol: a regex capture is a substring of a
+		// line, itself a substring of the whole file text, so
+		// retaining it would pin the full file content per segment
+		// against a len(symbol) estimate (REVIEW-U5 B2'). Go
+		// declaration names happen to be copied by the parser
+		// today; cloning both keeps the invariant in one place.
+		c := &chunk{start: rc.start, end: rc.end, symbol: strings.Clone(rc.symbol)}
 		body := strings.Join(lines[rc.start-1:rc.end], "\n")
 		bodyTokens, err := tokenizeCtx(ctx, body)
 		if err != nil {
@@ -281,17 +296,31 @@ func sameIdentity(info os.FileInfo, file repofiles.File) bool {
 // within roughly 1.5x of heap by the calibration tests/probes, not
 // a measurement of any one segment.
 func (s *segment) estimate() int64 {
-	est := int64(384 + len(s.pathTF)*16)
+	// Base: segment struct, segments-map entry, chunks slice
+	// backing share and the cloned Rel allocation. Per chunk:
+	// chunk struct and symbol allocation. termCount entries are
+	// 8 B of slice backing; 10 B covers allocation rounding, and
+	// each non-empty TF slice carries a fixed share. Recalibrated
+	// after the B2' clone fix removed the pinned file bodies the
+	// previous coefficients implicitly covered (dikciz-launcher
+	// heap fell 43.8 MB -> 21.3 MB at the same 36.3 MB estimate;
+	// with these coefficients heap/estimate measures 0.8-1.0
+	// across dikciz, dict-heavy synthetic and many-tiny-files
+	// shapes).
+	est := int64(256 + len(s.rel) + len(s.pathTF)*10)
 	if len(s.pathTF) > 0 {
-		est += 64
+		est += 32
 	}
 	for _, c := range s.chunks {
-		est += int64(192 + len(c.symbol) + (len(c.bodyTF)+len(c.symbolTF))*16)
+		est += int64(128 + len(c.symbol) + (len(c.bodyTF)+len(c.symbolTF))*10)
+		if c.symbol != "" {
+			est += 16
+		}
 		if len(c.bodyTF) > 0 {
-			est += 64
+			est += 32
 		}
 		if len(c.symbolTF) > 0 {
-			est += 64
+			est += 32
 		}
 	}
 	return est
