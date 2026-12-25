@@ -1,0 +1,1131 @@
+"""U2.3 scan_process tests. Synthetic fixtures only.
+
+Every image is generated in-test (flat / curled-sim / pale / tall /
+red-stamp / no-doc) and stored in a throwaway docstore layout
+(``artifacts/sha256/<2hex>/<hash>``); no private or downloaded
+fixtures. DocAligner is exercised through an injected predictor
+double for the agreement/disagreement/abstain matrix, plus a
+real-model test that runs only when the pinned models are present
+(``REMOTE_MCP_TEST_MODELS_DIR`` or the local docstore models dir)
+and skips otherwise. Completed outputs are validated against the
+frozen bundled output schema.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import io
+import json
+import os
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
+import pikepdf
+import pytest
+from PIL import Image
+
+WORKER_DIR = Path(__file__).resolve().parents[1]
+REPO = WORKER_DIR.parent
+for _p in (str(REPO), str(WORKER_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import registry  # noqa: E402
+from worker.supervisor import OpError  # noqa: E402
+
+
+def _load_op(name: str) -> Any:
+    spec = importlib.util.spec_from_file_location(
+        f"test_op_{name}", WORKER_DIR / "ops" / f"{name}.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[f"test_op_{name}"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+scan = _load_op("scan")
+
+
+# --- synthetic fixtures -------------------------------------------------
+def receipt_image(
+    pale: bool = False,
+    stamp: bool = False,
+    tall: bool = False,
+    curled: bool = False,
+) -> tuple[np.ndarray, np.ndarray]:
+    """RGB receipt photo + ground-truth quad (TL,TR,BR,BL)."""
+    height, width = (1400, 900) if tall else (1100, 900)
+    img = np.zeros((height, width, 3), np.uint8)
+    img[:] = (70, 60, 55)
+    quad = np.array(
+        [[220, 140], [700, 110], [740, height - 160], [180, height - 120]],
+        np.float32,
+    )
+    cv2.fillPoly(img, [quad.astype(np.int32)], (250, 250, 246))
+    ink = (220, 220, 215) if pale else (30, 30, 30)
+    # Glyph-sized segments per text row (the classical glyph-row
+    # evidence counts small components, not full-width rules).
+    for i in range(20):
+        y = 230 + i * 70
+        if y > height - 220:
+            break
+        x = 280
+        while x < 620:
+            seg = 14 + (x * 7 + i * 13) % 22
+            cv2.rectangle(img, (x, y), (x + seg, y + 11), ink, -1)
+            x += seg + 10
+        x = 300
+        while x < 500:
+            seg = 12 + (x * 5 + i * 11) % 18
+            cv2.rectangle(img, (x, y + 28), (x + seg, y + 38), ink, -1)
+            x += seg + 9
+    if stamp:
+        cv2.circle(img, (600, height - 300), 55, (200, 30, 30), 10)
+        cv2.circle(img, (600, height - 300), 30, (200, 30, 30), 6)
+    if curled:
+        # Vertical shading bands + slight horizontal sway, the
+        # synthetic curl the classical ensemble was tuned against.
+        shade = np.linspace(0.82, 1.0, width, dtype=np.float32)
+        wave = 0.06 * np.sin(np.linspace(0, 6.28, width, dtype=np.float32))
+        factor = (shade + wave)[None, :, None]
+        img = np.clip(img.astype(np.float32) * factor, 0, 255).astype(np.uint8)
+    return img, quad
+
+
+def nodoc_image(kind: str = "shapes") -> np.ndarray:
+    if kind == "noise":
+        return np.random.default_rng(7).integers(
+            0, 255, (1100, 900, 3), dtype=np.uint8
+        )
+    img = np.zeros((1100, 900, 3), np.uint8)
+    for y in range(1100):
+        img[y, :] = (y * 255 // 1100, 120, 200 - y * 150 // 1100)
+    cv2.circle(img, (450, 550), 220, (240, 240, 240), -1)
+    cv2.rectangle(img, (100, 100), (350, 300), (20, 20, 20), -1)
+    return img
+
+
+def png_bytes(img: np.ndarray) -> bytes:
+    buf = io.BytesIO()
+    Image.fromarray(img).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+@dataclass
+class Ctx:
+    args: dict[str, Any]
+    artifacts_dir: Path
+    staging_dir: Path
+    models_dir: Path
+    secrets: dict[str, str] = field(default_factory=dict)
+    tool: str = "scan_process"
+    tmp_dir: Path | None = None
+    cache_dir: Path | None = None
+    deadline_ms: int = 25000
+
+    def progress(self, done: int, total: int, stage: str) -> None:
+        pass
+
+
+class Store:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self.artifacts = root / "artifacts"
+        self.models = root / "models"
+        self.artifacts.mkdir(parents=True)
+        self.models.mkdir(parents=True)
+        self._job = 0
+
+    def put(self, data: bytes) -> str:
+        digest = hashlib.sha256(data).hexdigest()
+        path = self.artifacts / "sha256" / digest[:2] / digest
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        return "sha256:" + digest
+
+    def ctx(self, args: dict[str, Any], models_dir: Path | None = None) -> Ctx:
+        self._job += 1
+        staging = (
+            self.root / "jobs" / f"job_test{self._job:04d}" / "staging"
+        )
+        staging.mkdir(parents=True)
+        return Ctx(
+            args=args,
+            artifacts_dir=self.artifacts,
+            staging_dir=staging,
+            models_dir=models_dir or self.models,
+            tmp_dir=self.root / "tmp",
+            cache_dir=self.root / "cache",
+        )
+
+
+@pytest.fixture()
+def store(tmp_path: Path) -> Store:
+    return Store(tmp_path)
+
+
+def predictor_for(quad: Any, peaks=(0.92, 0.93, 0.94, 0.91)):
+    def predict(img: np.ndarray) -> dict:
+        return scan.make_prediction(quad, list(peaks))
+
+    return predict
+
+
+def weak_predictor(img: np.ndarray) -> dict:
+    return scan.make_prediction(
+        [[200, 100], [700, 100], [700, 900], [200, 900]],
+        [0.05, 0.04, 0.06, 0.05],
+    )
+
+
+def validate_completed(data: dict) -> None:
+    from jsonschema import Draft202012Validator
+
+    import proto
+
+    schema = json.loads(
+        (REPO / "schemas/v1/bundled/scan_process.output.schema.json")
+        .read_text(encoding="utf-8")
+    )
+    errors = list(Draft202012Validator(schema).iter_errors(data))
+    assert not errors, [e.message for e in errors]
+    # The hand-written proto validator must agree with the schema.
+    proto._validate_completed_tool_result_shape(
+        "scan_process", data["job_id"], data
+    )
+
+
+def manifest_of(result: dict, ctx: Ctx) -> dict:
+    for entry in result["produced_files"]:
+        if entry["rel_path"] == "scan-manifest.json":
+            return json.loads(
+                (ctx.staging_dir / entry["rel_path"]).read_text()
+            )
+    raise AssertionError("no manifest produced")
+
+
+def produced_bytes(result: dict, ctx: Ctx, rel_path: str) -> bytes:
+    return (ctx.staging_dir / rel_path).read_bytes()
+
+
+# --- registry -----------------------------------------------------------
+def test_registry_discovers_scan_heavy() -> None:
+    ops = registry.discover_ops(WORKER_DIR / "ops")
+    assert "scan_process" in ops
+    assert ops["scan_process"].slot == "heavy"
+    assert ops["scan_process"].module == "scan"
+
+
+# --- agreement / accept ---------------------------------------------------
+def test_flat_agreement_accepts_and_assembles_pdf(store: Store) -> None:
+    img, quad = receipt_image()
+    source = store.put(png_bytes(img))
+    ctx = store.ctx({"sources": [source], "profile": "receipt"})
+    result = scan.run(ctx, predictor=predictor_for(quad))
+    data = result["data"]
+    validate_completed(data)
+    assert data["state"] == "completed"
+    assert data["needs_review"] is False
+    assert data["review_items"] == []
+    assert set(data["variant_artifact_ids"]) == {"archival_color"}
+    assert data["output_artifact_id"] == data["variant_artifact_ids"][
+        "archival_color"
+    ]
+    pdf = produced_bytes(result, ctx, "variant-archival_color.pdf")
+    assert pdf.startswith(b"%PDF-")
+    with pikepdf.open(io.BytesIO(pdf)) as doc:
+        assert len(doc.pages) == 1
+        box = doc.pages[0].mediabox
+        ratio = float(box[2]) / float(box[3])
+    # Quad is ~510x830 px: tall aspect preserved.
+    assert 0.55 < ratio < 0.68
+    manifest = manifest_of(result, ctx)
+    assert manifest["docaligner"]["mode"] == "advisory_crosscheck"
+    assert manifest["docaligner"]["model"] == "docaligner-lcnet100"
+    assert manifest["dewarp_effective"] == "off"
+    page = manifest["pages"][0]
+    assert page["decision"] == "accepted"
+    assert page["iou_classical_docaligner"] >= 0.92
+    assert page["docaligner"]["peaks"]
+    assert page["quality"]["ink_contrast"] > 50
+
+
+def test_curled_sim_accepts_or_reviews_safely(store: Store) -> None:
+    img, quad = receipt_image(curled=True)
+    source = store.put(png_bytes(img))
+    ctx = store.ctx({"sources": [source], "profile": "receipt"})
+    result = scan.run(ctx, predictor=predictor_for(quad))
+    validate_completed(result["data"])
+    page = manifest_of(result, ctx)["pages"][0]
+    assert page["decision"] in ("accepted", "review")
+    if page["decision"] == "accepted":
+        assert result["data"]["variant_artifact_ids"]
+
+
+def test_tall_receipt_aspect_preserved(store: Store) -> None:
+    img, quad = receipt_image(tall=True)
+    source = store.put(png_bytes(img))
+    ctx = store.ctx({"sources": [source], "profile": "receipt"})
+    result = scan.run(ctx, predictor=predictor_for(quad))
+    assert result["data"]["needs_review"] is False
+    pdf = produced_bytes(result, ctx, "variant-archival_color.pdf")
+    with pikepdf.open(io.BytesIO(pdf)) as doc:
+        box = doc.pages[0].mediabox
+        ratio = float(box[2]) / float(box[3])
+    assert ratio < 0.5  # ~510x1150 quad
+
+
+def test_red_stamp_retained_in_archival(store: Store) -> None:
+    img, quad = receipt_image(stamp=True)
+    source = store.put(png_bytes(img))
+    ctx = store.ctx({
+        "sources": [source], "profile": "receipt",
+        "variants": ["archival_color", "bw_sauvola"],
+        "assemble_pdf": False,
+    })
+    result = scan.run(ctx, predictor=predictor_for(quad))
+    assert result["data"]["needs_review"] is False
+    page = manifest_of(result, ctx)["pages"][0]
+    assert page["quality"]["red_stamp_pixels_warped"] > 500
+    assert page["quality"]["stamp_retention"] >= 0.85
+    # Sauvola derivative is a grayscale PNG, never the master.
+    sauvola = produced_bytes(result, ctx, "variant-bw_sauvola.png")
+    with Image.open(io.BytesIO(sauvola)) as pil:
+        assert pil.mode == "L"
+        values = set(np.asarray(pil).ravel().tolist())
+    assert values <= {0, 255}
+
+
+def test_all_variants_and_multi_source_pdf(store: Store) -> None:
+    img, quad = receipt_image()
+    s1 = store.put(png_bytes(img))
+    img2, _ = receipt_image(stamp=True)
+    s2 = store.put(png_bytes(img2))
+    ctx = store.ctx({
+        "sources": [s1, s2], "profile": "form",
+        "variants": ["rectified_raw", "bw_sauvola", "enhanced_gray",
+                     "archival_color"],
+    })
+    result = scan.run(ctx, predictor=predictor_for(quad))
+    data = result["data"]
+    validate_completed(data)
+    assert set(data["variant_artifact_ids"]) == {
+        "archival_color", "enhanced_gray", "bw_sauvola", "rectified_raw"
+    }
+    for variant in data["variant_artifact_ids"]:
+        pdf = produced_bytes(result, ctx, f"variant-{variant}.pdf")
+        with pikepdf.open(io.BytesIO(pdf)) as doc:
+            assert len(doc.pages) == 2
+    roles = {e["rel_path"]: e["role"] for e in result["produced_files"]}
+    assert roles["scan-manifest.json"] == "manifest"
+    assert roles["variant-archival_color.pdf"] == "variant"
+
+
+def test_assemble_pdf_false_single_image(store: Store) -> None:
+    img, quad = receipt_image()
+    source = store.put(png_bytes(img))
+    ctx = store.ctx({
+        "sources": [source], "profile": "photo", "assemble_pdf": False,
+    })
+    result = scan.run(ctx, predictor=predictor_for(quad))
+    data = produced_bytes(result, ctx, "variant-archival_color.jpg")
+    assert data.startswith(b"\xff\xd8\xff")
+    entry = next(
+        e for e in result["produced_files"]
+        if e["rel_path"] == "variant-archival_color.jpg"
+    )
+    assert entry["media_type"] == "image/jpeg"
+    assert entry["retention"] == "derivative"
+
+
+def test_deterministic_output(store: Store) -> None:
+    img, quad = receipt_image(stamp=True)
+    source = store.put(png_bytes(img))
+    ids = []
+    for _ in range(2):
+        ctx = store.ctx({"sources": [source], "profile": "receipt"})
+        result = scan.run(ctx, predictor=predictor_for(quad))
+        ids.append(result["data"]["output_artifact_id"])
+    assert ids[0] == ids[1]
+
+
+# --- abstention / review matrix -------------------------------------------
+def test_pale_classical_abstain_docaligner_candidate_reviews(
+    store: Store,
+) -> None:
+    img, quad = receipt_image(pale=True)
+    source = store.put(png_bytes(img))
+    ctx = store.ctx({"sources": [source], "profile": "receipt"})
+    result = scan.run(ctx, predictor=predictor_for(quad))
+    data = result["data"]
+    validate_completed(data)
+    # Never unilateral auto-crop: review + overlay, no variant page.
+    assert data["needs_review"] is True
+    assert data["variant_artifact_ids"] == {}
+    assert "output_artifact_id" not in data
+    item = data["review_items"][0]
+    assert item["reason"] == (
+        "pale_or_classical_abstain_docaligner_candidate"
+    )
+    assert item["candidate_quad"]
+    assert item["overlay_artifact_id"].startswith("sha256:")
+    overlay = produced_bytes(result, ctx, "overlay-000-01.png")
+    assert overlay.startswith(b"\x89PNG")
+    entry = next(
+        e for e in result["produced_files"] if e["role"] == "overlay"
+    )
+    assert entry["retention"] == "ephemeral_sensitive"
+    assert "sha256:" + entry["sha256"] == item["overlay_artifact_id"]
+
+
+def test_disagreement_vetoes_classical_crop(store: Store) -> None:
+    img, quad = receipt_image()
+    shifted = quad + np.array([150, 0], np.float32)
+    source = store.put(png_bytes(img))
+    ctx = store.ctx({"sources": [source], "profile": "receipt"})
+    result = scan.run(ctx, predictor=predictor_for(shifted))
+    data = result["data"]
+    validate_completed(data)
+    assert data["needs_review"] is True
+    assert data["variant_artifact_ids"] == {}
+    assert data["review_items"][0]["reason"] == "corner_disagreement"
+    page = manifest_of(result, ctx)["pages"][0]
+    assert page["iou_classical_docaligner"] < 0.92
+    assert page["classical"]["quad"]
+    assert page["docaligner"]["quad"]
+
+
+def test_weak_peak_vetoes_classical_crop(store: Store) -> None:
+    img, _quad = receipt_image()
+    source = store.put(png_bytes(img))
+    ctx = store.ctx({"sources": [source], "profile": "receipt"})
+    result = scan.run(ctx, predictor=weak_predictor)
+    data = result["data"]
+    assert data["needs_review"] is True
+    assert data["variant_artifact_ids"] == {}
+    assert data["review_items"][0]["reason"] == "docaligner_weak_peak"
+
+
+def test_no_doc_abstains(store: Store) -> None:
+    for kind in ("shapes", "noise"):
+        source = store.put(png_bytes(nodoc_image(kind)))
+        ctx = store.ctx({"sources": [source], "profile": "receipt"})
+        with pytest.raises(OpError) as exc:
+            scan.run(ctx, predictor=weak_predictor)
+        assert exc.value.error_code == "no_document"
+
+
+def test_mixed_batch_accepted_plus_nodoc_reviews(store: Store) -> None:
+    img, quad = receipt_image()
+    s1 = store.put(png_bytes(img))
+    s2 = store.put(png_bytes(nodoc_image()))
+    calls = {"n": 0}
+
+    def predict(image: np.ndarray) -> dict:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return scan.make_prediction(quad, [0.92, 0.93, 0.94, 0.91])
+        return weak_predictor(image)
+
+    ctx = store.ctx({"sources": [s1, s2], "profile": "receipt"})
+    result = scan.run(ctx, predictor=predict)
+    data = result["data"]
+    validate_completed(data)
+    assert data["needs_review"] is True
+    assert data["variant_artifact_ids"]
+    assert data["review_items"][0]["reason"] == "no_document"
+    assert data["review_items"][0]["source_index"] == 1
+    pdf = produced_bytes(result, ctx, "variant-archival_color.pdf")
+    with pikepdf.open(io.BytesIO(pdf)) as doc:
+        assert len(doc.pages) == 1
+
+
+# --- quad overrides ---------------------------------------------------------
+def test_quad_override_accepts_without_docaligner(store: Store) -> None:
+    img, quad = receipt_image(pale=True)
+    source = store.put(png_bytes(img))
+
+    def exploding(image: np.ndarray) -> dict:
+        raise AssertionError("predictor must not run for overrides")
+
+    ctx = store.ctx({
+        "sources": [source], "profile": "receipt",
+        "quad_overrides": {source: quad.tolist()},
+    })
+    result = scan.run(ctx, predictor=exploding)
+    assert result["data"]["needs_review"] is False
+    page = manifest_of(result, ctx)["pages"][0]
+    assert page["reason"] == "quad_override"
+
+
+def test_quad_override_index_key_and_validation(store: Store) -> None:
+    img, quad = receipt_image()
+    source = store.put(png_bytes(img))
+    ctx = store.ctx({
+        "sources": [source], "profile": "receipt",
+        "quad_overrides": {"0": quad.tolist()},
+    })
+    assert scan.run(ctx, predictor=weak_predictor)["data"][
+        "needs_review"
+    ] is False
+    # Non-convex / wrong winding is rejected, never reordered.
+    bad = [quad[0].tolist(), quad[2].tolist(),
+           quad[1].tolist(), quad[3].tolist()]
+    ctx = store.ctx({
+        "sources": [source], "profile": "receipt",
+        "quad_overrides": {"0": bad},
+    })
+    with pytest.raises(OpError) as exc:
+        scan.run(ctx, predictor=weak_predictor)
+    assert exc.value.error_code == "validation_failed"
+    # Unknown override key fails closed.
+    ctx = store.ctx({
+        "sources": [source], "profile": "receipt",
+        "quad_overrides": {"5": quad.tolist()},
+    })
+    with pytest.raises(OpError) as exc:
+        scan.run(ctx, predictor=weak_predictor)
+    assert exc.value.error_code == "validation_failed"
+
+
+# --- fail-closed gates -------------------------------------------------------
+def test_model_missing_and_hash_mismatch(store: Store) -> None:
+    img, _quad = receipt_image()
+    source = store.put(png_bytes(img))
+    ctx = store.ctx({"sources": [source], "profile": "receipt"})
+    with pytest.raises(OpError) as exc:
+        scan.run(ctx)  # empty models dir
+    assert exc.value.error_code == "model_missing"
+    # A present but wrong-hash model file is also model_missing.
+    (store.models / "lcnet100_h_e_bifpn_256_fp32.onnx").write_bytes(b"fake")
+    ctx = store.ctx({"sources": [source], "profile": "receipt"})
+    with pytest.raises(OpError) as exc:
+        scan.run(ctx)
+    assert exc.value.error_code == "model_missing"
+
+
+def test_source_gates(store: Store) -> None:
+    img, quad = receipt_image()
+    source = store.put(png_bytes(img))
+    # Host paths are refused: artifact ids only.
+    ctx = store.ctx({"sources": ["/etc/passwd"], "profile": "receipt"})
+    with pytest.raises(OpError) as exc:
+        scan.run(ctx, predictor=predictor_for(quad))
+    assert exc.value.error_code == "validation_failed"
+    # Hash mismatch blob.
+    digest = source[len("sha256:"):]
+    blob = store.artifacts / "sha256" / digest[:2] / digest
+    blob.write_bytes(b"tampered")
+    ctx = store.ctx({"sources": [source], "profile": "receipt"})
+    with pytest.raises(OpError) as exc:
+        scan.run(ctx, predictor=predictor_for(quad))
+    assert exc.value.error_code == "validation_failed"
+    # Symlinked blob.
+    blob.unlink()
+    real = store.root / "real.png"
+    real.write_bytes(png_bytes(img))
+    blob.symlink_to(real)
+    ctx = store.ctx({"sources": [source], "profile": "receipt"})
+    with pytest.raises(OpError) as exc:
+        scan.run(ctx, predictor=predictor_for(quad))
+    assert exc.value.error_code == "path_outside_roots"
+
+
+def test_unsupported_and_locked_gates(store: Store) -> None:
+    img, quad = receipt_image()
+    source = store.put(png_bytes(img))
+    pdf_source = store.put(b"%PDF-1.7\n%fake\n")
+    ctx = store.ctx({"sources": [pdf_source], "profile": "receipt"})
+    with pytest.raises(OpError) as exc:
+        scan.run(ctx, predictor=predictor_for(quad))
+    assert exc.value.error_code == "unsupported_format"
+    ctx = store.ctx({"sources": [source], "profile": "book"})
+    with pytest.raises(OpError) as exc:
+        scan.run(ctx, predictor=predictor_for(quad))
+    assert exc.value.error_code == "missing_dependency"
+    ctx = store.ctx({
+        "sources": [source], "profile": "receipt", "dewarp": "force",
+    })
+    with pytest.raises(OpError) as exc:
+        scan.run(ctx, predictor=predictor_for(quad))
+    assert exc.value.error_code == "missing_dependency"
+    # dewarp auto resolves to the locked off default.
+    ctx = store.ctx({
+        "sources": [source], "profile": "receipt", "dewarp": "auto",
+    })
+    result = scan.run(ctx, predictor=predictor_for(quad))
+    manifest = manifest_of(result, ctx)
+    assert manifest["dewarp_requested"] == "auto"
+    assert manifest["dewarp_effective"] == "off"
+
+
+def test_heatmap_decode_weak_and_valid() -> None:
+    heat = np.zeros((1, 4, 128, 128), np.float32)
+    for channel, (y, x) in enumerate(
+        [(20, 30), (20, 90), (100, 90), (100, 30)]
+    ):
+        heat[0, channel, y, x] = 0.9
+    pred = scan._decode_heatmap(heat, (1100, 900))
+    assert pred["valid"] is True
+    assert pred["min_peak"] == pytest.approx(0.9)
+    heat[0, 0] = 0.1
+    pred = scan._decode_heatmap(heat, (1100, 900))
+    assert pred["valid"] is False
+    assert pred["reason"] == "weak_peak"
+
+
+# --- real pinned model (only when present in this environment) -------------
+def _real_models_dir() -> Path | None:
+    env = os.environ.get("REMOTE_MCP_TEST_MODELS_DIR")
+    candidates = [Path(env)] if env else []
+    candidates.append(
+        Path.home() / ".local/share/remote-mcp/docstore/models"
+    )
+    for candidate in candidates:
+        if (candidate / "lcnet100_h_e_bifpn_256_fp32.onnx").is_file():
+            return candidate
+    return None
+
+
+@pytest.mark.skipif(
+    _real_models_dir() is None,
+    reason="pinned DocAligner models not present in this environment",
+)
+@pytest.mark.parametrize("model_name", ["lcnet100", "fastvit_t8"])
+def test_real_docaligner_matrix(store: Store, model_name: str) -> None:
+    models = _real_models_dir()
+    img, _quad = receipt_image()
+    source = store.put(png_bytes(img))
+    ctx = store.ctx(
+        {"sources": [source], "profile": "receipt"}, models_dir=models
+    )
+    result = scan.run(ctx, model_name=model_name)
+    validate_completed(result["data"])
+    assert result["data"]["needs_review"] is False
+    manifest = manifest_of(result, ctx)
+    assert manifest["docaligner"]["model_verified"] is True
+    assert manifest["pages"][0]["iou_classical_docaligner"] >= 0.92
+
+    pale, _ = receipt_image(pale=True)
+    source = store.put(png_bytes(pale))
+    ctx = store.ctx(
+        {"sources": [source], "profile": "receipt"}, models_dir=models
+    )
+    result = scan.run(ctx, model_name=model_name)
+    assert result["data"]["needs_review"] is True
+    assert result["data"]["variant_artifact_ids"] == {}
+
+    source = store.put(png_bytes(nodoc_image()))
+    ctx = store.ctx(
+        {"sources": [source], "profile": "receipt"}, models_dir=models
+    )
+    with pytest.raises(OpError) as exc:
+        scan.run(ctx, model_name=model_name)
+    assert exc.value.error_code == "no_document"
+
+
+def test_supervisor_child_loads_op_and_preserves_operror(
+    store: Store,
+) -> None:
+    """The supervisor child loads ops by file path with supervisor.py
+    as __main__; structured errors must keep their error_code
+    (OpError identity) instead of degrading to worker_crashed."""
+    import subprocess
+
+    img, quad = receipt_image()
+    source = store.put(png_bytes(img))
+
+    def child(args: dict) -> dict:
+        ctx = store.ctx(args)
+        request = {
+            "tool": "scan_process", "slot": "heavy", "module": "scan",
+            "module_path": str(WORKER_DIR / "ops" / "scan.py"),
+            "args": args,
+            "staging_dir": str(ctx.staging_dir),
+            "tmp_dir": str(store.root / "tmp"),
+            "artifacts_dir": str(store.artifacts),
+            "models_dir": str(store.models),
+            "cache_dir": str(store.root / "cache"),
+            "deadline_ms": 25000,
+        }
+        proc = subprocess.run(
+            [sys.executable, str(WORKER_DIR / "supervisor.py"), "--child"],
+            input=json.dumps(request) + "\n",
+            capture_output=True, text=True, timeout=60,
+        )
+        lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+        return json.loads(lines[-1])
+
+    ok = child({
+        "sources": [source], "profile": "receipt",
+        "quad_overrides": {source: quad.tolist()},
+    })
+    assert ok["kind"] == "result"
+    validate_completed(ok["data"])
+    assert ok["produced_files"]
+    err = child({"sources": [source], "profile": "book"})
+    assert err["kind"] == "error"
+    assert err["error_code"] == "missing_dependency"
+
+
+# --- U2.3 fix round: review majors M1-M3 + minors ----------------------
+def doc_image_quad(
+    quad: Any, pale: bool = False
+) -> np.ndarray:
+    """Synthetic document photo with an exact ground-truth quad."""
+    img = np.zeros((1100, 900, 3), np.uint8)
+    img[:] = (70, 60, 55)
+    cv2.fillPoly(img, [np.asarray(quad, np.int32)], (250, 250, 246))
+    ink = (220, 220, 215) if pale else (30, 30, 30)
+    x0, y0 = np.min(quad, axis=0)
+    x1, y1 = np.max(quad, axis=0)
+    y = int(y0 + 60)
+    while y < y1 - 40:
+        x = int(x0 + 30)
+        while x < x1 - 60:
+            cv2.rectangle(img, (x, y), (x + 16, y + 11), ink, -1)
+            x += 26
+        y += 55
+    return img
+
+
+GEOMETRY_QUADS = {
+    # Tall receipt, aspect 6: outside the classical 4.6 gate.
+    "tall_ratio_6": [[375, 100], [525, 100], [525, 1000], [375, 1000]],
+    # Full-frame: area ~0.97, outside the classical 0.88 gate.
+    "full_frame": [[10, 10], [890, 10], [890, 1090], [10, 1090]],
+    # Wide document, aspect ~0.21: below the classical 0.45 gate.
+    "wide": [[100, 400], [800, 400], [800, 550], [100, 550]],
+}
+
+
+@pytest.mark.parametrize("name", sorted(GEOMETRY_QUADS))
+@pytest.mark.parametrize("pale", [False, True])
+def test_strong_peak_geometry_reviews_not_no_document(
+    store: Store, name: str, pale: bool
+) -> None:
+    """M1: strong-peak (0.88) exact prediction + classical abstain
+    is needs_review with candidate quad + overlay, never an
+    auto-crop and never no_document -- including low-contrast."""
+    quad = GEOMETRY_QUADS[name]
+    source = store.put(png_bytes(doc_image_quad(quad, pale=pale)))
+    ctx = store.ctx({"sources": [source], "profile": "receipt"})
+    result = scan.run(
+        ctx, predictor=predictor_for(quad, peaks=(0.88, 0.88, 0.88, 0.88))
+    )
+    data = result["data"]
+    validate_completed(data)
+    assert data["needs_review"] is True
+    assert data["variant_artifact_ids"] == {}
+    item = data["review_items"][0]
+    assert item["reason"] == "docaligner_geometry_review_candidate"
+    assert item["candidate_quad"] == [
+        [float(x), float(y)] for x, y in quad
+    ]
+    overlay = produced_bytes(result, ctx, "overlay-000-01.png")
+    assert overlay.startswith(b"\x89PNG")
+    page = manifest_of(result, ctx)["pages"][0]
+    assert page["decision"] == "review"
+    assert page["docaligner"]["geometry"] == "relaxed_review"
+    assert page["docaligner"]["strong_peak"] is True
+    assert page["docaligner"]["review_candidate"] is True
+    assert page["docaligner"]["valid"] is False
+    assert page["candidate_quad"] == item["candidate_quad"]
+
+
+def test_mixed_batch_geometry_review_item_preserved(store: Store) -> None:
+    """M1: an accepted page plus a tall-geometry review page
+    completes with the variant for the accepted page only."""
+    img, quad = receipt_image()
+    s1 = store.put(png_bytes(img))
+    tall = GEOMETRY_QUADS["tall_ratio_6"]
+    s2 = store.put(png_bytes(doc_image_quad(tall)))
+    calls = {"n": 0}
+
+    def predict(image: np.ndarray) -> dict:
+        calls["n"] += 1
+        target = quad if calls["n"] == 1 else tall
+        return scan.make_prediction(target, [0.92, 0.93, 0.94, 0.91])
+
+    ctx = store.ctx({"sources": [s1, s2], "profile": "receipt"})
+    result = scan.run(ctx, predictor=predict)
+    data = result["data"]
+    validate_completed(data)
+    assert data["needs_review"] is True
+    assert data["variant_artifact_ids"]
+    item = data["review_items"][0]
+    assert item["source_index"] == 1
+    assert item["reason"] == "docaligner_geometry_review_candidate"
+    assert item["candidate_quad"]
+    pdf = produced_bytes(result, ctx, "variant-archival_color.pdf")
+    with pikepdf.open(io.BytesIO(pdf)) as doc:
+        assert len(doc.pages) == 1
+
+
+def test_weak_or_beyond_relaxed_geometry_stays_no_document(
+    store: Store,
+) -> None:
+    """M1 boundary: weak peaks on both detectors, and strong
+    peaks with geometry beyond even the relaxed bounds (aspect
+    12.5 > 8), remain no_document."""
+    tall = GEOMETRY_QUADS["tall_ratio_6"]
+    source = store.put(png_bytes(doc_image_quad(tall)))
+    ctx = store.ctx({"sources": [source], "profile": "receipt"})
+    with pytest.raises(OpError) as exc:
+        scan.run(ctx, predictor=weak_predictor)
+    assert exc.value.error_code == "no_document"
+    sliver = [[410, 50], [490, 50], [490, 1050], [410, 1050]]
+    ctx = store.ctx({"sources": [source], "profile": "receipt"})
+    with pytest.raises(OpError) as exc:
+        scan.run(ctx, predictor=predictor_for(sliver))
+    assert exc.value.error_code == "no_document"
+    # Heatmap decode classifies the same tall quad as a review
+    # candidate, not invalid_quad.
+    heat = np.zeros((1, 4, 128, 128), np.float32)
+    for channel, (y, x) in enumerate(
+        [(12, 53), (12, 74), (116, 74), (116, 53)]
+    ):
+        heat[0, channel, y, x] = 0.88
+    pred = scan._decode_heatmap(heat, (1100, 900))
+    assert pred["valid"] is False
+    assert pred["review_candidate"] is True
+    assert pred["geometry"] == "relaxed_review"
+    assert pred["reason"] == "geometry_review_candidate"
+
+
+def test_border_touching_agreement_reviews_not_accepts(
+    store: Store,
+) -> None:
+    """M2: agreement on a border-touching quad routes to review;
+    the classical touches_border flag alone also vetoes accept."""
+    quad = [[0, 140], [700, 110], [740, 940], [0, 980]]
+    img = doc_image_quad(quad)
+    source = store.put(png_bytes(img))
+    ctx = store.ctx({"sources": [source], "profile": "receipt"})
+    result = scan.run(ctx, predictor=predictor_for(quad))
+    data = result["data"]
+    validate_completed(data)
+    assert data["needs_review"] is True
+    assert data["variant_artifact_ids"] == {}
+    assert data["review_items"][0]["reason"] == "border_touching"
+    assert data["review_items"][0]["candidate_quad"]
+    page = manifest_of(result, ctx)["pages"][0]
+    assert page["touches_border"] is True
+    assert page["iou_classical_docaligner"] >= 0.92
+    # Unit: classical flag vetoes even when the prediction is inset.
+    flat, flat_quad = receipt_image()
+    classical = scan._classical_detect(flat)
+    classical["touches_border"] = True
+    decision = scan._decide_page(
+        flat, 1.0, classical,
+        scan.make_prediction(flat_quad, [0.92, 0.93, 0.94, 0.91]),
+        None,
+    )
+    assert decision["decision"] == "review"
+    assert decision["reason"] == "border_touching"
+
+
+def test_override_tl_start_and_sane_bounds(store: Store) -> None:
+    """M3: cyclic rotations, slivers, boolean/non-finite/string
+    coordinates and out-of-bounds aspect are rejected; full-frame
+    and tall human overrides (wider than classical) are accepted."""
+    img, quad = receipt_image()
+    source = store.put(png_bytes(img))
+    points = quad.tolist()
+    bad_quads = [
+        points[1:] + points[:1],          # TR start
+        points[2:] + points[:2],          # BR start
+        points[3:] + points[:3],          # BL start
+        [[10, 500], [890, 500], [890, 524], [10, 524]],   # 880x24 sliver
+        [[True, 100], [700, 100], [700, 900], [200, 900]],
+        [[float("nan"), 100], [700, 100], [700, 900], [200, 900]],
+        [[float("inf"), 100], [700, 100], [700, 900], [200, 900]],
+        [["200", 100], [700, 100], [700, 900], [200, 900]],
+        [[400, 50], [500, 50], [500, 1050], [400, 1050]],  # aspect 10
+        [[400, 400], [500, 400], [500, 600], [400, 600]],  # area ~2%
+    ]
+    for bad in bad_quads:
+        ctx = store.ctx({
+            "sources": [source], "profile": "receipt",
+            "quad_overrides": {"0": bad},
+        })
+        with pytest.raises(OpError) as exc:
+            scan.run(ctx, predictor=weak_predictor)
+        assert exc.value.error_code == "validation_failed", bad
+    for good in (
+        [[5, 5], [895, 5], [895, 1095], [5, 1095]],        # full-frame
+        GEOMETRY_QUADS["tall_ratio_6"],                     # tall ratio 6
+    ):
+        ctx = store.ctx({
+            "sources": [source], "profile": "receipt",
+            "quad_overrides": {"0": good},
+        })
+        result = scan.run(ctx, predictor=weak_predictor)
+        assert result["data"]["needs_review"] is False
+
+
+def test_malformed_args_structured_validation(store: Store) -> None:
+    """Minor: malformed args fail validation_failed, never crash."""
+    img, quad = receipt_image()
+    source = store.put(png_bytes(img))
+    bad_args = [
+        {"sources": [source], "profile": "receipt",
+         "quad_overrides": {"²": quad.tolist()}},
+        {"sources": [source], "profile": "receipt",
+         "quad_overrides": {0: quad.tolist()}},
+        {"sources": [source], "profile": "receipt",
+         "quad_overrides": {"0": None}},
+        {"sources": [source], "profile": "receipt",
+         "variants": [["archival_color"]]},
+        {"sources": [source], "profile": "receipt", "variants": [123]},
+        {"sources": [source], "profile": ["receipt"]},
+        {"sources": [source], "profile": "receipt", "wait_ms": True},
+        {"sources": [source], "profile": "receipt", "wait_ms": "10"},
+        {"sources": [source], "profile": "receipt",
+         "idempotency_key": "bad key!"},
+        {"sources": [source], "profile": "receipt", "_ack": "yes"},
+    ]
+    for args in bad_args:
+        ctx = store.ctx(args)
+        with pytest.raises(OpError) as exc:
+            scan.run(ctx, predictor=predictor_for(quad))
+        assert exc.value.error_code == "validation_failed", args
+    with pytest.raises(OpError) as exc:
+        scan._validate_args([("sources", [source])])
+    assert exc.value.error_code == "validation_failed"
+
+
+def test_nan_heatmap_and_peaks_never_strong(store: Store) -> None:
+    """Minor: NaN/Inf heatmap peaks fail the isfinite gate and
+    provenance stays finite JSON."""
+    heat = np.zeros((1, 4, 128, 128), np.float32)
+    heat[0, 0, 20, 30] = float("nan")
+    pred = scan._decode_heatmap(heat, (1100, 900))
+    assert pred["valid"] is False
+    assert pred["strong_peak"] is False
+    assert pred["reason"] == "nonfinite_peak"
+    assert all(np.isfinite(pred["peaks"]))
+    json.dumps(pred["peaks"])
+    heat[0, 0, 20, 30] = float("inf")
+    assert scan._decode_heatmap(heat, (1100, 900))["valid"] is False
+    # NaN-peak predictor on a classical-valid page reviews (weak
+    # veto); on a no-doc page it stays no_document. Neither crashes.
+    img, quad = receipt_image()
+    source = store.put(png_bytes(img))
+
+    def nan_predictor(image: np.ndarray) -> dict:
+        return scan.make_prediction(quad, [float("nan")] * 4)
+
+    ctx = store.ctx({"sources": [source], "profile": "receipt"})
+    result = scan.run(ctx, predictor=nan_predictor)
+    assert result["data"]["review_items"][0]["reason"] == (
+        "docaligner_weak_peak"
+    )
+    json.dumps(manifest_of(result, ctx))
+    source = store.put(png_bytes(nodoc_image()))
+    ctx = store.ctx({"sources": [source], "profile": "receipt"})
+    with pytest.raises(OpError) as exc:
+        scan.run(ctx, predictor=nan_predictor)
+    assert exc.value.error_code == "no_document"
+
+
+def test_deadline_checks_review_path_and_short_deadline(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Minor: the review/overlay stage checks the deadline, and a
+    short deadline actually binds."""
+    img, quad = receipt_image(pale=True)
+    source = store.put(png_bytes(img))
+    state = {"expired": False}
+    real_decide = scan._decide_page
+
+    def decide_then_expire(*args: Any, **kwargs: Any) -> dict:
+        decision = real_decide(*args, **kwargs)
+        state["expired"] = True
+        return decision
+
+    class StubDeadline:
+        def __init__(self, ctx: Any) -> None:
+            pass
+
+        def check(self) -> None:
+            if state["expired"]:
+                raise OpError("timeout", "operation deadline exceeded")
+
+    monkeypatch.setattr(scan, "_decide_page", decide_then_expire)
+    monkeypatch.setattr(scan, "_Deadline", StubDeadline)
+    ctx = store.ctx({"sources": [source], "profile": "receipt"})
+    with pytest.raises(OpError) as exc:
+        scan.run(ctx, predictor=predictor_for(quad))
+    assert exc.value.error_code == "timeout"
+    monkeypatch.undo()
+    ctx = store.ctx({"sources": [source], "profile": "receipt"})
+    ctx.deadline_ms = 1
+    with pytest.raises(OpError) as exc:
+        scan.run(ctx, predictor=predictor_for(quad))
+    assert exc.value.error_code == "timeout"
+
+
+def test_overlay_label_strip_does_not_obscure_top_edge() -> None:
+    """Minor: the overlay label sits in a padded strip above the
+    image; the original top row is preserved verbatim."""
+    img = np.zeros((200, 300, 3), np.uint8)
+    img[0, :] = (250, 250, 246)
+    img[1:, :] = (70, 60, 55)
+    quad = [[60, 40], [240, 40], [240, 160], [60, 160]]
+    overlay = scan._overlay_png(
+        img, 1.0, quad, None, "border_touching", {"reason": "x"}
+    )
+    with Image.open(io.BytesIO(overlay)) as pil:
+        assert pil.size == (300, 230)
+        arr = np.asarray(pil)
+        provenance = json.loads(pil.text["scan_process_provenance"])
+    assert (arr[30, :] == (250, 250, 246)).all()
+    assert provenance == {"reason": "x"}
+
+
+def test_provenance_never_truncates_mid_json() -> None:
+    """Minor: over-long PDF Subject/XMP provenance becomes a
+    hash + sidecar pointer, still valid JSON."""
+    img, _quad = receipt_image()
+    encoded = scan._encode_page(img, "archival_color", None)
+    subject = {
+        "profile": "receipt",
+        "variant": "archival_color",
+        "sources": ["sha256:" + "ab" * 32] * 100,
+        "docaligner_mode": "advisory_crosscheck",
+    }
+    pdf = scan._assemble_pdf([encoded], "archival_color", subject)
+    full = json.dumps(subject, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(full.encode("utf-8")).hexdigest()
+    with pikepdf.open(io.BytesIO(pdf)) as doc:
+        subject_text = str(doc.docinfo["/Subject"])
+        with doc.open_metadata() as meta:
+            description = meta["dc:description"]
+    for text in (subject_text, description):
+        parsed = json.loads(text)
+        assert parsed["truncated"] is True
+        assert parsed["sha256"] == digest
+        assert parsed["pointer"] == "scan-manifest.json"
+    assert scan._provenance_text({"a": 1}, 1000) == '{"a":1}'
+
+
+def test_assemble_pdf_false_overridden_is_disclosed(
+    store: Store,
+) -> None:
+    """Minor: assemble_pdf=false with >1 accepted page assembles
+    a PDF and discloses the override in result + manifest."""
+    img, quad = receipt_image()
+    s1 = store.put(png_bytes(img))
+    img2, _ = receipt_image(stamp=True)
+    s2 = store.put(png_bytes(img2))
+    ctx = store.ctx({
+        "sources": [s1, s2], "profile": "receipt",
+        "assemble_pdf": False,
+    })
+    result = scan.run(ctx, predictor=predictor_for(quad))
+    data = result["data"]
+    validate_completed(data)
+    assert produced_bytes(
+        result, ctx, "variant-archival_color.pdf"
+    ).startswith(b"%PDF-")
+    note = data["confidence_summary"]["components"]["assemble_pdf_note"]
+    assert "overridden" in note and "2 accepted" in note
+    manifest = manifest_of(result, ctx)
+    assert manifest["assemble_pdf_requested"] is False
+    assert manifest["assemble_pdf_effective"] is True
+    assert manifest["assemble_pdf_note"] == note
+
+
+def test_lone_image_dpi_and_icc_guard(store: Store) -> None:
+    """Minors: lone-image variants carry 300 dpi; a bogus source
+    ICC profile is dropped, a valid one is propagated."""
+    from PIL import ImageCms
+
+    img, quad = receipt_image()
+    source = store.put(png_bytes(img))
+    ctx = store.ctx({
+        "sources": [source], "profile": "receipt",
+        "variants": ["archival_color", "bw_sauvola"],
+        "assemble_pdf": False,
+    })
+    result = scan.run(ctx, predictor=predictor_for(quad))
+    jpg = produced_bytes(result, ctx, "variant-archival_color.jpg")
+    with Image.open(io.BytesIO(jpg)) as pil:
+        assert pil.info["dpi"] == (300, 300)
+    png = produced_bytes(result, ctx, "variant-bw_sauvola.png")
+    with Image.open(io.BytesIO(png)) as pil:
+        assert abs(pil.info["dpi"][0] - 300) < 1
+    # Bogus ICC embedded in the source must not propagate.
+    buf = io.BytesIO()
+    Image.fromarray(img).save(
+        buf, format="PNG", icc_profile=b"bogus" * 40
+    )
+    source = store.put(buf.getvalue())
+    ctx = store.ctx({
+        "sources": [source], "profile": "receipt",
+        "assemble_pdf": False,
+    })
+    result = scan.run(ctx, predictor=predictor_for(quad))
+    jpg = produced_bytes(result, ctx, "variant-archival_color.jpg")
+    with Image.open(io.BytesIO(jpg)) as pil:
+        assert not pil.info.get("icc_profile")
+    # A structurally valid profile does propagate to colour pages.
+    profile = ImageCms.ImageCmsProfile(
+        ImageCms.createProfile("sRGB")
+    ).tobytes()
+    buf = io.BytesIO()
+    Image.fromarray(img).save(buf, format="PNG", icc_profile=profile)
+    source = store.put(buf.getvalue())
+    ctx = store.ctx({
+        "sources": [source], "profile": "receipt",
+        "assemble_pdf": False,
+    })
+    result = scan.run(ctx, predictor=predictor_for(quad))
+    jpg = produced_bytes(result, ctx, "variant-archival_color.jpg")
+    with Image.open(io.BytesIO(jpg)) as pil:
+        assert pil.info.get("icc_profile") == profile
+    assert scan._valid_icc_profile(b"bogus" * 40) is None
+    assert scan._valid_icc_profile(profile) == profile
+
+
+def test_duplicate_source_override_semantics(store: Store) -> None:
+    """Minor (documented semantics): an artifact-id override
+    applies to every duplicate occurrence; an index override
+    applies only to that occurrence."""
+    img, quad = receipt_image(pale=True)
+    source = store.put(png_bytes(img))
+
+    def exploding(image: np.ndarray) -> dict:
+        raise AssertionError("predictor must not run for overrides")
+
+    ctx = store.ctx({
+        "sources": [source, source], "profile": "receipt",
+        "quad_overrides": {source: quad.tolist()},
+    })
+    result = scan.run(ctx, predictor=exploding)
+    assert result["data"]["needs_review"] is False
+    pages = manifest_of(result, ctx)["pages"]
+    assert [p["reason"] for p in pages] == ["quad_override"] * 2
+    # Index override covers only occurrence 0; occurrence 1 goes
+    # through detection and reviews on the weak peak veto.
+    ctx = store.ctx({
+        "sources": [source, source], "profile": "receipt",
+        "quad_overrides": {"0": quad.tolist()},
+    })
+    calls = {"n": 0}
+
+    def weak(image: np.ndarray) -> dict:
+        calls["n"] += 1
+        return weak_predictor(image)
+
+    result = scan.run(ctx, predictor=weak)
+    assert calls["n"] == 1
+    assert result["data"]["needs_review"] is True
+    assert result["data"]["review_items"][0]["source_index"] == 1
