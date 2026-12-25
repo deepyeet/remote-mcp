@@ -1,0 +1,35 @@
+[project]
+name = "remote-mcp-doc-worker"
+version = "0.1.0"
+description = "Isolated document worker image dependencies (U2.1a); private local-only builds, never published"
+requires-python = ">=3.12,<3.13"
+# Exact pins only. uv.lock (committed) hash-locks the full transitive
+# set; the Dockerfile installs with `uv sync --frozen` and fails on any
+# drift. Versions observed/pinned in deploy/doc-worker/ledger.json and
+# benchmarks/pyproject.toml (U0.4/U2.0a); rapidocr 3.10.1 wheel sha256
+# is additionally bound in models/MANIFEST.sha256. No runtime model
+# downloads: RapidOCR bundled ONNX are stripped at image build and the
+# verified models mount is the only model source.
+dependencies = [
+    "jsonschema==4.26.0",
+    "numpy==2.5.5",
+    "ocrmypdf==17.15.1",
+    "onnxruntime==1.32.0",
+    "opencv-python-headless==5.1.0.95",
+    "pdfplumber==0.11.11",
+    "pikepdf[pdfa]==10.19.0",
+    "Pillow==13.0.0",
+    "pypdf==7.4.2",
+    "pypdfium2==5.16.0",
+    "rapidocr==3.10.1",
+]
+
+[tool.uv]
+package = false
+# The worker runs on linux/amd64 (juju-vm) and linux/arm64 (Pi, U4.1)
+# only; restrict resolution so the lock cannot silently pick a
+# platform wheel that does not exist for either target.
+environments = [
+    "sys_platform == 'linux' and platform_machine == 'x86_64'",
+    "sys_platform == 'linux' and platform_machine == 'aarch64'",
+]
