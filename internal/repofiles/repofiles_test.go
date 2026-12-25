@@ -322,3 +322,29 @@ func TestGitEnvHardening(t *testing.T) {
 		t.Fatalf("files = %q", rels(snap))
 	}
 }
+
+// TestWorktreeIsItsOwnRepository: a linked worktree snapshots as its
+// own root, so the index manager keys it separately from the main
+// checkout.
+func TestWorktreeIsItsOwnRepository(t *testing.T) {
+	root := makeRepo(t, map[string]string{"a.txt": "alpha\n"})
+	runGitT(t, root, "add", "-A")
+	runGitT(t, root, "commit", "-q", "-m", "one")
+	wt := filepath.Join(t.TempDir(), "linked")
+	runGitT(t, root, "worktree", "add", "-q", wt)
+	got, err := Root(context.Background(), wt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _ := filepath.EvalSymlinks(wt)
+	if got != want {
+		t.Fatalf("worktree Root = %q, want %q", got, want)
+	}
+	snap, err := Take(context.Background(), got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Files) != 1 || snap.Files[0].Rel != "a.txt" {
+		t.Fatalf("worktree files = %q", rels(snap))
+	}
+}
