@@ -437,7 +437,9 @@ cost/accuracy knob; OCRmyPDF path caps ~2000 px (V, brief). Receipt small print:
 original. `box_thresh` 0.7 may drop faint thermal text, sweep 0.5/0.6/0.7; `unclip_ratio` 2.0 can merge adjacent receipt lines,
 sweep 1.5. Crop: `get_rotate_crop_image` perspective-crops each quad to a horizontal strip.
 
-Classification (V): PP-OCRv6 has **no cls model**; reuse PP-OCRv5 cls (PP-LCNet textline orientation), shape [3,80,160], labels
+Classification (V): PP-OCRv6 has **no cls model**; reuse the bundled PP-OCRv4 cls
+(`ch_ppocr_mobile_v2.0_cls_mobile.onnx`, RapidOCR registry `onnx/PP-OCRv4/cls`; U0.4 verified
+the artifact provenance -- earlier text here mislabelled it PP-OCRv5 PP-LCNet), labels
 0/180, rotate crop 180 iff label 180 and score > cls_thresh (default 0.9); sort by aspect, batch 6.
 `python/rapidocr/ch_ppocr_cls/main.py:TextClassifier`.
 https://github.com/RapidAI/RapidOCR/blob/main/python/rapidocr/ch_ppocr_cls/main.py. Only fixes 180-degree line flips, not page

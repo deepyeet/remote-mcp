@@ -167,7 +167,7 @@ REQUIRED_IDS = {
     "libheif",
     "noto-sans-cjk",
     "pillow-heif-wheel",
-    "rapidocr-ppocrv5-cls",
+    "rapidocr-ppocrv4-cls",
     "x265",
 }
 
@@ -612,14 +612,22 @@ def _validate_specific(entry: dict[str, Any]) -> list[str]:
                 "imagehash: assumed BSD-2 provenance must stay gated "
                 "required_before_use=true until verified at pin"
             )
-    if eid == "rapidocr-ppocrv5-cls":
+    if eid == "rapidocr-ppocrv4-cls":
         if entry["kind"] != "model" or not entry["weights_license"]:
             errors.append(
-                "rapidocr-ppocrv5-cls: must be a model entry stating weights_license"
+                "rapidocr-ppocrv4-cls: must be a model entry stating weights_license"
             )
-        if "pp-ocrv6 has no cls" not in notes or "distinct" not in notes:
+        if (
+            "pp-ocrv6 has no cls" not in notes
+            or "distinct" not in notes
+            or "pp-ocrv4" not in notes
+            or "ch_ppocr_mobile_v2.0_cls_mobile.onnx" not in notes
+            or "onnx/pp-ocrv4/cls" not in notes
+        ):
             errors.append(
-                "rapidocr-ppocrv5-cls: notes must distinguish it from the "
+                "rapidocr-ppocrv4-cls: notes must record the PP-OCRv4 "
+                "ch_ppocr_mobile_v2.0_cls_mobile.onnx provenance "
+                "(registry onnx/PP-OCRv4/cls) and distinguish it from the "
                 "PP-OCRv6 det/rec models (PP-OCRv6 has no cls model)"
             )
     # Not in the default worker image: optional/host postures are pinned so

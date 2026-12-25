@@ -3656,19 +3656,19 @@
       "weights_license": null
     },
     {
-      "attribution": "Retain upstream notices for RapidOCR PP-OCRv5 cls model (PP-LCNet textline orientation).",
+      "attribution": "Retain upstream notices for RapidOCR PP-OCRv4 cls model (ch_ppocr_mobile_v2.0_cls_mobile.onnx).",
       "code_license": "Apache-2.0",
       "conversion": "vendor_artifact",
       "conversion_script_commit": null,
       "dataset_terms": null,
       "font_license": null,
-      "id": "rapidocr-ppocrv5-cls",
+      "id": "rapidocr-ppocrv4-cls",
       "kind": "model",
       "license_text_sha256": null,
       "local_private_ok": true,
       "modifications": "None planned; unmodified upstream artifact.",
-      "name": "RapidOCR PP-OCRv5 cls model (PP-LCNet textline orientation)",
-      "notes": "Distinct PP-OCRv5 cls model: PP-OCRv6 has no cls model, so the PP-OCRv5 PP-LCNet textline-orientation classifier (shape [3,80,160], labels 0/180) is reused alongside the PP-OCRv6 det/rec models. Pin this cls ONNX artifact and its SHA-256 separately; a PP-OCRv6 det/rec pin does not clear the cls model, and vice versa.",
+      "name": "RapidOCR PP-OCRv4 cls model (ch_ppocr_mobile_v2.0_cls_mobile.onnx)",
+      "notes": "Distinct PP-OCRv4 cls model: PP-OCRv6 has no cls model, so the bundled PP-OCRv4 textline-orientation classifier ch_ppocr_mobile_v2.0_cls_mobile.onnx (RapidOCR registry onnx/PP-OCRv4/cls, labels 0/180) is reused alongside the PP-OCRv6 det/rec models; it is not a PP-OCRv5 model. Pin this cls ONNX artifact and its SHA-256 separately; a PP-OCRv6 det/rec pin does not clear the cls model, and vice versa.",
       "phases": [
         0,
         2,
@@ -3683,10 +3683,11 @@
       "required_before_use": true,
       "source_refs": [
         "deep-dive section 3.1",
-        "plan-v2 P0-2"
+        "plan-v2 P0-2",
+        "U0.4 prototype report cls provenance correction"
       ],
       "tier": "green",
-      "upstream": "RapidOCR PP-OCRv5 cls model (PP-LCNet textline orientation)",
+      "upstream": "RapidOCR PP-OCRv4 cls model (ch_ppocr_mobile_v2.0_cls_mobile.onnx)",
       "upstream_commit": null,
       "usage": "embed",
       "version_observed": null,
@@ -3705,7 +3706,7 @@
       "local_private_ok": true,
       "modifications": "None planned; unmodified upstream artifact.",
       "name": "RapidOCR PP-OCRv6-medium models",
-      "notes": "PP-OCRv6-medium escalation if small misses small print; VM receipt profile candidate. Vendor pinned ONNX + SHA-256 per det/rec artifact; PP-OCRv6 has no cls model (see rapidocr-ppocrv5-cls).",
+      "notes": "PP-OCRv6-medium escalation if small misses small print; VM receipt profile candidate. Vendor pinned ONNX + SHA-256 per det/rec artifact; PP-OCRv6 has no cls model (see rapidocr-ppocrv4-cls).",
       "phases": [
         0,
         2,
@@ -3742,7 +3743,7 @@
       "local_private_ok": true,
       "modifications": "None planned; unmodified upstream artifact.",
       "name": "RapidOCR PP-OCRv6-small models",
-      "notes": "Default PP-OCRv6-small ONNX (en+chi_sim+chi_tra+ja+Latin); Phase 0 tunes limit_side_len/box_thresh/unclip_ratio. Vendor pinned ONNX + SHA-256 per det/rec artifact; PP-OCRv6 has no cls model (see rapidocr-ppocrv5-cls).",
+      "notes": "Default PP-OCRv6-small ONNX (en+chi_sim+chi_tra+ja+Latin); Phase 0 tunes limit_side_len/box_thresh/unclip_ratio. Vendor pinned ONNX + SHA-256 per det/rec artifact; PP-OCRv6 has no cls model (see rapidocr-ppocrv4-cls).",
       "phases": [
         0,
         2,
@@ -3779,7 +3780,7 @@
       "local_private_ok": true,
       "modifications": "None planned; unmodified upstream artifact.",
       "name": "RapidOCR PP-OCRv6-tiny models",
-      "notes": "PP-OCRv6-tiny is hard-forbidden for ja/zh/auto languages (router rejects rapidocr_tiny); any use is limited to explicitly non-ja/zh/auto routing with Phase 0 evidence. Vendor pinned ONNX + SHA-256 per det/rec artifact; PP-OCRv6 has no cls model (see rapidocr-ppocrv5-cls).",
+      "notes": "PP-OCRv6-tiny is hard-forbidden for ja/zh/auto languages (router rejects rapidocr_tiny); any use is limited to explicitly non-ja/zh/auto routing with Phase 0 evidence. Vendor pinned ONNX + SHA-256 per det/rec artifact; PP-OCRv6 has no cls model (see rapidocr-ppocrv4-cls).",
       "phases": [
         0,
         2,

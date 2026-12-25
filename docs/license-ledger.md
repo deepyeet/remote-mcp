@@ -154,9 +154,13 @@ adopting unit (U3.2) before use, like every other entry.
 
 - RapidOCR `tiny` is hard-forbidden for `ja`/`zh`/`auto` (router rejects
   `rapidocr_tiny`); the ledger note is validator-checked.
-- PP-OCRv6 has **no cls model**: `rapidocr-ppocrv5-cls` is a distinct
-  model entry (PP-OCRv5 PP-LCNet textline orientation) pinned separately
-  from the PP-OCRv6 det/rec entries; neither pin clears the other.
+- PP-OCRv6 has **no cls model**: `rapidocr-ppocrv4-cls` is a distinct
+  model entry for the bundled PP-OCRv4 classifier
+  `ch_ppocr_mobile_v2.0_cls_mobile.onnx` (RapidOCR registry
+  `onnx/PP-OCRv4/cls`), pinned separately from the PP-OCRv6 det/rec
+  entries; neither pin clears the other. (U0.4 verified the bundled
+  artifact is PP-OCRv4, not PP-OCRv5 as earlier recorded; the entry
+  remains gated `required_before_use` with no pins recorded.)
 - ImageHash (`imagehash`, phash/dhash near-duplicate candidates) is
   recorded as assumed BSD-2-Clause, provenance `assumed`, gated
   `required_before_use: true` until the pinned license text is verified;
@@ -266,7 +270,7 @@ Included in the default private local worker image (or invoked by it):
 - pyvips (pyvips) [green/embed] [required_before_use]: code: MIT. Attribution: Retain upstream notices for pyvips. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
 - qpdf (qpdf) [green/embed] [required_before_use]: code: Apache-2.0. Attribution: Retain upstream notices for qpdf. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
 - RapidOCR (rapidocr) [green/embed] [required_before_use]: code: Apache-2.0; weights: Apache-2.0 (explicit in default_models.yaml/MODEL_LICENSES.md); dataset: Dictionaries/fonts own terms (separate blocked entry). Attribution: Retain upstream notices for RapidOCR. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
-- RapidOCR PP-OCRv5 cls model (PP-LCNet textline orientation) (rapidocr-ppocrv5-cls) [green/embed] [required_before_use]: code: Apache-2.0; weights: Apache-2.0. Attribution: Retain upstream notices for RapidOCR PP-OCRv5 cls model (PP-LCNet textline orientation). Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
+- RapidOCR PP-OCRv4 cls model (ch_ppocr_mobile_v2.0_cls_mobile.onnx) (rapidocr-ppocrv4-cls) [green/embed] [required_before_use]: code: Apache-2.0; weights: Apache-2.0. Attribution: Retain upstream notices for RapidOCR PP-OCRv4 cls model (ch_ppocr_mobile_v2.0_cls_mobile.onnx). Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
 - RapidOCR PP-OCRv6-medium models (rapidocr-ppocrv6-medium) [green/embed] [required_before_use]: code: Apache-2.0; weights: Apache-2.0; dataset: Dictionaries separate blocked entry. Attribution: Retain upstream notices for RapidOCR PP-OCRv6-medium models. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
 - RapidOCR PP-OCRv6-small models (rapidocr-ppocrv6-small) [green/embed] [required_before_use]: code: Apache-2.0; weights: Apache-2.0; dataset: Dictionaries separate blocked entry. Attribution: Retain upstream notices for RapidOCR PP-OCRv6-small models. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
 - RapidOCR PP-OCRv6-tiny models (rapidocr-ppocrv6-tiny) [green/embed] [required_before_use]: code: Apache-2.0; weights: Apache-2.0; dataset: Dictionaries separate blocked entry. Attribution: Retain upstream notices for RapidOCR PP-OCRv6-tiny models. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.

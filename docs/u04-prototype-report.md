@@ -88,12 +88,11 @@ split; the gate verdict above stands as scored.
   `ch_ppocr_mobile_v2.0_cls_mobile.onnx` is a **PP-OCRv4** artifact
   (RapidOCR registry path `onnx/PP-OCRv4/cls/...`), not PP-OCRv5 as
   earlier U0.4 text stated; PP-OCRv6 ships no cls model. Report and
-  code comments are corrected. The U0.1 ledger entry
-  `rapidocr-ppocrv5-cls` (merged to main, not part of this unit's
-  worktree diff) carries the same mislabel: **follow-up required** --
-  a ledger amendment on main renaming/re-pinning that entry to
-  PP-OCRv4 before any image ships it. The det/rec PP-OCRv6 pins are
-  unaffected.
+  code comments are corrected. The U0.1 ledger entry carried the
+  same mislabel; it has since been renamed `rapidocr-ppocrv4-cls`
+  on main, still gated `required_before_use` with no pins recorded,
+  so it must be pinned/cleared before any image ships it. The
+  det/rec PP-OCRv6 pins are unaffected.
 - **Durable artifacts**: tune-only machine-readable summary and
   contact sheet are retained in-repo (below); generation from the
   test split is refused by the harness. Test-split artifacts are
@@ -266,8 +265,8 @@ pass or an explicit E6 waiver with the failure on record.
 2. **OCR:** RapidOCR PP-OCRv6-**small**, ONNX Runtime, base
    parameters (`limit_side_len=736, box_thresh=0.5,
    unclip_ratio=1.6`), PP-OCRv4 cls
-   (`ch_ppocr_mobile_v2.0_cls_mobile.onnx`; ledger entry still
-   mislabelled `rapidocr-ppocrv5-cls`, amendment follow-up on main).
+   (`ch_ppocr_mobile_v2.0_cls_mobile.onnx`; ledger entry
+   `rapidocr-ppocrv4-cls`, gated `required_before_use`).
    Medium only as an escalation
    profile if real small print misses; tiny only for explicitly
    non-ja/zh/auto routing (router hard-reject otherwise). KV:
@@ -323,12 +322,13 @@ pass or an explicit E6 waiver with the failure on record.
 - **RapidOCR dictionaries/fonts:** amber in the ledger. The PP-OCRv6
   rec model embeds its dictionary and no separate dict/font file was
   used, but pinning is still required before shipping in an image.
-- **Cls ledger entry mislabelled:** the bundled cls model is PP-OCRv4
-  (`ch_ppocr_mobile_v2.0_cls_mobile.onnx`), but the U0.1 ledger entry
-  merged to main is `rapidocr-ppocrv5-cls`. Follow-up on main: ledger
-  amendment renaming/re-pinning it to PP-OCRv4 (this unit does not
-  edit the merged ledger). Until then, do not ship the cls model on
-  the strength of that entry.
+- **Cls ledger entry:** the bundled cls model is PP-OCRv4
+  (`ch_ppocr_mobile_v2.0_cls_mobile.onnx`); the U0.1 ledger entry
+  was mislabelled as PP-OCRv5 and has since been renamed
+  `rapidocr-ppocrv4-cls` on main. It remains gated
+  `required_before_use` with no pins recorded, so do not ship the
+  cls model on the strength of that entry until it is pinned and
+  cleared.
 
 Unblocking any model candidate means recording pinned URL + commit +
 SHA-256 (and conversion script where applicable) in the ledger first,

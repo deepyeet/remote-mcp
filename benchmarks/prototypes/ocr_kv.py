@@ -9,8 +9,8 @@ fetched once into a transient cache, verified, then run offline. The cls
 ``ch_ppocr_mobile_v2.0_cls_mobile.onnx`` -- a PP-OCRv4 artifact (registry
 path ``onnx/PP-OCRv4/cls/...``), NOT PP-OCRv5 and not part of PP-OCRv6,
 which ships no cls model. Earlier U0.4 text mislabelled it PP-OCRv5; the
-U0.1 ledger entry ``rapidocr-ppocrv5-cls`` carries the same mislabel and
-needs a ledger amendment on main (not edited from this unit). No
+U0.1 ledger entry carried the same mislabel and has since been renamed
+``rapidocr-ppocrv4-cls`` on main (still gated, no pins recorded). No
 model-hosting endpoint is trusted at run time: a hash mismatch fails
 closed. Tesseract is not installed on juju-vm and OCRmyPDF needs it, so
 that candidate is documented as unavailable, not silently dropped.

@@ -41,7 +41,7 @@ EXPECTED_IDS = {
     # OCR / layout
     "ocrmypdf", "ocrmypdf-heic-extra", "rapidocr", "rapidocr-ppocrv6-small",
     "rapidocr-ppocrv6-medium", "rapidocr-ppocrv6-tiny", "rapidocr-dicts-fonts",
-    "rapidocr-ppocrv5-cls",
+    "rapidocr-ppocrv4-cls",
     "paddleocr", "tesseract", "tesseract-traineddata", "easyocr", "docling",
     "docling-layout-heron", "docling-tableformer", "mineru", "mineru-models",
     "marker", "surya", "olmocr",
@@ -148,7 +148,7 @@ class TestRealLedger(LedgerTestCase):
         not_default, excluded = rest.split("Not included", 1)
         self.assertIn("Included in the default private local worker image", worker)
         # Default worker content.
-        for eid in ("pillow", "rapidocr", "imagehash", "rapidocr-ppocrv5-cls"):
+        for eid in ("pillow", "rapidocr", "imagehash", "rapidocr-ppocrv4-cls"):
             self.assertIn(f"({eid})", worker, eid)
         # Host/optional/conditional: never claimed as worker content.
         for eid in (
@@ -175,18 +175,34 @@ class TestRealLedger(LedgerTestCase):
         self.assertTrue(e["required_before_use"])
         self.assertTrue(e["local_private_ok"])
 
-    def test_ppocrv5_cls_distinguished_from_v6(self) -> None:
-        cls = entry(self.ledger, "rapidocr-ppocrv5-cls")
+    def test_ppocrv4_cls_distinguished_from_v6(self) -> None:
+        # U0.4 verified the bundled cls artifact is PP-OCRv4
+        # (ch_ppocr_mobile_v2.0_cls_mobile.onnx, registry
+        # onnx/PP-OCRv4/cls), not PP-OCRv5.
+        cls = entry(self.ledger, "rapidocr-ppocrv4-cls")
         self.assertEqual(cls["kind"], "model")
         self.assertEqual(cls["usage"], "embed")
         self.assertTrue(cls["weights_license"])
+        self.assertIn("PP-OCRv4", cls["name"])
+        self.assertIn("ch_ppocr_mobile_v2.0_cls_mobile.onnx", cls["name"])
+        self.assertNotIn("PP-OCRv5", cls["name"])
+        self.assertNotIn("PP-OCRv5", cls["upstream"])
         self.assertIn("PP-OCRv6 has no cls", cls["notes"])
+        self.assertIn("ch_ppocr_mobile_v2.0_cls_mobile.onnx", cls["notes"])
+        self.assertIn("onnx/PP-OCRv4/cls", cls["notes"])
+        # Renamed, not cleared: still gated, no invented pins.
+        self.assertTrue(cls["required_before_use"])
+        self.assertIsNone(cls["upstream_commit"])
+        self.assertIsNone(cls["license_text_sha256"])
+        self.assertIsNone(cls["version_observed"])
+        self.assertEqual(cls["pinned_urls"], [])
         for eid in (
             "rapidocr-ppocrv6-small",
             "rapidocr-ppocrv6-medium",
             "rapidocr-ppocrv6-tiny",
         ):
             self.assertIn("no cls model", entry(self.ledger, eid)["notes"], eid)
+            self.assertIn("rapidocr-ppocrv4-cls", entry(self.ledger, eid)["notes"], eid)
 
     def test_not_default_reclassifications(self) -> None:
         expected = {
