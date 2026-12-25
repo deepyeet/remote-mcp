@@ -1,0 +1,357 @@
+#!/usr/bin/env python3
+"""Low-token remote-mcp CLI. `vm` is `mcp vm`; hosts: vm=juju-vm, pi=Pi.
+
+  vm x cmd...                 exec, argv-safe (shlex-joined); prints output
+                              only, polls until done, exit code passthrough.
+                              One quoted arg = shell string: vm x 'a | b'
+                              No args: shell script from stdin heredoc.
+  vm r path... [a-b]          read (range only with one path); content only.
+                              Exit 1 on any error entry, 3 if truncated.
+  vm s pattern [path]         RE2 regex search; path:line:text per match.
+                              Exit 1 no matches, 3 truncated. Server skips
+                              hidden/dependency/binary/>16MiB/symlink entries.
+  vm e path 'old' 'new' [n]   edit_block one-liner, n=expected count (1)
+  vm e path [n] <<'MCP_EOF'   edit_block heredoc (shell cannot expand it):
+  @@@OLD@@@
+  old lines
+  @@@NEW@@@
+  new lines
+  MCP_EOF
+  vm w path [mode] <<'MCP_EOF'   write_file create-only (fails if exists)
+  vm wf path [mode] <<'MCP_EOF'  write_file overwrite/create
+  vm wa path <<'MCP_EOF'         write_file append (existing file only;
+                                 a blind retry after a lost reply duplicates)
+  vm p [cwd] <<'MCP_EOF'         apply_patch (*** Begin Patch ...)
+  vm tools                    list tool names
+  vm <tool> [json|-]          any other remote-mcp tool; - reads JSON stdin
+Relative paths resolve on the remote host (default cwd /home/muse).
+Empty stdin for w/wf/wa is refused (no accidental truncation).
+MCP_RAW=1 prints the client's full JSON instead of the slimmed output.
+"""
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+
+HOSTS = {"vm": "custom.juju_vm_mcp", "pi": "custom.pi_muse"}
+OLD_MARKS = ("@@@OLD@@@", "<<<OLD")
+NEW_MARKS = ("@@@NEW@@@", ">>>NEW")
+
+
+def die(msg):
+    print(f"mcp: {msg}", file=sys.stderr)
+    raise SystemExit(2)
+
+
+def client_path(host):
+    return os.path.expanduser(
+        f"~/workspace/custom-connectors/{HOSTS[host]}/bin/client.py")
+
+
+def call(host, tool, args):
+    """Return (structuredContent, content list); exit on error."""
+    proc = subprocess.run(
+        [sys.executable, client_path(host), "call-tool", "--name", tool,
+         "--arguments-stdin"],
+        input=json.dumps(args), capture_output=True, text=True)
+    if os.environ.get("MCP_RAW") == "1":
+        sys.stdout.write(proc.stdout)
+        sys.stderr.write(proc.stderr)
+        raise SystemExit(proc.returncode)
+    if proc.returncode and not proc.stdout.strip():
+        sys.stderr.write(proc.stderr or f"mcp: {tool} failed\n")
+        raise SystemExit(proc.returncode)
+    try:
+        result = json.loads(proc.stdout)
+    except ValueError:
+        sys.stdout.write(proc.stdout)
+        sys.stderr.write(proc.stderr)
+        raise SystemExit(proc.returncode)
+    if not isinstance(result, dict):
+        print(proc.stdout, file=sys.stderr)
+        raise SystemExit(1)
+    if result.get("isError"):
+        texts = [c.get("text", "") for c in result.get("content", [])
+                 if isinstance(c, dict) and c.get("type") == "text"]
+        sc = result.get("structuredContent")
+        if texts:
+            print("\n".join(texts), file=sys.stderr)
+        if sc:
+            print(json.dumps(sc, ensure_ascii=False), file=sys.stderr)
+        raise SystemExit(1)
+    sc = result.get("structuredContent")
+    return (sc if isinstance(sc, dict) else {}), result.get("content") or []
+
+
+def slim_scalars(sc):
+    out = {k: v for k, v in sc.items()
+           if k != "diff" and (isinstance(v, (str, int, float, bool))
+                               or v is None)}
+    print(json.dumps(out, ensure_ascii=False))
+    if isinstance(sc.get("diff"), str) and sc["diff"]:
+        sys.stdout.write(sc["diff"])
+        if not sc["diff"].endswith("\n"):
+            print()
+
+
+def do_exec(host, rest):
+    if len(rest) == 1:
+        cmd = rest[0]
+    elif rest:
+        cmd = shlex.join(rest)
+    else:
+        cmd = sys.stdin.read()
+    if not cmd.strip():
+        die("x: no command (args or stdin)")
+    sc, _ = call(host, "exec_command", {
+        "cmd": cmd, "yield_time_ms": 30000, "max_output_bytes": 262144})
+    while True:
+        sys.stdout.write(sc.get("output", ""))
+        sys.stdout.flush()
+        if sc.get("dropped_bytes") or sc.get("dropped_bytes_total"):
+            print(f"[dropped_bytes={sc.get('dropped_bytes_total')}]",
+                  file=sys.stderr)
+        if not sc.get("running") and not sc.get("has_more_output"):
+            break
+        sc, _ = call(host, "write_stdin", {
+            "session_id": sc["session_id"], "yield_time_ms": 30000,
+            "wait_for_exit": True, "max_output_bytes": 262144})
+    code = sc.get("exit_code") or 0
+    if code:
+        print(f"[exit {code}]", file=sys.stderr)
+    return code if 0 < code < 256 else (1 if code else 0)
+
+
+def do_read(host, rest):
+    if not rest:
+        die("r: path required")
+    args = {"paths": rest}
+    if len(rest) == 2 and re.fullmatch(r"\d+-\d*|\d*-\d+", rest[1]):
+        a, _, b = rest[1].partition("-")
+        args = {"paths": [rest[0]]}
+        if a:
+            args["start_line"] = int(a)
+        if b:
+            args["end_line"] = int(b)
+    sc, _ = call(host, "read", args)
+    entries = sc.get("entries", [])
+    status = 0
+    for e in entries:
+        if len(entries) > 1:
+            print(f"== {e.get('path')}")
+        if e.get("error"):
+            print(f"{e.get('path')}: {e['error']}", file=sys.stderr)
+            status = 1
+            continue
+        if "content" in e:
+            sys.stdout.write(e["content"])
+            if e["content"] and not e["content"].endswith("\n"):
+                print()
+        elif isinstance(e.get("entries"), list):
+            for sub in e["entries"]:
+                print(sub.get("path") or sub.get("name") or
+                      json.dumps(sub, ensure_ascii=False))
+        else:
+            slim_scalars(e)
+        if e.get("truncated"):
+            print(f"[truncated size={e.get('size')}]", file=sys.stderr)
+            status = status or 3
+    return status
+
+
+def do_search(host, rest):
+    if not rest or len(rest) > 2:
+        die("s: pattern [path]")
+    args = {"pattern": rest[0]}
+    root = rest[1] if len(rest) > 1 else None
+    if root:
+        args["path"] = root
+    sc, _ = call(host, "search", args)
+    matches = sc.get("matches", [])
+    root_is_file = False
+    if root and matches:
+        # server returns basename for a file root, root-relative for a dir
+        info, _ = call(host, "file_info", {"paths": [root]})
+        entries = info.get("entries") or [{}]
+        root_is_file = bool(entries[0].get("exists")
+                            and not entries[0].get("is_dir"))
+    for m in matches:
+        if isinstance(m, dict):
+            path = m.get("path") or m.get("file") or "?"
+            if root_is_file:
+                path = root
+            elif root and not os.path.isabs(path):
+                path = os.path.join(root, path)
+            line = m.get("line", m.get("line_number", m.get("lineno", "?")))
+            text = m.get("text", m.get("content", m.get("line_text", "")))
+            print(f"{path}:{line}:{text}")
+        else:
+            print(m)
+    if sc.get("truncated"):
+        print("[truncated]", file=sys.stderr)
+        return 3
+    return 0 if matches else 1
+
+
+def parse_count(s):
+    try:
+        n = int(s)
+    except ValueError:
+        die("e: bad count")
+    if n < 1:
+        die("e: bad count")
+    return n
+
+
+def parse_edit_stdin(text):
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    if not lines or lines[0].strip() not in OLD_MARKS:
+        die("e: stdin must start with @@@OLD@@@ (or pass 'old' 'new' args)")
+    splits = [i for i, ln in enumerate(lines) if ln.strip() in NEW_MARKS]
+    if not splits:
+        die("e: missing @@@NEW@@@ separator")
+    if len(splits) > 1:
+        die("e: multiple @@@NEW@@@ lines; marker collision, use vm p")
+    split = splits[0]
+    if any(ln.strip() in OLD_MARKS for ln in lines[split + 1:]):
+        die("e: @@@OLD@@@ inside NEW block; marker collision, use vm p")
+    old = "".join(ln + "\n" for ln in lines[1:split])
+    new = "".join(ln + "\n" for ln in lines[split + 1:])
+    if not old:
+        die("e: empty OLD block")
+    return old, new
+
+
+def do_edit(host, rest):
+    if not rest:
+        die("e: path required")
+    path, rest = rest[0], rest[1:]
+    count = 1
+    if len(rest) >= 2:
+        if len(rest) > 3:
+            die("e: too many args")
+        old, new = rest[0], rest[1]
+        if len(rest) == 3:
+            count = parse_count(rest[2])
+    else:
+        if rest:
+            count = parse_count(rest[0])
+        old, new = parse_edit_stdin(sys.stdin.read())
+    sc, _ = call(host, "edit_block", {
+        "path": path, "old_string": old, "new_string": new,
+        "expected_replacements": count})
+    slim_scalars(sc)
+    return 0
+
+
+def do_write(host, mode, rest):
+    if not rest or len(rest) > (1 if mode == "wa" else 2):
+        die("w: path [mode]" if mode != "wa" else "wa: path")
+    content = sys.stdin.read()
+    if not content:
+        die("w: empty stdin refused (forgot heredoc? use vm x touch for "
+            "an empty file)")
+    if mode == "wa":
+        args = {"path": rest[0], "content": content, "append": True}
+    else:
+        args = {"path": rest[0], "content": content, "create_parents": True}
+        if mode == "wf":
+            args["overwrite"] = True
+        if len(rest) > 1:
+            if not re.fullmatch(r"0?[0-7]{3}", rest[1]):
+                die("w: mode must be octal like 755")
+            args["mode"] = rest[1]
+    sc, _ = call(host, "write_file", args)
+    slim_scalars(sc)
+    return 0
+
+
+def do_patch(host, rest):
+    if len(rest) > 1:
+        die("p: [cwd]")
+    args = {"patch": sys.stdin.read()}
+    if rest:
+        args["cwd"] = rest[0]
+    if not args["patch"].strip():
+        die("p: empty patch on stdin")
+    sc, _ = call(host, "apply_patch", args)
+    for a in sc.get("applied", []):
+        print(f"{a.get('action')} {a.get('path')} "
+              f"+{a.get('lines_added', 0)}/-{a.get('lines_removed', 0)}")
+    if not sc.get("applied"):
+        slim_scalars(sc)
+    return 0
+
+
+def do_tools(host):
+    proc = subprocess.run([sys.executable, client_path(host), "list-tools"],
+                          capture_output=True, text=True)
+    if proc.returncode:
+        sys.stderr.write(proc.stderr)
+        return proc.returncode
+    tools = json.loads(proc.stdout).get("tools", [])
+    print(" ".join(t["name"] for t in tools))
+    return 0
+
+
+def main(argv):
+    if argv and argv[0] in ("-h", "help"):
+        print(__doc__)
+        return 0
+    if len(argv) < 2 or argv[0] not in HOSTS:
+        print(__doc__, file=sys.stderr)
+        return 2
+    host, cmd, rest = argv[0], argv[1], argv[2:]
+    if cmd in ("-h", "help"):
+        if rest:
+            die("help: no args")
+        print(__doc__)
+        return 0
+    if cmd == "x":
+        return do_exec(host, rest)
+    if cmd == "r":
+        return do_read(host, rest)
+    if cmd == "s":
+        return do_search(host, rest)
+    if cmd == "e":
+        return do_edit(host, rest)
+    if cmd in ("w", "wf", "w!"):
+        return do_write(host, "wf" if cmd != "w" else "w", rest)
+    if cmd in ("wa", "w+"):
+        return do_write(host, "wa", rest)
+    if cmd == "p":
+        return do_patch(host, rest)
+    if cmd == "tools":
+        if rest:
+            die("tools: no args")
+        return do_tools(host)
+    if len(rest) > 1:
+        die(f"{cmd}: one JSON argument (or - for stdin)")
+    raw = sys.stdin.read() if rest == ["-"] else (rest[0] if rest else "{}")
+    try:
+        args = json.loads(raw)
+    except ValueError:
+        die(f"{cmd}: argument is not JSON")
+    if not isinstance(args, dict):
+        die(f"{cmd}: JSON argument must be an object")
+    sc, content = call(host, cmd, args)
+    if sc:
+        print(json.dumps(sc, ensure_ascii=False))
+    for item in content:
+        if isinstance(item, dict) and item.get("type") == "text":
+            if item.get("text") and item["text"] != "tool completed":
+                print(item["text"])
+        else:
+            print(json.dumps(item, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main(sys.argv[1:]))
+    except BrokenPipeError:
+        raise SystemExit(0)

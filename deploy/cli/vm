@@ -1,0 +1,3 @@
+#!/bin/sh
+# vm = mcp vm (juju-vm). See ~/workspace/bin/mcp -h via: vm help
+exec "$HOME/workspace/bin/mcp" vm "$@"
