@@ -124,7 +124,7 @@ func TestAuth(t *testing.T) {
 }
 
 func TestSummarizeArgsRedacts(t *testing.T) {
-	out := SummarizeArgs(json.RawMessage(`{"cmd":"ls -la","env":{"SECRET":"hunter2"},"content":"file body","path":"/tmp/x"}`))
+	out := SummarizeArgs("exec_command", json.RawMessage(`{"cmd":"ls -la","env":{"SECRET":"hunter2"},"content":"file body","path":"/tmp/x"}`))
 	blob, _ := json.Marshal(out)
 	if strings.Contains(string(blob), "hunter2") || strings.Contains(string(blob), "file body") {
 		t.Fatalf("audit summary leaked values: %s", blob)

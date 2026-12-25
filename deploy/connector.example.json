@@ -3,6 +3,7 @@
   "endpoint": "https://example.tail1d4696.ts.net/mcp",
   "tools": [
     "apply_patch",
+    "atomic_edit",
     "copy_path",
     "create_directory",
     "device_info",

@@ -203,7 +203,7 @@ func run() error {
 		result, err := runtime.Call(ctx, principal, tool, args)
 		fields := map[string]any{
 			"principal": principal, "tool": tool,
-			"args":        server.SummarizeArgs(args),
+			"args":        server.SummarizeArgs(tool, args),
 			"duration_ms": time.Since(start).Milliseconds(),
 			"ok":          err == nil && result.Error == "",
 		}
