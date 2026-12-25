@@ -333,6 +333,8 @@ class Client:
                 return False
             sock.recv(1, socket.MSG_PEEK | socket.MSG_DONTWAIT)
         except (OSError, ValueError):
+            # SSLSocket rejects MSG_PEEK flags with ValueError;
+            # readable + unpeekable still means do not reuse.
             return True
         # Readable before send = orderly FIN or framing desync;
         # either way this connection must not be reused.
@@ -813,6 +815,7 @@ def daemon_request(payload, timeout=None):
     if timeout is None:
         timeout = daemon_timeout_for_payload(payload)
     sent = False
+    deadline = time.monotonic() + timeout
     try:
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
             sock.settimeout(timeout)
@@ -822,6 +825,10 @@ def daemon_request(payload, timeout=None):
             chunks = []
             total = 0
             while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError("daemon reply deadline")
+                sock.settimeout(remaining)
                 chunk = sock.recv(65536)
                 if not chunk:
                     break
@@ -898,8 +905,11 @@ def ensure_daemon(wait_seconds=45):
     log_path = daemon_sidecar_path(DAEMON_SOCK, "log")
     # Per-provider log, 0600. The daemon prints only pid/socket
     # readiness -- never headers, tokens, arguments or bodies.
-    log_fd = os.open(log_path,
-                     os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    try:
+        log_fd = os.open(log_path,
+                         os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    except OSError:
+        return False
     try:
         os.fchmod(log_fd, 0o600)
         subprocess.Popen(
@@ -1010,7 +1020,10 @@ def serve_daemon(config, idle_seconds=4 * 3600, client_factory=None):
                         reply(conn, {"error": "daemon request "
                                               "exceeded size cap"})
                         return
-                    chunk = conn.recv(65536)
+                    try:
+                        chunk = conn.recv(65536)
+                    except OSError:
+                        return  # caller went away mid-request
                     if not chunk:
                         return
                     data += chunk
