@@ -161,6 +161,20 @@ EXCLUDED_USAGES = {
 # Entries whose presence and posture are plan invariants, not editorial
 # choices.  Deleting or re-tiering one must fail the check.
 REQUIRED_IDS = {
+    # U2.0a v1.0 pins / deferrals / rejection (E6 Decision F): deleting or
+    # re-posturing one must fail the check.
+    "docaligner-fastvit-t8",
+    "docaligner-lcnet100",
+    "gc-net-weights",
+    "makeacopy-docquadnet-256",
+    "rapidocr",
+    "rapidocr-dicts-fonts",
+    "rapidocr-ppocrv6-small",
+    "tesseract",
+    "tesseract-traineddata",
+    "uvdoc",
+    "verapdf",
+    "verapdf-profiles",
     "ghostscript",
     "imagehash",
     "libde265",
@@ -169,6 +183,40 @@ REQUIRED_IDS = {
     "pillow-heif-wheel",
     "rapidocr-ppocrv4-cls",
     "x265",
+}
+
+# U2.0a (plan v2.1 / E6 Decision F): v1.0 pinned-and-cleared entries, the
+# Debian Tesseract pin plan, deferred models, and the GC-Net rejection.
+# Posture is enforced here; exact artifact hashes live in
+# models/MANIFEST.sha256 and are cross-checked against ledger notes in
+# check() (validate_model_manifest), so neither file can drift alone.
+V1_PINNED_CLEARED = {
+    "docaligner-lcnet100": "embed",
+    "docaligner-fastvit-t8": "embed",
+    "rapidocr": "embed",
+    "rapidocr-ppocrv6-small": "embed",
+    "rapidocr-ppocrv4-cls": "embed",
+    "tesseract": "invoke_unmodified",
+    "verapdf": "host_tooling",
+    "verapdf-profiles": "host_tooling",
+}
+V1_DEFERRED = {"makeacopy-docquadnet-256", "uvdoc"}
+MODEL_MANIFEST_FILES = {
+    "lcnet100_h_e_bifpn_256_fp32.onnx",
+    "fastvit_t8_h_e_bifpn_256_fp32.onnx",
+    "PP-OCRv6_det_small.onnx",
+    "PP-OCRv6_rec_small.onnx",
+    "ch_ppocr_mobile_v2.0_cls_mobile.onnx",
+    "verapdf-greenfield-1.30.4-installer.zip",
+    "tesseract-ocr_5.3.0-2_amd64.deb",
+    "tesseract-ocr_5.3.0-2_arm64.deb",
+    "libtesseract5_5.3.0-2_amd64.deb",
+    "libtesseract5_5.3.0-2_arm64.deb",
+    "tesseract-ocr-eng_4.1.0-2_all.deb",
+    "tesseract-ocr-jpn_4.1.0-2_all.deb",
+    "tesseract-ocr-jpn-vert_4.1.0-2_all.deb",
+    "tesseract-ocr-chi-sim_4.1.0-2_all.deb",
+    "tesseract-ocr-chi-tra_4.1.0-2_all.deb",
 }
 
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
@@ -630,6 +678,58 @@ def _validate_specific(entry: dict[str, Any]) -> list[str]:
                 "(registry onnx/PP-OCRv4/cls) and distinguish it from the "
                 "PP-OCRv6 det/rec models (PP-OCRv6 has no cls model)"
             )
+    # U2.0a v1.0 pin posture (E6 Decision F).
+    if eid in V1_PINNED_CLEARED:
+        if entry["usage"] != V1_PINNED_CLEARED[eid]:
+            errors.append(
+                f"{eid}: U2.0a v1.0 pin usage must stay "
+                f"{V1_PINNED_CLEARED[eid]}")
+        if entry["required_before_use"] is not False:
+            errors.append(
+                f"{eid}: U2.0a v1.0 pin must stay cleared "
+                "(required_before_use=false) with pinned commit/license "
+                "hash/URLs/version/attribution")
+        if not re.search(r"\b[0-9a-f]{64}\b", notes):
+            errors.append(
+                f"{eid}: U2.0a pin notes must record an artifact sha256 "
+                "(cross-checked against models/MANIFEST.sha256)")
+    if eid in V1_DEFERRED:
+        if entry["usage"] != "optional_escalation" \
+                or entry["required_before_use"] is not True \
+                or "deferred" not in notes:
+            errors.append(
+                f"{eid}: DEFERRED v1.1/post-U2.7 in U2.0a; must stay "
+                "optional_escalation, required_before_use=true, notes "
+                "recording the deferral (never in the v1.0 worker image)")
+    if eid == "gc-net-weights":
+        if entry["tier"] != "amber" \
+                or entry["usage"] != "blocked_pending_provenance" \
+                or "rejected" not in notes:
+            errors.append(
+                "gc-net-weights: REJECTED in U2.0a; must stay amber/"
+                "blocked_pending_provenance with the rejection recorded "
+                "(code license does not grant the weights)")
+    if eid == "rapidocr-dicts-fonts":
+        if entry["tier"] != "amber" \
+                or entry["usage"] != "blocked_pending_provenance" \
+                or "excluded" not in notes \
+                or "zero standalone" not in notes:
+            errors.append(
+                "rapidocr-dicts-fonts: EXCLUDED from v1.0 in U2.0a; must "
+                "stay amber/blocked with zero standalone dict/font files")
+    if eid == "tesseract" and ("bookworm" not in notes
+                               or "5.3.0-2" not in notes):
+        errors.append(
+            "tesseract: notes must record the Debian bookworm 5.3.0-2 "
+            "exact-version pin plan for U2.1")
+    if eid == "tesseract-traineddata":
+        if entry["required_before_use"] is not True \
+                or "1:4.1.0-2" not in notes or "blocker" not in notes:
+            errors.append(
+                "tesseract-traineddata: U2.0a pin plan (Debian bookworm "
+                "1:4.1.0-2) stays gated required_before_use=true until "
+                "U2.1 verifies in-image hashes and the Debian source "
+                "mapping (blocker recorded in notes)")
     # Not in the default worker image: optional/host postures are pinned so
     # the NOTICE worker section cannot silently re-absorb them.
     not_default = {
@@ -740,11 +840,61 @@ def extract_notice_block(markdown: str) -> str | None:
     return "\n".join(lines) + "\n"
 
 
+def validate_model_manifest(manifest_path: Path, ledger: Any) -> list[str]:
+    """Cross-check models/MANIFEST.sha256 against the ledger (U2.0a).
+
+    Every required v1.0 artifact file must be listed exactly once with a
+    sha256 that also appears in some ledger entry's notes, and every
+    manifest hash must be recorded in the ledger: neither file can drift
+    or be edited alone to bless a different artifact.
+    """
+    errors: list[str] = []
+    try:
+        text = manifest_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        return [f"model manifest: cannot read {manifest_path}: {exc}"]
+    seen: dict[str, str] = {}
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        m = re.fullmatch(r"([0-9a-f]{64})  ([A-Za-z0-9._-]+)", line)
+        if not m:
+            errors.append(
+                f"model manifest line {lineno}: malformed "
+                f"(want '<sha256>  <filename>'): {line!r}")
+            continue
+        sha, name = m.groups()
+        if name in seen:
+            errors.append(f"model manifest: duplicate filename {name}")
+        seen[name] = sha
+    missing = sorted(MODEL_MANIFEST_FILES - set(seen))
+    extra = sorted(set(seen) - MODEL_MANIFEST_FILES)
+    if missing:
+        errors.append(f"model manifest: missing v1.0 artifacts {missing}")
+    if extra:
+        errors.append(f"model manifest: unexpected artifacts {extra}")
+    notes_blob = ""
+    if isinstance(ledger, dict) and isinstance(ledger.get("entries"), list):
+        notes_blob = "\n".join(
+            e.get("notes", "") for e in ledger["entries"]
+            if isinstance(e, dict))
+    for name, sha in sorted(seen.items()):
+        if sha not in notes_blob:
+            errors.append(
+                f"model manifest: {name} sha256 {sha} is not recorded "
+                "in any ledger entry notes (manifest/ledger drift)")
+    return errors
+
+
 def check(ledger_path: Path, markdown_path: Path) -> list[str]:
     ledger, errors = _load_ledger(ledger_path)
     if errors:
         return errors
     errors = validate_ledger(ledger)
+    if errors:
+        return errors
+    errors.extend(validate_model_manifest(
+        ledger_path.parent / "models" / "MANIFEST.sha256", ledger))
     if errors:
         return errors
     try:

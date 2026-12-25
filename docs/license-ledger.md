@@ -1,4 +1,4 @@
-# Document pack license & provenance ledger (U0.1)
+# Document pack license & provenance ledger (U0.1, U2.0a pins)
 
 Plan v2 unit `U0.1`. Machine-readable source of truth:
 `deploy/doc-worker/ledger.json`. Validator/NOTICE generator:
@@ -46,15 +46,15 @@ PyMuPDF dependency inside fillpdf/nfsarch33, recorded on those entries).
   `provenance_status` (`verified` = license identified in research marked
   V; `assumed`/`unknown` = not verified there), `source_refs`, plus
   `modifications`, `attribution`, and `notes`.
-- **No invented pins.** In this initial ledger every `upstream_commit` and
-  `license_text_sha256` is `null` and every `pinned_urls` is empty, because
-  research verified license *identity*, not pinned artifacts. Any entry that
-  is unpinned, or whose provenance is `assumed`/`unknown`, must carry
-  `required_before_use: true`. The adopting unit (U2.1 for the image,
-  U4.3 for Docling/MinerU, and so on) pins commit + license-text hash +
-  URLs, records the evidence, and only then flips the flag. A green
-  `--check` therefore means "internally consistent and honestly gated",
-  not "cleared to ship".
+- **No invented pins.** U0.1 recorded license *identity* only (all pins
+  null/empty, everything gated). U2.0a pinned the v1.0 models/engines
+  below with observed artifacts; every other entry stays as U0.1 left it.
+  Any entry that is unpinned, or whose provenance is `assumed`/`unknown`,
+  must carry `required_before_use: true`. The adopting unit (U2.1 for the
+  image, U4.3 for Docling/MinerU, and so on) pins commit + license-text
+  hash + URLs, records the evidence, and only then flips the flag. A green
+  `--check` means "internally consistent, honestly gated, and the U2.0a
+  manifest cross-checks the ledger" — not "cleared to publish".
 - **Amber never clears in place.** While an entry is tier `amber`,
   `required_before_use` must stay `true` even if it becomes fully pinned
   and verified: the pin is evidence for the provenance review, not
@@ -219,6 +219,45 @@ Special cases:
   exception is the only sanctioned shape, and its usage is pinned to
   `private_local_exception`.
 
+## U2.0a v1.0 pins, waivers, deferrals (2026-12-25)
+
+Plan v2.1 `U2.0a` / E6 adjudication Decision F. Artifact hashes are in
+`deploy/doc-worker/models/MANIFEST.sha256`, cross-checked against ledger
+notes by `gen_notice.py --check`; license-text URLs/hashes are in
+`deploy/doc-worker/licenses/README.md` (U2.1/U2.0b fetch, verify, bundle).
+
+- **Pinned and cleared:** DocAligner `lcnet100`
+  (`lcnet100_h_e_bifpn_256_fp32.onnx`, sha256 `f4117b78…`) and
+  `fastvit_t8` (`fastvit_t8_h_e_bifpn_256_fp32.onnx`, `950070fd…`) at
+  DocsaidLab/DocAligner commit `3275b0f0…` (tag 1.1.1), Apache-2.0,
+  downloaded from the official Google Drive `file_id`s recorded upstream
+  and hash-verified (third-party mirrors rejected as provenance
+  substitutes; no pip runtime download). RapidOCR 3.10.1
+  (commit `b6aaed12…`, wheel sha256 `2ee479ab…`) with
+  PP-OCRv6-small det/rec (`090f04ab…` / `6f327246…`) and, separately,
+  PP-OCRv4 cls `ch_ppocr_mobile_v2.0_cls_mobile.onnx` (`e47acedf…`),
+  Apache-2.0, ModelScope v3.10.0 registry URLs. veraPDF 1.30.4
+  (commit `0d326003…`, installer zip `04415ef3…`, MPL-2.0 chosen) and
+  veraPDF validation profiles 1.30.4 (commit `8be0c882…`, CC BY 4.0) as
+  **host/CI gate tooling only — per-job worker JVM inclusion is waived**
+  (E6 Decision F); the runtime reports `pikepdf.pdfa` verdicts honestly.
+  Tesseract Debian bookworm `tesseract-ocr=5.3.0-2` (+ `libtesseract5`,
+  amd64/arm64 package hashes in the manifest), Apache-2.0, exact-version
+  apt pin plan for the U2.1 image.
+- **Pin plan, still gated (blocker):** `tesseract-traineddata` Debian
+  bookworm `tesseract-ocr-{eng,jpn,jpn-vert,chi-sim,chi-tra}=1:4.1.0-2`
+  package hashes are pinned, but `required_before_use` stays `true`
+  because the Debian orig-source commit mapping is unverified
+  (`upstream_commit` deliberately null); U2.1 verifies in-image hashes
+  and the Debian copyright file, then clears.
+- **Deferred v1.1/post-U2.7 (excluded from v1.0, still gated):**
+  DocQuadNet-256 (commit/license pinned for provenance; NCNN conversion
+  and model hash unpinned) and UVDoc (commit/MIT license pinned;
+  checkpoint and self-export unpinned; third-party ONNX stays amber).
+- **Rejected/excluded:** GC-Net weights (amber; the MIT code license does
+  not grant the weights) and `rapidocr-dicts-fonts` (amber; zero
+  standalone dictionary/font files ship in v1.0).
+
 ## Generated NOTICE
 
 Embedded in the worker image as `NOTICE` (with `sbom.spdx.json`) by U2.1.
@@ -241,8 +280,8 @@ the host/optional section does not enable it by default.
 Included in the default private local worker image (or invoked by it):
 - CPython (cpython) [green/container_layer] [required_before_use]: code: PSF-2.0 (assumed; verify at pin). Attribution: Retain upstream notices for CPython. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
 - Debian bookworm slim base image layers (debian-bookworm-slim-base) [yellow/container_layer] [required_before_use]: code: Mixed per-package licenses (audit SBOM at pin). Attribution: Retain upstream notices for Debian bookworm slim base image layers. Public image: Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review.
-- DocAligner FastViT-T8 heatmap model (docaligner-fastvit-t8) [green/embed] [required_before_use]: code: Apache-2.0; weights: Apache-2.0 (official weights); dataset: Training dataset terms separate; datasets not redistributed. Attribution: Retain upstream notices for DocAligner FastViT-T8 heatmap model. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
-- DocAligner LCNet100 (PP-LCNet100) heatmap model (docaligner-lcnet100) [green/embed] [required_before_use]: code: Apache-2.0; weights: Apache-2.0 (official weights); dataset: Training dataset terms separate; datasets not redistributed. Attribution: Retain upstream notices for DocAligner LCNet100 (PP-LCNet100) heatmap model. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
+- DocAligner FastViT-T8 heatmap model (docaligner-fastvit-t8) [green/embed]: code: Apache-2.0; weights: Apache-2.0 (official weights); dataset: Training dataset terms separate; datasets not redistributed. Attribution: DocAligner by DocsaidLab, Apache License 2.0; license text: https://raw.githubusercontent.com/DocsaidLab/DocAligner/3275b0f07f8e99d8c01cb0774dea2549be1416b6/LICENSE Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
+- DocAligner LCNet100 (PP-LCNet100) heatmap model (docaligner-lcnet100) [green/embed]: code: Apache-2.0; weights: Apache-2.0 (official weights); dataset: Training dataset terms separate; datasets not redistributed. Attribution: DocAligner by DocsaidLab, Apache License 2.0; license text: https://raw.githubusercontent.com/DocsaidLab/DocAligner/3275b0f07f8e99d8c01cb0774dea2549be1416b6/LICENSE Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
 - ExifTool (exiftool) [yellow/invoke_unmodified] [required_before_use]: code: Artistic-1.0-Perl OR GPL-1.0+ (dual; Artistic choice recorded). Attribution: Retain upstream notices for ExifTool. Public image: Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review.
 - FFmpeg (bundled delegate in opencv-python wheels) (ffmpeg) [yellow/dynamic_link] [required_before_use]: code: LGPL-2.1 (wheel bundle; build flags must be audited). Attribution: Retain upstream notices for FFmpeg (bundled delegate in opencv-python wheels). Public image: Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review.
 - fontTools (fonttools) [green/embed] [required_before_use]: code: MIT (assumed; verify at pin). Attribution: Retain upstream notices for fontTools. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
@@ -250,7 +289,6 @@ Included in the default private local worker image (or invoked by it):
 - libde265 (HEVC decoder) (libde265) [yellow/decode_only_dynamic_link] [required_before_use]: code: LGPL-3.0. Attribution: Retain upstream notices for libde265 (HEVC decoder). Public image: Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review.
 - libheif (libheif) [yellow/decode_only_dynamic_link] [required_before_use]: code: LGPL-3.0. Attribution: Retain upstream notices for libheif. Public image: Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review.
 - libvips (libvips) [yellow/dynamic_link] [required_before_use]: code: LGPL-2.1+. Attribution: Retain upstream notices for libvips. Public image: Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review.
-- MakeACopy DocQuadNet-256 corner+mask model (makeacopy-docquadnet-256) [green/embed] [required_before_use]: code: Apache-2.0; weights: Apache-2.0 (NOTICE grants trained weights); dataset: Training datasets not redistributed; terms separate. Attribution: Retain upstream notices for MakeACopy DocQuadNet-256 corner+mask model. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
 - Noto Sans CJK (noto-sans-cjk) [green/font_subset_embed] [required_before_use]: font: SIL Open Font License 1.1 (OFL; version/RFN declaration to verify at pin). Attribution: Retain upstream notices for Noto Sans CJK. Public image: Public image/PDFs may embed OFL subsets with copyright and OFL notice retained; the font itself must not be sold standalone, and any standalone modified font must follow OFL renaming rules.
 - NumPy (numpy) [green/embed] [required_before_use]: code: BSD-3-Clause (assumed; verify at pin). Attribution: Retain upstream notices for NumPy. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
 - OCRmyPDF (ocrmypdf) [yellow/embed] [required_before_use]: code: MPL-2.0. Attribution: Retain upstream notices for OCRmyPDF. Public image: Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review.
@@ -269,15 +307,14 @@ Included in the default private local worker image (or invoked by it):
 - pypdfium2 (pypdfium2) [green/embed] [required_before_use]: code: BSD-3-Clause / Apache-2.0 bindings. Attribution: Retain upstream notices for pypdfium2. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
 - pyvips (pyvips) [green/embed] [required_before_use]: code: MIT. Attribution: Retain upstream notices for pyvips. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
 - qpdf (qpdf) [green/embed] [required_before_use]: code: Apache-2.0. Attribution: Retain upstream notices for qpdf. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
-- RapidOCR (rapidocr) [green/embed] [required_before_use]: code: Apache-2.0; weights: Apache-2.0 (explicit in default_models.yaml/MODEL_LICENSES.md); dataset: Dictionaries/fonts own terms (separate blocked entry). Attribution: Retain upstream notices for RapidOCR. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
-- RapidOCR PP-OCRv4 cls model (ch_ppocr_mobile_v2.0_cls_mobile.onnx) (rapidocr-ppocrv4-cls) [green/embed] [required_before_use]: code: Apache-2.0; weights: Apache-2.0. Attribution: Retain upstream notices for RapidOCR PP-OCRv4 cls model (ch_ppocr_mobile_v2.0_cls_mobile.onnx). Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
+- RapidOCR (rapidocr) [green/embed]: code: Apache-2.0; weights: Apache-2.0 (explicit in default_models.yaml/MODEL_LICENSES.md); dataset: Dictionaries/fonts own terms (separate blocked entry). Attribution: Copyright (c) 2021 RapidOCR Authors; Apache License 2.0; license text: https://raw.githubusercontent.com/RapidAI/RapidOCR/b6aaed126997e958f6bd750780dd9de1e0a79bea/LICENSE Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
+- RapidOCR PP-OCRv4 cls model (ch_ppocr_mobile_v2.0_cls_mobile.onnx) (rapidocr-ppocrv4-cls) [green/embed]: code: Apache-2.0; weights: Apache-2.0. Attribution: Copyright (c) 2021 RapidOCR Authors; Apache License 2.0; license text: https://raw.githubusercontent.com/RapidAI/RapidOCR/b6aaed126997e958f6bd750780dd9de1e0a79bea/LICENSE Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
 - RapidOCR PP-OCRv6-medium models (rapidocr-ppocrv6-medium) [green/embed] [required_before_use]: code: Apache-2.0; weights: Apache-2.0; dataset: Dictionaries separate blocked entry. Attribution: Retain upstream notices for RapidOCR PP-OCRv6-medium models. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
-- RapidOCR PP-OCRv6-small models (rapidocr-ppocrv6-small) [green/embed] [required_before_use]: code: Apache-2.0; weights: Apache-2.0; dataset: Dictionaries separate blocked entry. Attribution: Retain upstream notices for RapidOCR PP-OCRv6-small models. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
+- RapidOCR PP-OCRv6-small models (rapidocr-ppocrv6-small) [green/embed]: code: Apache-2.0; weights: Apache-2.0; dataset: Dictionary embedded in rec ONNX; zero standalone dict/font files ship (rapidocr-dicts-fonts excluded). Attribution: Copyright (c) 2021 RapidOCR Authors; Apache License 2.0; license text: https://raw.githubusercontent.com/RapidAI/RapidOCR/b6aaed126997e958f6bd750780dd9de1e0a79bea/LICENSE Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
 - RapidOCR PP-OCRv6-tiny models (rapidocr-ppocrv6-tiny) [green/embed] [required_before_use]: code: Apache-2.0; weights: Apache-2.0; dataset: Dictionaries separate blocked entry. Attribution: Retain upstream notices for RapidOCR PP-OCRv6-tiny models. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
 - SQLite FTS5 (via Python sqlite3) (sqlite-fts5) [green/embed] [required_before_use]: code: Public domain (SQLite; assumed, verify at pin). Attribution: Retain upstream notices for SQLite FTS5 (via Python sqlite3). Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
-- Tesseract OCR (tesseract) [green/invoke_unmodified] [required_before_use]: code: Apache-2.0. Attribution: Retain upstream notices for Tesseract OCR. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
-- Tesseract traineddata (eng/jpn/jpn_vert/chi_sim/chi_tra) (tesseract-traineddata) [green/embed] [required_before_use]: dataset: Apache-2.0 traineddata. Attribution: Retain upstream notices for Tesseract traineddata (eng/jpn/jpn_vert/chi_sim/chi_tra). Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
-- UVDoc dewarp model (uvdoc) [green/embed] [required_before_use]: code: MIT; weights: MIT (released weights in repo); dataset: Training-image terms unclear; dataset not redistributed. Attribution: Retain upstream notices for UVDoc dewarp model. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
+- Tesseract OCR (tesseract) [green/invoke_unmodified]: code: Apache-2.0. Attribution: Tesseract OCR contributors; Apache License 2.0; license text: https://raw.githubusercontent.com/tesseract-ocr/tesseract/080da83cc51c4ef8b324a7e03146fe0bd7e0944b/LICENSE Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
+- Tesseract traineddata (eng/jpn/jpn_vert/chi_sim/chi_tra) (tesseract-traineddata) [green/embed] [required_before_use]: dataset: Apache-2.0 traineddata. Attribution: Tesseract traineddata contributors; Apache License 2.0; license text: https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/LICENSE Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
 
 Not in the default worker image - host binary/tooling, optional
 escalation, or conditional inclusion (only when explicitly
@@ -301,6 +338,7 @@ enabled/pinned; Ghostscript only via INCLUDE_GHOSTSCRIPT):
 - Intel text-image-super-resolution-0001 (intel-text-sr-0001) [green/optional_escalation] [required_before_use]: code: Apache-2.0; weights: Apache-2.0. Attribution: Retain upstream notices for Intel text-image-super-resolution-0001. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
 - LibRaw (libraw) [yellow/optional_escalation] [required_before_use]: code: LGPL-2.1 OR CDDL-1.0. Attribution: Retain upstream notices for LibRaw. Public image: Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review.
 - LibreOffice (libreoffice) [yellow/optional_escalation] [required_before_use]: code: MPL-2.0 (assumed; verify at pin). Attribution: Retain upstream notices for LibreOffice. Public image: Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review.
+- MakeACopy DocQuadNet-256 corner+mask model (makeacopy-docquadnet-256) [green/optional_escalation] [required_before_use]: code: Apache-2.0; weights: Apache-2.0 (NOTICE grants trained weights); dataset: Training datasets not redistributed; terms separate. Attribution: MakeACopy contributors; Apache License 2.0 (NOTICE grants trained weights); license text: https://raw.githubusercontent.com/egdels/makeacopy/96fb5d49ee3f216883a0d4a1176966a5b08cdd76/LICENSE Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
 - MNN inference runtime (mnn) [green/optional_escalation] [required_before_use]: code: Apache-2.0 (assumed; verify at pin). Attribution: Retain upstream notices for MNN inference runtime. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
 - ncnn inference runtime (ncnn) [green/optional_escalation] [required_before_use]: code: BSD-3-Clause. Attribution: Retain upstream notices for ncnn inference runtime. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
 - OpenVINO runtime (openvino) [green/optional_escalation] [required_before_use]: code: Apache-2.0 (assumed; verify at pin). Attribution: Retain upstream notices for OpenVINO runtime. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
@@ -316,8 +354,9 @@ enabled/pinned; Ghostscript only via INCLUDE_GHOSTSCRIPT):
 - SciPy (scipy) [green/optional_escalation] [required_before_use]: code: BSD-3-Clause (assumed; verify at pin). Attribution: Retain upstream notices for SciPy. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
 - unpaper (unpaper) [yellow/optional_escalation] [required_before_use]: code: GPL-2.0 project (some files MIT/Apache SPDX). Attribution: Retain upstream notices for unpaper. Public image: Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review.
 - uv (Python package manager) (uv) [green/host_tooling] [required_before_use]: code: MIT OR Apache-2.0 (assumed; verify at pin). Attribution: Retain upstream notices for uv (Python package manager). Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
-- veraPDF (verapdf) [yellow/host_tooling] [required_before_use]: code: Dual GPL-3.0+ / MPL-2.0+ (MPL choice recorded). Attribution: Retain upstream notices for veraPDF. Public image: Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review.
-- veraPDF validation profiles (verapdf-profiles) [green/host_tooling] [required_before_use]: dataset: CC BY 4.0. Attribution: Retain upstream notices for veraPDF validation profiles. Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
+- UVDoc dewarp model (uvdoc) [green/optional_escalation] [required_before_use]: code: MIT; weights: MIT (released weights in repo); dataset: Training-image terms unclear; dataset not redistributed. Attribution: Copyright (c) 2023 Tanguy MAGNE; MIT License; license text: https://raw.githubusercontent.com/tanguymagne/UVDoc/4c9b82b537057aff2526e6dd118a847cdd072e82/LICENSE Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
+- veraPDF (verapdf) [yellow/host_tooling]: code: Dual GPL-3.0+ / MPL-2.0+ (MPL choice recorded). Attribution: veraPDF Consortium; dual GPL-3.0+/MPL-2.0+, MPL-2.0 chosen; license text: https://raw.githubusercontent.com/veraPDF/veraPDF-apps/0d326003b1f5b572bde3346b6d650fa2d465dd00/LICENSE.MPL Public image: Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review.
+- veraPDF validation profiles (verapdf-profiles) [green/host_tooling]: dataset: CC BY 4.0. Attribution: Copyright 2015 veraPDF Consortium; CC BY 4.0; license text: https://raw.githubusercontent.com/veraPDF/veraPDF-validation-profiles/8be0c882c7915978482eb4beb0b49c113a30d6d6/README.md Public image: Public image: retain notices/attribution; no copyleft source offer expected for this entry alone.
 
 Not included (inspiration only, blocked pending provenance, or dataset
 terms that forbid redistribution); do not copy code, weights, or data:
