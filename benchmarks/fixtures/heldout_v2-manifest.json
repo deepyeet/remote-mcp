@@ -1,7 +1,7 @@
 {
  "schema_version": 2,
  "unit": "U2.0a",
- "preregistration_sha256": "d54fe1dc3e46f4c33b7222415a91f5ea72a7e4cf43822dc37cf97c462c49811b",
+ "preregistration_sha256": "77c37b35faac617ed687075cfc6f85864c0b3e9e308e9d6fb58d3c5e517a40b0",
  "amends_preregistration_sha256": "dba400dc6f0077fbaf17c9660334c79729b3b0f6bdc59fce99954e4c27304f1f",
  "n_per_class": 50,
  "class_n_overrides": {
@@ -1274,253 +1274,253 @@
   ],
   [
    "receipt_dense_smallprint/heldout_v2/000",
-   "980876bca3f96a0c6382f2b6f5fb0dadea33a0a90e3717850e423a1734ae8907",
-   59496
+   "fa1f1a89339ce12993b103438db49a34eed17819b937a0089e86e5bc90506743",
+   71745
   ],
   [
    "receipt_dense_smallprint/heldout_v2/001",
-   "e0e381b1fc99a437d8340a29c7cd94ef0612491a978629221d223a29fcf7447f",
-   61920
+   "b8a8dec2340055449b74f22664430534c6f243d34b7366ede7e53b445c93f200",
+   66163
   ],
   [
    "receipt_dense_smallprint/heldout_v2/002",
-   "56d1b1dda9dc5575b7a487d0d3ee6d9c26313f7931c05795bccb9044986dd214",
-   69233
+   "1f09bbad9224b36d1fed9e4e7c20898d6bab05f3379dab904bcf42617ae6cbad",
+   71775
   ],
   [
    "receipt_dense_smallprint/heldout_v2/003",
-   "343486ed8c050c7796934e0ea5ac97873762bdd1a1cd71c483843b28f7c9070a",
-   75370
+   "608da3ef4cf18bfa56a54727d99950b28a88002d6322df4af58be14bb675cdfe",
+   79416
   ],
   [
    "receipt_dense_smallprint/heldout_v2/004",
-   "b91def55bb32d3a8d371be6b45641f3c0ae8a45af0bbd1ff963f9ec7764e636a",
-   50145
+   "152f2c9f7b2178152861166429c3897799057bb5eb9d5a8e67e3e39d8de8f0e2",
+   53005
   ],
   [
    "receipt_dense_smallprint/heldout_v2/005",
-   "58c49105960a67534f96ddbeba22c1cb44ee67b031763c48f0856460d7987fa5",
-   65048
+   "729f9be7a7f135928ac6bcdb438608cc59139b839b0a8b690aa4e6d0bafc32b4",
+   67712
   ],
   [
    "receipt_dense_smallprint/heldout_v2/006",
-   "467df18b63b83469f43db7176588f0ef4572d7166365ad32bb81fb9c4a370142",
-   68603
+   "f73ac624282d010c0ea72e364705c76580910f41acb99f63a412485d520c6e7d",
+   72990
   ],
   [
    "receipt_dense_smallprint/heldout_v2/007",
-   "7402eb74cefea10807390dfe08fae0f128e253aa1d3f15b2b40588dd6fac900a",
-   69105
+   "29e2513c782885c40ca697a355fd99696c880800bcc08292a2bd979948321997",
+   73854
   ],
   [
    "receipt_dense_smallprint/heldout_v2/008",
-   "b37771d700ff2c407c6abae7061a81acb4e46508bb1e7aebdcc74c716e4be5d0",
-   62911
+   "7500748cc3b4510e29aff1d9a0d478f09d25615142496ceb20d9fd8357776a2e",
+   66377
   ],
   [
    "receipt_dense_smallprint/heldout_v2/009",
-   "cdd82a57d94fa0c726f5747147cf831fd65c63628a9e1a42f543c403f3f03d30",
-   64153
+   "3a45a32b55cdd18bbe73c59f0fc0b2722571a76bac3514139550da1637281a0d",
+   68555
   ],
   [
    "receipt_dense_smallprint/heldout_v2/010",
-   "506867f40ab60152dd48dceaf99bfa36e57cfa89fff8a559a8c516550cbf2d68",
-   68965
+   "eb50269e41625ad70d2d2835b251e9e1e545e53cdf88fd60e6ef7256bbde0d50",
+   73471
   ],
   [
    "receipt_dense_smallprint/heldout_v2/011",
-   "6e591c8c212ef2d9bc711b88a69d5a5b5ac2f3361b37e583b63846c0fd6dce64",
-   67183
+   "ae20bd0092a8a3b51915e9bb7d50f15ab62db16277488a9eaa67ae5da92bfa0f",
+   71252
   ],
   [
    "receipt_dense_smallprint/heldout_v2/012",
-   "8582bba12b0ac117fd19d0bbd3dc83e5b2f6b2a54a45f57517ef4c504eb07d89",
-   68136
+   "94553045247952e5239d431b728f98dc51a3c3998f6e23c92d7ffd55bebcc27e",
+   72808
   ],
   [
    "receipt_dense_smallprint/heldout_v2/013",
-   "dbc1a47b798e3aaee2e0c7f5962ec40b7b3ca210acac8f9efebb187635de3bef",
-   59821
+   "28a093ee33acfd222ef8193c9d5ee2f84b03bbb8ab2be81241fc5ea6edacc30e",
+   64711
   ],
   [
    "receipt_dense_smallprint/heldout_v2/014",
-   "1e7ba476dcd3ad5853c38db9e79f989739220a7e4b09acd251478c85a1d19491",
-   64388
+   "e87e08c41af08c7f2cdf6ead23a398f62e6428429d4a9e2107a65d7eba7087e5",
+   76126
   ],
   [
    "receipt_dense_smallprint/heldout_v2/015",
-   "3274099954f8d5f71c92d8bf9d0a004cf5f0fbb72a5f0c52559c6487f920860d",
-   75834
+   "ed5f53167ebac52b80983da707e65961cff69504f645dc8b23ada1c719c58d5c",
+   80450
   ],
   [
    "receipt_dense_smallprint/heldout_v2/016",
-   "b92159983e6ef76237049e19198f1faa5273f04dccb07a21888b41c852875942",
-   57761
+   "9f671ccb781ec675d93d03a1c1fe8ef80bf3fde4e4a867e4292a82c31eebb3ca",
+   60777
   ],
   [
    "receipt_dense_smallprint/heldout_v2/017",
-   "f2b5cd16277e3495130c1060135c435a1de5388c30e6fa56d39d33f05320db3b",
-   55613
+   "8dc020ef8d9046d079529dcaf44025d2e2b31bcfbbc78967cc4e16178ba8ffdd",
+   59666
   ],
   [
    "receipt_dense_smallprint/heldout_v2/018",
-   "59a59b9a1aa9dc64741e9f3f8b37c014f27e8f2f7cb3334936e5004a67e752b2",
-   73014
+   "095fc233cddbc76cd9661643a55f9f52045ba6a643a03b859610ab8bffcf1a77",
+   76407
   ],
   [
    "receipt_dense_smallprint/heldout_v2/019",
-   "d6052cf9b30d89c8e25b466efc179837f87fe9567337843ea0fb3ff95fda43b3",
-   65219
+   "d0d57b9724f25d29b269ee4295f3720d3b9231ac1dd3083f8d141f30174cc0d2",
+   68615
   ],
   [
    "receipt_dense_smallprint/heldout_v2/020",
-   "2e74aeafcfc2c82669ca58767764439470e7078a2c07091f40acd228071ef918",
-   61217
+   "c9baacedcf20ffe7e03774eb8232cbfbbc9feef8c4fa189d6c2f4da1f2e45528",
+   68658
   ],
   [
    "receipt_dense_smallprint/heldout_v2/021",
-   "03a89c1252832118528f2b149091b8e59e668d6272d8de637d7dcc5db9c6aa08",
-   66866
+   "b5e2daa824254780bb94fa82e33397d4216ea862656f6ed4531a7ff8b3c1ba18",
+   70715
   ],
   [
    "receipt_dense_smallprint/heldout_v2/022",
-   "f5746254f39bd28795f00cb14785c442939aeae7d3134d7710d0ee2b7c0bd6b7",
-   59302
+   "4e2486da0eeedf243dd587ef689db995f2c9f94561885f86ac625ebddb4671cb",
+   63883
   ],
   [
    "receipt_dense_smallprint/heldout_v2/023",
-   "e5af3e68793980d836ad9553fb6c19cd6a63d2f63467e3b67b628832e565a8a3",
-   61551
+   "a76b090c128b5d55b6829cba0f85a6d3793072a8ea1b6d124a5ca6524ef7cdcf",
+   64103
   ],
   [
    "receipt_dense_smallprint/heldout_v2/024",
-   "b2a5a6ff1e88aa621f5c7e0a45e97ca63820e9d1f0ce03626c28bc2d98e7b755",
-   64627
+   "00eefcd2f41a19bb51a67b050e0abcc8fe1d110fdd699e34610c2f0cb75a8fc8",
+   68708
   ],
   [
    "receipt_dense_smallprint/heldout_v2/025",
-   "221925f2f9734e12db6a4303099fed6cdc1909f083cb993218d39853fabb210d",
-   58023
+   "8dc1ee12e640cd96cdb7ef4234ffa232b106ae8eb63129bd2c099e16f960bee3",
+   61763
   ],
   [
    "receipt_dense_smallprint/heldout_v2/026",
-   "0ac0b0874e980d61e414cff5825f6dcc16c6f15caa3d307f82af409dab6be5a5",
-   65721
+   "2325d317ba90bab3192128b9407719a51665db63588e299483fb385d9d753f80",
+   69956
   ],
   [
    "receipt_dense_smallprint/heldout_v2/027",
-   "6bb836f7753587dc4ec5c2ba46dfb344b128aaab54444f1643f9e6423cae1f3a",
-   76411
+   "4c52c222e2e481df1026de0dd76b9eceeef9aded65e6ee25466f94a8863058ba",
+   80427
   ],
   [
    "receipt_dense_smallprint/heldout_v2/028",
-   "7e2632a9f7b5605e6d6fb823e8ac63be940444f10131a665922bc3f66eb7f254",
-   55713
+   "fb4c288b6981460353a2e80cdccbf7cacc7541fa8f9c2669d825819493f7459b",
+   59531
   ],
   [
    "receipt_dense_smallprint/heldout_v2/029",
-   "2fdf3a1e6068795e518b5451365f864f9039d3e71c2e297ab0b11dc1ec819a2a",
-   64937
+   "932b868b8529f6f0979eb2c4cb7fec22c34962bb273c60c310da090ef929e453",
+   68433
   ],
   [
    "receipt_dense_smallprint/heldout_v2/030",
-   "3afa58b7f9fb6eaa252bf45a7c0d8b9275336e9cc0e4d6e2657f8fc698312098",
-   78170
+   "b764ff9ceac8f3b3a1ca7db52f7fd0b936fe12f8d3770227b4ea5742259692bd",
+   82674
   ],
   [
    "receipt_dense_smallprint/heldout_v2/031",
-   "172aa5fed6b2d069abf4745ab876d6d43ce86f5706b02288fef0f6875139a466",
-   71414
+   "06d3ff7f8daeafd5d0709e95efaabbb433af14aa6a0048f54d80dca2730b1150",
+   75746
   ],
   [
    "receipt_dense_smallprint/heldout_v2/032",
-   "3e1e2e6ef2f27babd96ccf19e34aa98e64937d67cb645e25b11a5898cb70c3f4",
-   57610
+   "4fa813a86b14eec89e2b34493078ff01689c61fbca284f3d22e483d62130a404",
+   60626
   ],
   [
    "receipt_dense_smallprint/heldout_v2/033",
-   "c332244043157ab6bd0a60cd5cfa0d81846a5bc9fac099e0dd8a2ce05c6a734b",
-   68882
+   "54044a54cec1a48682350c2a3dda7ddf75867ec337ff6d03d046953f13592cbb",
+   72467
   ],
   [
    "receipt_dense_smallprint/heldout_v2/034",
-   "5508b69eb72a134a3cbba0eefdb83ac02cf83fc5014cf4ca5f20072c7e1a76c1",
-   64528
+   "bb6bd831ac6bf97e4cfe52a7a7c5ee22743770e7849507616cc364d39540ef61",
+   67890
   ],
   [
    "receipt_dense_smallprint/heldout_v2/035",
-   "a0a8e10be237dbc7924561a6e151a7dcac7c5e25b32f13a7c484f43e5e69942e",
-   69289
+   "18fa640bb3f445c6a6f432be475f77335d738b1f02c55aef6b887d2b2a282cf2",
+   70678
   ],
   [
    "receipt_dense_smallprint/heldout_v2/036",
-   "ed6e754b92bd68c6fd49fd464acdb5c4add753b5f064e0783a9ad47db2fc4722",
-   59489
+   "0a61ea1fad44cd6331614f9516d4d63f70b13f0cf5069597a181cd31fab972eb",
+   63984
   ],
   [
    "receipt_dense_smallprint/heldout_v2/037",
-   "7e68d57502fb020d49147546e396a8a9a418a5005cb7acb2f9a1c3565831c33b",
-   62265
+   "6b6d624c8bb3c754f662caf6da1f02d49794d4fbf64204ab840e43d6ced9a449",
+   66947
   ],
   [
    "receipt_dense_smallprint/heldout_v2/038",
-   "52bc8454ba42fe4a630e79e0cd739a591b019df714c0f41ec29f0ef8c5db274c",
-   70140
+   "6fcab22bdfc0e613940792269ea131abd8439c31d367d66d338ec065847df380",
+   80100
   ],
   [
    "receipt_dense_smallprint/heldout_v2/039",
-   "8a7baab9dff9dc17dc6ba086b8c4da9ca7363a71697e4644e4507599860d5899",
-   70920
+   "c7f30be52cc7c57186b613bac5f4227c673240b0b480c400b39891976b989584",
+   81343
   ],
   [
    "receipt_dense_smallprint/heldout_v2/040",
-   "74357d5c0d28eefc5644c946d351e45bf4af7600b89a214cf986332c97ae9ecf",
-   56139
+   "0e8a23dd6a1410c0f1c135020f92754d883abe145e9f22b7b9312f0dc6b0e2d1",
+   65532
   ],
   [
    "receipt_dense_smallprint/heldout_v2/041",
-   "4499933f6ea9d60199d5da5f30e70679ec5cb7ddf7e64258e20e65cb8737841b",
-   67792
+   "3da6f39ecb47d146a867a53b446f2e6371356226cccbfd0b047864160f55f4d6",
+   70881
   ],
   [
    "receipt_dense_smallprint/heldout_v2/042",
-   "06a55a275d40d338fe3f6483a5011bf28ff9c954b14fec33531c02a123b59094",
-   70481
+   "187fb5073adc2ac19b36c98ace2ab1be6328d9863814993a53bd9293418ab5db",
+   79798
   ],
   [
    "receipt_dense_smallprint/heldout_v2/043",
-   "8e4ec6d741ac70e4b76898436b7725867d515de90eea24123f34c062cda6c4b7",
-   70923
+   "cd406e02f4c78cf1c355db095fc9d20c6e26117bf73b5c8262388c92232f07ae",
+   75194
   ],
   [
    "receipt_dense_smallprint/heldout_v2/044",
-   "c0bbdb40503a1bada3ef86457c5b0a59e5104fb59767e15d46c4e8a6f2d295a2",
-   62772
+   "601036b8d6c7782d0437fb0e125e34ee248ea90e2c44f5e68cce8d25bfd9ad38",
+   66501
   ],
   [
    "receipt_dense_smallprint/heldout_v2/045",
-   "ebd830a03898b8f0e8bc6f11f92a2ea0ed707af18ff711eab6a7f6762b6d4a65",
-   70968
+   "40c4ec851f0180a151140a08cf81edc7da6e4024bca84a0326fb3ab64f64676a",
+   74540
   ],
   [
    "receipt_dense_smallprint/heldout_v2/046",
-   "85960e515779ab8bb57c5057676c85895bae31046e019cc4bd5027af4a42653a",
-   65999
+   "e10d26740200f2335b1372ef7359bba964abc8fc98126b7e77452f9faf761811",
+   69421
   ],
   [
    "receipt_dense_smallprint/heldout_v2/047",
-   "92467f50625b32a89c3286ef9783b283ac6151fff63c030cc61017b0d7cfc48b",
-   59504
+   "e273943e884e58bf4cee8dc4aabd4260e8ed521e09956de584b1ab79b81924fb",
+   62870
   ],
   [
    "receipt_dense_smallprint/heldout_v2/048",
-   "f492b6a7006efef4fa95f3d2b72370aa9b9616956aca78d2ea6da9a83f4317a8",
-   63187
+   "a168d4ec1112fe5071559f68c8a4f0c6290ead3df2762fe825a02d6afbad10a8",
+   66673
   ],
   [
    "receipt_dense_smallprint/heldout_v2/049",
-   "b3ee15b93e94cff64d3dd1f16cff547a7cf01b53246e3d8f390b9ca7da084fc2",
-   61330
+   "a72d5a8a40b88ced11c5f00df0646e8bc5c4504dc65759e9d44a1dde4a6f07da",
+   65028
   ],
   [
    "no_doc_negative/heldout_v2/000",
@@ -5774,252 +5774,252 @@
   ],
   [
    "form_cjk/heldout_v2/000",
-   "a437fa98aee700a268e3ed28ef5657dfbd648a74b77d4616ea0423bdec0759cd",
+   "2a2a47196a3bd9b9155bd0b1f39e89e7671798cd1d67a3ea05e41e151d71c4a7",
    2914
   ],
   [
    "form_cjk/heldout_v2/001",
-   "8fafa6d80c801623dc94e1a950a7375b818923aa9384cba3c96230fa2da7e9bf",
+   "58adef2b7a51b961508e935d1eaed2da768cea06109ebcde6192759bff837656",
    2914
   ],
   [
    "form_cjk/heldout_v2/002",
-   "e523ad69d064115dc4010262858240a34c59e63af3bb8ea7ddf2fb66f1ba7847",
+   "0253ee98a352abda92ad9c814a00f89e4b07611b1254e20388d04e5a2c24f102",
    2914
   ],
   [
    "form_cjk/heldout_v2/003",
-   "7355ede31044fa384cdc0b0c97b055fc61c806ecde748e8c1d00db1e98b3ea8e",
+   "bcba0e375c22b3afdf3d10e659434f46943cfeaef5fc3d5f28cb68c8e881d9be",
    2914
   ],
   [
    "form_cjk/heldout_v2/004",
-   "fac83572a43bc9b5df0401dcb5e783b52a5bdbe9261d78dea68d66f78e656aee",
+   "4b0849f5f7c38645faed0c8f3dc8b8dd2d857466728c2f1c6c6a0dd35cce1b2b",
    2914
   ],
   [
    "form_cjk/heldout_v2/005",
-   "a76c68240ce53273b5b10d33e6034d66589dd902a3d7515864b1e8cc97811b8f",
+   "435404e69cbea913ec89822e432ca92db56799b6a80ddd6566e6714b88089917",
    2914
   ],
   [
    "form_cjk/heldout_v2/006",
-   "b969e9f787a50330cf10b344a3d1d3f546aba007da0f743d2880abfcdd289229",
+   "7d55c5374cefbd74f040311b5ef3ffd19c79afed98c2f39275ae0f51f8528dcc",
    2914
   ],
   [
    "form_cjk/heldout_v2/007",
-   "a47eb0030a1933c6e2b6a341e74ce148658bc14973b13bf7607c73a4a51bcaa9",
+   "65a6349da0b115dd3258c12efc1d55b7cca79e4ab8c3dd96bc016dc4d34bd3eb",
    2914
   ],
   [
    "form_cjk/heldout_v2/008",
-   "e03233925621612f8c8e5da795d2fb71b412a4f9f31795faaafc6abc31518225",
+   "7748cb05339adb3d2da84c75d7111dfa3394ebb548aad64231308064a9cc85d7",
    2914
   ],
   [
    "form_cjk/heldout_v2/009",
-   "6492e040a3e4fbf491a47e3e0b5f5dab14720285974081c29a7734d368541cfa",
+   "8fcd191c44dea0d37f6135a0d6f692e3beb3916ed508847fa080519bdec00d92",
    2914
   ],
   [
    "form_cjk/heldout_v2/010",
-   "649ef8bba9a55af8ca007e5f0714b6b612684af5a563a2e8cb9fc2b0f4933891",
+   "62826a8cc20e7e7872d2873d7e5ffc04fc298775acc0c62df7189a6500635413",
    2914
   ],
   [
    "form_cjk/heldout_v2/011",
-   "2079a924b19f0a85f9cc1fa4d490b44986990f4cc6b5b1b6e0b49085266bbe70",
+   "942b818a05bf4e992c18e7a808f2540b4a27826475010b5a8d613cfcf2bb75eb",
    2914
   ],
   [
    "form_cjk/heldout_v2/012",
-   "4867132d51612a13240f0200c2b9614319840573bebfb54394ee89d70193274b",
+   "14817b35095c222d99ad442c454fdea043063f0031b510a2b433dba86adb830e",
    2914
   ],
   [
    "form_cjk/heldout_v2/013",
-   "bbbbecf6f4e8530ea835a1b7b1ae8df2acdc76182ce008a12c708bf287d36323",
+   "d33cd9e992207ed413a145ef01238b33733fbc235f0b76818f3307f6269d57d2",
    2914
   ],
   [
    "form_cjk/heldout_v2/014",
-   "284f3cb7d689d31b6bb06b5206c3c74baac0a353571dc59fd9f3182051edb26f",
+   "6d04344d439158dd8e864ee3a2ad2db76d2f3473b04b9d1c6a675c2e31527dae",
    2914
   ],
   [
    "form_cjk/heldout_v2/015",
-   "75b93de664bd251eb30917fae6ac8f6dfd2f961fcbe5a86a3c42267691150572",
+   "b18bdf40f9e6798f90be33b373981451dd67590c36f797bed1e138e669c8de07",
    2914
   ],
   [
    "form_cjk/heldout_v2/016",
-   "d34958a119b1d34ccc80d63520223fc67ea044a06f4188ee2767548fc9f16e84",
+   "d8791ca1748ce0511d1e72669a14bb6fd6d2b81567c615efd284cf8bb52ee8e9",
    2914
   ],
   [
    "form_cjk/heldout_v2/017",
-   "a5dbcc8b5f5178ed9dadb88c569b97f9c76ee6b9179dae521a3db9fbeb8e18bf",
+   "2581f44a3cae60c8a844a2a49cf16e48d685ca4ebd9feb95f50dfa85c0252e5a",
    2914
   ],
   [
    "form_cjk/heldout_v2/018",
-   "2115b286f4b026fed826c795bd1a9e42d139aa34c74382a2a74de0592f96ef63",
+   "244cfdbc42c829108fd57b5a8284038d22e3ca73ec16d606d8bfbacce67b4474",
    2914
   ],
   [
    "form_cjk/heldout_v2/019",
-   "6fca7cf0234db5ea5e37d0e2ca073bc89505fc8e4c6dbc81c16f4e47d96c0b26",
+   "da87989c3c7780aa0c2df44924c6f603cd3a7d5d55af66cae0b285727fbe2110",
    2914
   ],
   [
    "form_cjk/heldout_v2/020",
-   "e6cdd5796cbbee8487a6eeaebd40b8bf8badbacedb6b659fc598dc2efa752eb9",
+   "1a88ad9cb29107ecf2d962f0a380a25847018d8e21d67d242a4dbb434116be78",
    2914
   ],
   [
    "form_cjk/heldout_v2/021",
-   "0d48a5a7aa2c59ff67f64d3f264243cd9f85728328d7fa6faa440ed58907d3a2",
+   "64ddf5dd716964680184170b7475bf2098bf0b56089dd56ff3b235ec3c69b5ed",
    2914
   ],
   [
    "form_cjk/heldout_v2/022",
-   "b8726eaa12f93d63a791d5b794305aec19f2c7d08aa3ac7967d1e57cd431c6f6",
+   "cd98799cb29e6202058237f3066c2a91812b585cdf5a9b839eb6a3d515f7c58c",
    2914
   ],
   [
    "form_cjk/heldout_v2/023",
-   "dfec25f4d6531af4e3914098b56fbbcde34659b1710567b5ac4547f089af4bc1",
+   "81172d428470eabd32f3dbe3f408ebfc5a7923a41858e755cc4c0276a617e0a4",
    2914
   ],
   [
    "form_cjk/heldout_v2/024",
-   "97f6f676363304ab2e19f0c777ecb69c73e689bb363d3c611e1637711101b60c",
+   "80be6bd2223e4ef35fa383c49c70e8025323060c942567fb9bc843e5403af4ca",
    2914
   ],
   [
    "form_cjk/heldout_v2/025",
-   "0d570b9e1bc601cf989061f4010d54da9f6eb1b510a51a9fe38854fe5f670d29",
+   "24a721bf0cf16a7c9d874a796d221dd75a62aba6a965c8069f5794ce5610d249",
    2914
   ],
   [
    "form_cjk/heldout_v2/026",
-   "270c183c5a581f9b0df7a1a3c79ac7870ea34697115d3a610215a16d4a01e97e",
+   "cf58f20ad9531765192a53dd51338426d9869bf4a0616fbaf3140abb1e7c3cc1",
    2914
   ],
   [
    "form_cjk/heldout_v2/027",
-   "b7384a9edaab540579ebceae3bff20999f9b31878aabf471c0641355c1a20a82",
+   "67ffd7c43f489353719d6e915ac0d6801b3db7090758f94c3dc85456d2eb5e44",
    2914
   ],
   [
    "form_cjk/heldout_v2/028",
-   "66a85d33afd86d56a23b3dfb4303413f8f808b154937590c6f0b8aaf395c076f",
+   "2dc3418ec565bd0e80171ad629dc5c1153cc1c64e297bec3022aa23cfccdd19a",
    2914
   ],
   [
    "form_cjk/heldout_v2/029",
-   "fdefad2db8fe0dc1cf9ee34f3f8b6081a5c58ec8577e2aa8fd93cb7c0375a336",
+   "1a7c44f2886577178db51c873ec67274393f8e82bc01cac5f3d7ebb76bd68781",
    2914
   ],
   [
    "form_cjk/heldout_v2/030",
-   "8553b0654c3bae8c0dd19c97b05179cba7feaa3fc6c714ff2793593f2e344b34",
+   "3a51e0fb09afda3675e8c06df97eb8b25010700f1097fd3a75ea310217a0939d",
    2914
   ],
   [
    "form_cjk/heldout_v2/031",
-   "edcdf5fdfcd4a61d9d3dec3c21870b7b4e7f845796664c41e74e63fa7c9bc234",
+   "5e3aad6ec5c85083d3e9c7c97492b71ceabf247f92ae6cc84a965ba5420fab2d",
    2914
   ],
   [
    "form_cjk/heldout_v2/032",
-   "f10e46cb98c666dfd2989a54106ab02abe9731653b87a5020d2aaa21010c06a6",
+   "5aa89abc70ae3d65ec7d62f18284f7f90739d3f78aac473b5d85745cd95544e3",
    2914
   ],
   [
    "form_cjk/heldout_v2/033",
-   "b74590020ebfcd15595a578141521237557bb30f3a6d83259afe3e7c59873dc3",
+   "e20d041bcac78cda5cf2de2beb76e8231c83eb3c93ac86a80067d5d59ea65a41",
    2914
   ],
   [
    "form_cjk/heldout_v2/034",
-   "7fefb8050991a16962bdbf2ce1d994b92c635b8a6e675a9c839ee36ffc2909dd",
+   "fbd3fadf4eea2d67ac1cefc71768473f608e27268fc2a83b14fe4a25f506eb47",
    2914
   ],
   [
    "form_cjk/heldout_v2/035",
-   "2f38eaca4f1660dde58df4c808f8acd9ea57c5b6e69b4b673b0d17d2cdc88a67",
+   "a2aea7c8e13da99c0d49c6236ea16d429734e5e1eb07d8ce2aeb15590829184a",
    2914
   ],
   [
    "form_cjk/heldout_v2/036",
-   "6523095ca54f717a1ccd2f2a745970e35771d0da4df99dd6fbf78bc9c76298f6",
+   "11f104fbfd731e86acf02dd7a4b41698eb4a3a95f5edcf5ed0fa829a01cfe5f7",
    2914
   ],
   [
    "form_cjk/heldout_v2/037",
-   "eb0130451ca03c927f385cd1ac8433bf2738c8f7cf720bf347853641a711d7ce",
+   "a91a424d2d9a3b139e4b8cec35fc00eba4f62069bacaa42a96ba95d84bf64ef0",
    2914
   ],
   [
    "form_cjk/heldout_v2/038",
-   "1e8ba27b95c85180ef12f2396b24535f75ef3022b231a8ab748be9f4beb168d8",
+   "9ecfbd3fd3a0a570669e0d1128fe7159a6756309eef75cbfb8efc551a29c01a3",
    2914
   ],
   [
    "form_cjk/heldout_v2/039",
-   "eea670022b8e601dfd8b37572d3937bd991400f74711b765833fb6f311316092",
+   "615eec41c7fdd68bc8bf8fb73706eaacd7658753bc2aa3f75e4b43610b68d09a",
    2914
   ],
   [
    "form_cjk/heldout_v2/040",
-   "9f038a3b0041c6c072f0c4948f5b0bbe81be4fc1b0729ff049b0f08d53002bb4",
+   "afb5f2f3432a38562172e714638307e84800282995e1d9e48d9af8ba0d99bd0e",
    2914
   ],
   [
    "form_cjk/heldout_v2/041",
-   "7d2362f67d313ee9c97d0ccf3a4f7faf210712e828979dac1babcb86cdc2b94e",
+   "97d96175bdb04e46708c3432ff37ea4f7d157087876bfc9109322fecec2877f4",
    2914
   ],
   [
    "form_cjk/heldout_v2/042",
-   "09792062b785775b8490cdbbeda5084c3984fe880339c1adbecc84eda50b23fc",
+   "179316e0a5dd26b54619f5324c3c8ef8419dd8e910b01fbdefde0ea4f6d06034",
    2914
   ],
   [
    "form_cjk/heldout_v2/043",
-   "7b89e039ba6da6c30a6ffe5ec6f7c50c7c0a9daaa39bf6ef0c7ce756d3ffd785",
+   "ba65abf4a10164b18e20d2568e43330e22a581a66e8617ca80923b0389139b48",
    2914
   ],
   [
    "form_cjk/heldout_v2/044",
-   "92fb31c35a0a9ac89b45814c0ca8a8239eb8a8062be0ee1fe04bc4c471619945",
+   "e1c01772f31d658fe6fdcccce1d4b95fbce212f247955dd5288f9305db43f2c2",
    2914
   ],
   [
    "form_cjk/heldout_v2/045",
-   "058c5a482b71d4340baddc70d2a78b4e9028d257f98b096fa50cd846ab7f1b01",
+   "a6bad04c8223f1f98a5ad310dd4896eaa5923534686d6eaf09f4ae716257b88d",
    2914
   ],
   [
    "form_cjk/heldout_v2/046",
-   "ddd4483e8989253a90557356b7ffd6ca3080eb7d783d46ee847e0e19e5bf000b",
+   "12a9359b6d871f74cec36cd81026a5ceeaf50e2e41b40902555045a20d077e55",
    2914
   ],
   [
    "form_cjk/heldout_v2/047",
-   "1f3c3cdbf5aa3de62a6f358e03bb3614cabb2b795d15cd11354e197ab5859df3",
+   "d41206c86f5d764072305313c19777f96d7508cb8283c342fd829b479d9f1c78",
    2914
   ],
   [
    "form_cjk/heldout_v2/048",
-   "bd24f900d9e006ea7f616a4aea81996fac0c1d628057987885e1a7ac51cf4909",
+   "d82f675fee6d79cf609fde252eee48cc3dcc767dc74db12aa774c2ac54c6209c",
    2914
   ],
   [
    "form_cjk/heldout_v2/049",
-   "bd16e496e15665690c25fff8907629a9a54ca5e00bde9bb5b5ea456e8ab19cec",
+   "fb608ee2b2cbd6f79be95df0740d0513c3bc718c46e5bee45faa904320e151f8",
    2914
   ],
   [

@@ -23,6 +23,7 @@ Ghostscript build/runtime opt-ins.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -188,8 +189,11 @@ REQUIRED_IDS = {
 # U2.0a (plan v2.1 / E6 Decision F): v1.0 pinned-and-cleared entries, the
 # Debian Tesseract pin plan, deferred models, and the GC-Net rejection.
 # Posture is enforced here; exact artifact hashes live in
-# models/MANIFEST.sha256 and are cross-checked against ledger notes in
-# check() (validate_model_manifest), so neither file can drift alone.
+# models/MANIFEST.sha256, each filename bound to its ledger entry and
+# cross-checked against that entry's notes in check()
+# (validate_model_manifest), and every hash-pinned license text is
+# vendored at licenses/<id>/LICENSE and hash-checked
+# (validate_vendored_licenses), so no file can drift alone.
 V1_PINNED_CLEARED = {
     "docaligner-lcnet100": "embed",
     "docaligner-fastvit-t8": "embed",
@@ -201,23 +205,30 @@ V1_PINNED_CLEARED = {
     "verapdf-profiles": "host_tooling",
 }
 V1_DEFERRED = {"makeacopy-docquadnet-256", "uvdoc"}
-MODEL_MANIFEST_FILES = {
-    "lcnet100_h_e_bifpn_256_fp32.onnx",
-    "fastvit_t8_h_e_bifpn_256_fp32.onnx",
-    "PP-OCRv6_det_small.onnx",
-    "PP-OCRv6_rec_small.onnx",
-    "ch_ppocr_mobile_v2.0_cls_mobile.onnx",
-    "verapdf-greenfield-1.30.4-installer.zip",
-    "tesseract-ocr_5.3.0-2_amd64.deb",
-    "tesseract-ocr_5.3.0-2_arm64.deb",
-    "libtesseract5_5.3.0-2_amd64.deb",
-    "libtesseract5_5.3.0-2_arm64.deb",
-    "tesseract-ocr-eng_4.1.0-2_all.deb",
-    "tesseract-ocr-jpn_4.1.0-2_all.deb",
-    "tesseract-ocr-jpn-vert_4.1.0-2_all.deb",
-    "tesseract-ocr-chi-sim_4.1.0-2_all.deb",
-    "tesseract-ocr-chi-tra_4.1.0-2_all.deb",
+# Manifest filename -> owning ledger entry. Binding filename+hash to a
+# specific entry (not merely "hash appears somewhere in the ledger")
+# means swapping two artifacts' hashes or filenames fails the check.
+MODEL_MANIFEST_ARTIFACTS = {
+    "lcnet100_h_e_bifpn_256_fp32.onnx": "docaligner-lcnet100",
+    "fastvit_t8_h_e_bifpn_256_fp32.onnx": "docaligner-fastvit-t8",
+    "PP-OCRv6_det_small.onnx": "rapidocr-ppocrv6-small",
+    "PP-OCRv6_rec_small.onnx": "rapidocr-ppocrv6-small",
+    "ch_ppocr_mobile_v2.0_cls_mobile.onnx": "rapidocr-ppocrv4-cls",
+    "rapidocr-3.10.1-py3-none-any.whl": "rapidocr",
+    "verapdf-greenfield-1.30.4-installer.zip": "verapdf",
+    "veraPDF-validation-profiles-8be0c882c7915978482eb4beb0b49c113a30d6d6.tar.gz":
+        "verapdf-profiles",
+    "tesseract-ocr_5.3.0-2_amd64.deb": "tesseract",
+    "tesseract-ocr_5.3.0-2_arm64.deb": "tesseract",
+    "libtesseract5_5.3.0-2_amd64.deb": "tesseract",
+    "libtesseract5_5.3.0-2_arm64.deb": "tesseract",
+    "tesseract-ocr-eng_4.1.0-2_all.deb": "tesseract-traineddata",
+    "tesseract-ocr-jpn_4.1.0-2_all.deb": "tesseract-traineddata",
+    "tesseract-ocr-jpn-vert_4.1.0-2_all.deb": "tesseract-traineddata",
+    "tesseract-ocr-chi-sim_4.1.0-2_all.deb": "tesseract-traineddata",
+    "tesseract-ocr-chi-tra_4.1.0-2_all.deb": "tesseract-traineddata",
 }
+MODEL_MANIFEST_FILES = set(MODEL_MANIFEST_ARTIFACTS)
 
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 _COMMIT_RE = re.compile(r"^[0-9a-f]{7,64}$")
@@ -564,6 +575,16 @@ def _validate_entry(entry: dict[str, Any], seen: set[str]) -> list[str]:
                 "license-text location ('license text: <path-or-url>')"
             )
 
+    # A hash-pinned license text is vendored, not merely linked: the
+    # attribution must name its exact vendored location (the file's
+    # hash is checked against license_text_sha256 in check()).
+    if entry["license_text_sha256"] is not None and isinstance(
+            entry["attribution"], str):
+        want = f"license text: licenses/{entry['id']}/LICENSE"
+        if want not in entry["attribution"]:
+            errors.append(
+                f"{label}: hash-pinned entry attribution must name the "
+                f"vendored license text exactly ({want!r})")
     errors.extend(_validate_exception(entry))
     errors.extend(_validate_specific(entry))
     return errors
@@ -717,19 +738,44 @@ def _validate_specific(entry: dict[str, Any]) -> list[str]:
             errors.append(
                 "rapidocr-dicts-fonts: EXCLUDED from v1.0 in U2.0a; must "
                 "stay amber/blocked with zero standalone dict/font files")
-    if eid == "tesseract" and ("bookworm" not in notes
-                               or "5.3.0-2" not in notes):
-        errors.append(
-            "tesseract: notes must record the Debian bookworm 5.3.0-2 "
-            "exact-version pin plan for U2.1")
+    if eid == "tesseract":
+        urls = entry["pinned_urls"] if isinstance(
+            entry["pinned_urls"], list) else []
+        lib_urls = {
+            "https://deb.debian.org/debian/pool/main/t/tesseract/"
+            "libtesseract5_5.3.0-2_amd64.deb",
+            "https://deb.debian.org/debian/pool/main/t/tesseract/"
+            "libtesseract5_5.3.0-2_arm64.deb",
+        }
+        if ("bookworm" not in notes or "5.3.0-2" not in notes
+                or not lib_urls <= set(urls)):
+            errors.append(
+                "tesseract: notes must record the Debian bookworm 5.3.0-2 "
+                "exact-version pin plan for U2.1 and pinned_urls must "
+                "carry both libtesseract5 .deb URLs (amd64/arm64)")
     if eid == "tesseract-traineddata":
+        urls = entry["pinned_urls"] if isinstance(
+            entry["pinned_urls"], list) else []
+        attribution = entry["attribution"] if isinstance(
+            entry["attribution"], str) else ""
         if entry["required_before_use"] is not True \
-                or "1:4.1.0-2" not in notes or "blocker" not in notes:
+                or "1:4.1.0-2" not in notes or "blocker" not in notes \
+                or "explicit gate" not in notes \
+                or "1988-1995 Hewlett Packard Company" not in attribution \
+                or "2006-2022 Google Inc." not in attribution \
+                or not any("tessdata_fast/65727574dfcd264acbb0c3e07860e4e9e9b22185/LICENSE"
+                           in u for u in urls if isinstance(u, str)) \
+                or not any("tesseract-lang/1%3A4.1.0-2/debian/copyright"
+                           in u for u in urls if isinstance(u, str)):
             errors.append(
                 "tesseract-traineddata: U2.0a pin plan (Debian bookworm "
-                "1:4.1.0-2) stays gated required_before_use=true until "
-                "U2.1 verifies in-image hashes and the Debian source "
-                "mapping (blocker recorded in notes)")
+                "1:4.1.0-2) stays explicitly gated "
+                "required_before_use=true (EXPLICIT GATE in notes) with "
+                "attribution pinned verbatim to the Debian copyright "
+                "holders and pinned_urls carrying the tessdata_fast "
+                "4.1.0 tag-commit LICENSE and the Debian copyright URL, "
+                "until U2.1 verifies in-image hashes/copyright; the "
+                "attribution pin alone never clears it")
     # Not in the default worker image: optional/host postures are pinned so
     # the NOTICE worker section cannot silently re-absorb them.
     not_default = {
@@ -843,10 +889,12 @@ def extract_notice_block(markdown: str) -> str | None:
 def validate_model_manifest(manifest_path: Path, ledger: Any) -> list[str]:
     """Cross-check models/MANIFEST.sha256 against the ledger (U2.0a).
 
-    Every required v1.0 artifact file must be listed exactly once with a
-    sha256 that also appears in some ledger entry's notes, and every
-    manifest hash must be recorded in the ledger: neither file can drift
-    or be edited alone to bless a different artifact.
+    Every required v1.0 artifact file must be listed exactly once, and
+    each filename+sha256 pair is bound to its owning ledger entry
+    (MODEL_MANIFEST_ARTIFACTS): the hash and the filename must both be
+    recorded in that entry's notes (or the filename as a pinned_url
+    basename). A hash recorded under a different entry, or two
+    artifacts' hashes swapped, is drift and fails.
     """
     errors: list[str] = []
     try:
@@ -873,16 +921,71 @@ def validate_model_manifest(manifest_path: Path, ledger: Any) -> list[str]:
         errors.append(f"model manifest: missing v1.0 artifacts {missing}")
     if extra:
         errors.append(f"model manifest: unexpected artifacts {extra}")
-    notes_blob = ""
+    by_id = {}
     if isinstance(ledger, dict) and isinstance(ledger.get("entries"), list):
-        notes_blob = "\n".join(
-            e.get("notes", "") for e in ledger["entries"]
-            if isinstance(e, dict))
+        by_id = {e["id"]: e for e in ledger["entries"]
+                 if isinstance(e, dict) and isinstance(e.get("id"), str)}
     for name, sha in sorted(seen.items()):
-        if sha not in notes_blob:
+        eid = MODEL_MANIFEST_ARTIFACTS.get(name)
+        if eid is None:
+            continue  # already reported as unexpected above
+        entry = by_id.get(eid)
+        if entry is None:
+            errors.append(
+                f"model manifest: {name} is bound to ledger entry "
+                f"{eid}, which is missing (manifest/ledger drift)")
+            continue
+        notes = entry.get("notes", "")
+        urls = entry.get("pinned_urls", [])
+        url_basenames = {u.rsplit("/", 1)[-1] for u in urls
+                         if isinstance(u, str)}
+        if sha not in notes:
             errors.append(
                 f"model manifest: {name} sha256 {sha} is not recorded "
-                "in any ledger entry notes (manifest/ledger drift)")
+                f"in its bound ledger entry {eid} notes "
+                "(manifest/ledger drift)")
+        if name not in notes and name not in url_basenames:
+            errors.append(
+                f"model manifest: filename {name} is not recorded in "
+                f"its bound ledger entry {eid} notes or pinned_urls "
+                "(manifest/ledger drift)")
+    return errors
+
+
+def validate_vendored_licenses(licenses_dir: Path, ledger: Any) -> list[str]:
+    """Every hash-pinned license text is vendored at
+    licenses/<id>/LICENSE with sha256 == license_text_sha256, and no
+    unpinned/unknown license directory rides along."""
+    errors: list[str] = []
+    pinned: dict[str, str] = {}
+    if isinstance(ledger, dict) and isinstance(ledger.get("entries"), list):
+        for e in ledger["entries"]:
+            if isinstance(e, dict) and e.get("license_text_sha256"):
+                pinned[e["id"]] = e["license_text_sha256"]
+    for eid, want in sorted(pinned.items()):
+        path = licenses_dir / eid / "LICENSE"
+        try:
+            data = path.read_bytes()
+        except OSError as exc:
+            errors.append(
+                f"vendored license: {eid} missing "
+                f"licenses/{eid}/LICENSE ({exc})")
+            continue
+        got = hashlib.sha256(data).hexdigest()
+        if got != want:
+            errors.append(
+                f"vendored license: licenses/{eid}/LICENSE sha256 {got} "
+                f"!= ledger license_text_sha256 {want} (drift)")
+    if licenses_dir.is_dir():
+        for child in sorted(licenses_dir.iterdir()):
+            if child.is_dir() and child.name not in pinned:
+                errors.append(
+                    f"vendored license: unexpected licenses/{child.name}/ "
+                    "directory (no hash-pinned ledger entry)")
+            elif child.is_file() and child.name != "README.md":
+                errors.append(
+                    f"vendored license: unexpected file "
+                    f"licenses/{child.name}")
     return errors
 
 
@@ -895,6 +998,8 @@ def check(ledger_path: Path, markdown_path: Path) -> list[str]:
         return errors
     errors.extend(validate_model_manifest(
         ledger_path.parent / "models" / "MANIFEST.sha256", ledger))
+    errors.extend(validate_vendored_licenses(
+        ledger_path.parent / "licenses", ledger))
     if errors:
         return errors
     try:

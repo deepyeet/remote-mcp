@@ -261,13 +261,29 @@ def render_receipt(prereg, split, rng, *, lang="ja", n_items=6, paper=(252, 252,
     else:
         d.rectangle([12, 12, 12 + pw, 12 + ph], fill=paper + (255,))
     font, font_name = font_for(prereg, split, rng, font_size, has_cjk("".join(lines)))
+    # Every ground-truth line must actually render inside the paper.
+    # The old loop silently broke when y ran past the paper bottom, so
+    # dense heldout receipts (29 lines at band 3) could clip the tax /
+    # total / thanks lines while ground truth still claimed them.
+    # Fail closed instead: a clipped fixture is a generator bug, never
+    # a harder variant. --verify/--verify-heldout-v2 assert
+    # rendered_line_count == text_line_count == item_count + 5.
     y = 24
+    rendered = 0
     for line in lines:
         xoff = int(5 * math.sin(y / 46.0)) if curl else 0
+        if y + font_size > 12 + ph - 6:
+            raise ValueError(
+                f"receipt line {rendered + 1}/{len(lines)} clipped "
+                f"vertically: y={y} font_size={font_size} paper_h={ph} "
+                f"split={split} n_items={n_items}")
+        if 24 + xoff + d.textlength(line, font=font) > 12 + pw - 6:
+            raise ValueError(
+                f"receipt line {rendered + 1}/{len(lines)} clipped "
+                f"horizontally: {line!r} paper_w={pw} split={split}")
         d.text((24 + xoff, y), line, font=font, fill=ink + (255,))
+        rendered += 1
         y += font_size + 9
-        if y > ph - 8:
-            break
     if stamp:
         cx, cy, r = pw - 52, ph - 58, 34
         d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=(198, 40, 36, 255), width=3)
@@ -301,7 +317,10 @@ def render_receipt(prereg, split, rng, *, lang="ja", n_items=6, paper=(252, 252,
     quad = [[round(x + ox, 1), round(y + oy, 1)] for (x, y) in corners]
     gt.update({"quad_px": quad, "canvas_px": list(canvas), "background": bg_name,
                "font": font_name, "aspect_h_w": round(ph / pw, 3),
-               "rotation_deg": round(angle, 2)})
+               "rotation_deg": round(angle, 2),
+               "paper_px": [pw, ph],
+               "text_line_count": len(lines),
+               "rendered_line_count": rendered})
     return img, gt
 
 
@@ -792,8 +811,8 @@ FORM_VOCAB = {
         "field_prefix": "heldout",
         "name_ja": ["保留三郎", "保留梅子", "保留次郎"],
         "name_zh": ["保留小刚", "保留小梅", "保留志强"],
-        "choices": [("pick_p", "候補丙"), ("pick_q", "候補丁"),
-                    ("pick_r", "候補戊")],
+        "choices": [("pick_p", "候補丁"), ("pick_q", "候補戊"),
+                    ("pick_r", "候補己")],
         "xfa_field": "heldout_field", "xfa_value": "heldout synthetic value",
     },
 }
@@ -1136,10 +1155,13 @@ def gen_ocr_page(prereg, split, index, rng, lang):
     ink = 25 + 18 * band
     y = 48
     for line in lines:
+        if y + size > 720 - 24 or 48 + d.textlength(line, font=font) > 560 - 24:
+            raise ValueError(f"ocr page line clipped: {line!r} y={y} size={size}")
         d.text((48, y), line, font=font, fill=(ink, ink, ink))
         y += size + 16 - 2 * band
     gt.update({"text_lines": lines, "font": font_name,
-               "font_size": size})
+               "font_size": size, "text_line_count": len(lines),
+               "rendered_line_count": len(lines)})
     return png_bytes(img), gt
 
 
@@ -1331,9 +1353,15 @@ def generate_one(prereg, class_index, cls, split, index):
         gt["stamp"] = "red_circular_synthetic"
         data = png_bytes(img)
     elif name == "receipt_dense_smallprint":
+        # Heldout bands add items (up to 24, 29 lines); on the v1
+        # 420x760 canvas the paper (pw 218-257, ph 567-668) clipped
+        # the last lines at band 3. Enlarge the heldout canvas to
+        # 520x900 (paper ph >= 702) so every line renders; tune/test
+        # keep the v1 canvas and bytes exactly.
+        canvas = (520, 900) if split == HELDOUT_SPLIT else (420, 760)
         img, gt = render_receipt(prereg, split, rng, n_items=18 + 2 * band,
                                  font_size=11, ink=(30 + 20 * band,) * 3,
-                                 aspect=2.6, canvas=(420, 760),
+                                 aspect=2.6, canvas=canvas,
                                  lang=["ja", "zh", "en"][index % 3])
         gt["small_print"] = True
         data = png_bytes(img)
@@ -1462,6 +1490,13 @@ def verify(prereg) -> dict:
                 if not (4 <= x <= w - 4 and 4 <= y <= h - 4):
                     errors.append(f"{e['fixture_id']} quad corner ({x}, {y}) "
                                   f"outside canvas margin {w}x{h}")
+        if "rendered_line_count" in gt and (
+                gt["rendered_line_count"] != gt.get("text_line_count")
+                or ("item_count" in gt
+                    and gt["text_line_count"] != gt["item_count"] + 5)):
+            errors.append(f"{e['fixture_id']} rendered_line_count "
+                          f"{gt['rendered_line_count']} != text_line_count "
+                          f"{gt.get('text_line_count')} (clipped lines?)")
         if "background" in gt:
             pools_seen[e["split"]]["backgrounds"].add(gt["background"])
             if gt["background"] not in prereg["pools"][e["split"]]["backgrounds"]:
@@ -1672,6 +1707,27 @@ def validate_amendment(am: dict, v1: dict) -> list[str]:
         for font_path in pool.get(key, []):
             if font_path not in font_hashes:
                 errs.append(f"heldout_v2 font not pinned by sha256: {font_path}")
+    # Form/flat/corpus vocabularies live in this generator, not the
+    # amendment pools: heldout strings must be exact-string disjoint
+    # from tune/test (a shared choice label such as a duplicated
+    # CJK choice string is vocabulary leakage, however small).
+    def _vocab_strings(obj):
+        if isinstance(obj, str):
+            yield obj
+        elif isinstance(obj, dict):
+            for v in obj.values():
+                yield from _vocab_strings(v)
+        elif isinstance(obj, (list, tuple)):
+            for v in obj:
+                yield from _vocab_strings(v)
+    for label, vocab in (("form", FORM_VOCAB), ("flat-label", FLAT_LABELS),
+                         ("corpus-topic", CORPUS_TOPICS)):
+        held = set(_vocab_strings(vocab[HELDOUT_SPLIT]))
+        for split in ("tune", "test"):
+            overlap = held & set(_vocab_strings(vocab[split]))
+            if overlap:
+                errs.append(f"heldout_v2 {label} vocabulary overlaps "
+                            f"{split}: {sorted(overlap)}")
     if not am.get("harder_variants"):
         errs.append("amendment harder_variants must be preregistered")
     protocol = am.get("one_shot_protocol", {})
@@ -1747,6 +1803,13 @@ def verify_heldout(am: dict, v1: dict) -> dict:
                 if not (4 <= x <= w - 4 and 4 <= y <= h - 4):
                     errors.append(f"{e['fixture_id']} quad corner ({x}, {y}) "
                                   f"outside canvas margin {w}x{h}")
+        if "rendered_line_count" in gt and (
+                gt["rendered_line_count"] != gt.get("text_line_count")
+                or ("item_count" in gt
+                    and gt["text_line_count"] != gt["item_count"] + 5)):
+            errors.append(f"{e['fixture_id']} rendered_line_count "
+                          f"{gt['rendered_line_count']} != text_line_count "
+                          f"{gt.get('text_line_count')} (clipped lines?)")
         if "background" in gt and gt["background"] not in \
                 am["pools"][HELDOUT_SPLIT]["backgrounds"]:
             errors.append(f"{e['fixture_id']} background not in heldout_v2 pool")

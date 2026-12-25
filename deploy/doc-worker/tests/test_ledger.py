@@ -699,5 +699,101 @@ class TestInvalidLedgers(LedgerTestCase):
             self.assertIn("forged notice", md.read_text(encoding="utf-8"))
 
 
+
+class TestU20aReviewFixes(LedgerTestCase):
+    """Spark review fixes: vendored licenses, manifest filename/entry
+    binding, wheel/profiles hashes, libtesseract URLs, traineddata
+    explicit gate, verbatim attribution."""
+
+    def test_vendored_license_texts_hash_checked(self) -> None:
+        import hashlib
+        licenses = DOC_WORKER / "licenses"
+        self.assertEqual(
+            gen_notice.validate_vendored_licenses(licenses, self.ledger), [])
+        for e in self.ledger["entries"]:
+            if e["license_text_sha256"]:
+                path = licenses / e["id"] / "LICENSE"
+                self.assertTrue(path.is_file(), e["id"])
+                self.assertEqual(
+                    hashlib.sha256(path.read_bytes()).hexdigest(),
+                    e["license_text_sha256"], e["id"])
+                self.assertIn(
+                    f"license text: licenses/{e['id']}/LICENSE",
+                    e["attribution"], e["id"])
+        with tempfile.TemporaryDirectory() as td:
+            import shutil
+            bad = Path(td) / "licenses"
+            shutil.copytree(licenses, bad)
+            (bad / "rapidocr" / "LICENSE").write_bytes(b"tampered")
+            errors = gen_notice.validate_vendored_licenses(bad, self.ledger)
+            self.assertTrue(any("rapidocr" in e for e in errors), errors)
+            (bad / "rapidocr" / "LICENSE").unlink()
+            errors = gen_notice.validate_vendored_licenses(bad, self.ledger)
+            self.assertTrue(any("missing" in e for e in errors), errors)
+
+    def test_manifest_hash_bound_to_filename_and_entry(self) -> None:
+        manifest = DOC_WORKER / "models" / "MANIFEST.sha256"
+        text = manifest.read_text(encoding="utf-8")
+        # Wheel + profiles artifacts are bound too.
+        self.assertIn("rapidocr-3.10.1-py3-none-any.whl", text)
+        self.assertIn("2ee479ab844a802aaffb22b8dd3ae05b5a5f73094578cfdd533c16bf8431a31d", text)
+        self.assertIn(
+            "veraPDF-validation-profiles-8be0c882c7915978482eb4beb0b49c113a30d6d6.tar.gz",
+            text)
+        self.assertIn("0c23422b9bbd3d0c2365521ff6a96c69bb0d5be76a0c0cf6aed55dd1b4a98802", text)
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td) / "MANIFEST.sha256"
+            # Swap lcnet100/fastvit hashes: both hashes still appear in
+            # the ledger, but bound to the wrong filename/entry.
+            swapped = (text.replace("f4117b786e3a18470f3865c93f3c2bd69d9b998edd60f385574a5c665e79594e", "SWAP")
+                       .replace("950070fd4a46e25d46db7c35d0ed77612d9063f70d4543c7c504f0da6a943a89",
+                                "f4117b786e3a18470f3865c93f3c2bd69d9b998edd60f385574a5c665e79594e")
+                       .replace("SWAP", "950070fd4a46e25d46db7c35d0ed77612d9063f70d4543c7c504f0da6a943a89"))
+            bad.write_text(swapped, encoding="utf-8")
+            errors = gen_notice.validate_model_manifest(bad, self.ledger)
+            self.assertTrue(
+                any("bound ledger entry" in e for e in errors), errors)
+
+    def test_libtesseract_urls_and_traineddata_explicit_gate(self) -> None:
+        t = entry(self.ledger, "tesseract")
+        for arch in ("amd64", "arm64"):
+            self.assertIn(
+                "https://deb.debian.org/debian/pool/main/t/tesseract/"
+                f"libtesseract5_5.3.0-2_{arch}.deb", t["pinned_urls"])
+        td = entry(self.ledger, "tesseract-traineddata")
+        self.assertTrue(td["required_before_use"])
+        self.assertIn("EXPLICIT GATE", td["notes"])
+        self.assertIn("1988-1995 Hewlett Packard Company", td["attribution"])
+        self.assertIn("2006-2022 Google Inc.", td["attribution"])
+        self.assertTrue(any("tessdata_fast/65727574" in u
+                            for u in td["pinned_urls"]))
+        self.assertTrue(any("debian/copyright" in u
+                            for u in td["pinned_urls"]))
+        # Clearing it, or unpinning attribution, must fail validation.
+        self.assertInvalid(
+            self.mutated("tesseract-traineddata", required_before_use=False),
+            "tesseract-traineddata")
+        self.assertInvalid(
+            self.mutated("tesseract", pinned_urls=[
+                u for u in t["pinned_urls"] if "libtesseract" not in u]),
+            "libtesseract5")
+
+    def test_attribution_verbatim_lines(self) -> None:
+        verbatim = {
+            "rapidocr": "Copyright (c) 2021 RapidOCR Authors. All rights reserved.",
+            "rapidocr-ppocrv6-small": "Copyright (c) 2021 RapidOCR Authors. All rights reserved.",
+            "rapidocr-ppocrv4-cls": "Copyright (c) 2021 RapidOCR Authors. All rights reserved.",
+            "verapdf-profiles": "© 2015 [veraPDF Consortium](http://www.verapdf.org)",
+            "verapdf": '"Mozilla Public License, version 2.0"',
+            "makeacopy-docquadnet-256": "Copyright (C) 2026 Christian Kierdorf",
+            "uvdoc": "Copyright (c) 2023 Tanguy MAGNE",
+            "gc-net-weights": "Copyright (c) 2024 Jiaxin Zhang",
+            "docaligner-lcnet100": '"Apache License" "Version 2.0, January 2004"',
+            "tesseract": '"Apache License" "Version 2.0, January 2004"',
+        }
+        for eid, line in verbatim.items():
+            self.assertIn(line, entry(self.ledger, eid)["attribution"], eid)
+
+
 if __name__ == "__main__":
     unittest.main()

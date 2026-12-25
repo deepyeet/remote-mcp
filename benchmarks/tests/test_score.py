@@ -743,3 +743,66 @@ def test_heldout_v2_generator_harder_bands_and_no_doc_kinds():
     assert entry["ground_truth"]["harder_variant_band"] == 3
     assert entry["ground_truth"]["background"] in \
         AMEND["pools"]["heldout_v2"]["backgrounds"]
+
+
+def test_heldout_v2_dense_receipt_lines_never_clipped():
+    # Regression: band-3 dense receipts (24 items, 29 lines) clipped
+    # tax/total/thanks on the v1 420x760 canvas while ground truth
+    # still claimed them. Heldout canvas is enlarged; every band must
+    # render every line.
+    cls = {c["name"]: c for c in AMEND["classes"]}["receipt_dense_smallprint"]
+    index = [c["name"] for c in AMEND["classes"]].index(cls["name"])
+    for i in range(12):
+        _data, entry = gen.generate_one(AMEND, index, cls, "heldout_v2", i)
+        gt = entry["ground_truth"]
+        assert gt["canvas_px"] == [520, 900]
+        assert gt["item_count"] == 18 + 2 * (i % 4)
+        assert gt["rendered_line_count"] == gt["text_line_count"]
+        assert gt["text_line_count"] == gt["item_count"] + 5
+
+
+def test_heldout_v2_form_vocab_exact_disjoint():
+    # Regression: heldout form choices duplicated a test choice string.
+    def strings(obj):
+        if isinstance(obj, str):
+            yield obj
+        elif isinstance(obj, dict):
+            for v in obj.values():
+                yield from strings(v)
+        elif isinstance(obj, (list, tuple)):
+            for v in obj:
+                yield from strings(v)
+    for vocab in (gen.FORM_VOCAB, gen.FLAT_LABELS, gen.CORPUS_TOPICS):
+        held = set(strings(vocab["heldout_v2"]))
+        assert not (held & set(strings(vocab["tune"])))
+        assert not (held & set(strings(vocab["test"])))
+
+
+def test_heldout_v2_scorer_amendment_validation_exact():
+    import copy
+    assert score.validate_prereg(AMEND) == []
+    mutations = [
+        lambda a: a.update(splits={"heldout_v2": 60}),
+        lambda a: a.update(n_per_class=60),
+        lambda a: a.update(unit="U9.9"),
+        lambda a: a.update(schema_version=2.0),
+        lambda a: a.update(zero_tolerance_classes=[]),
+        lambda a: a.update(seed_ranges={"heldout_v2": [1, 2]}),
+        lambda a: a.update(synthetic_only=False),
+        lambda a: a.update(classes=a["classes"][:-1]),
+    ]
+    for mutate in mutations:
+        bad = copy.deepcopy(AMEND)
+        mutate(bad)
+        assert score.validate_prereg(bad), mutate
+    # Manifest exactness: dropped fixture / wrong header fail closed
+    # even with a self-consistent report shape.
+    import copy as _copy
+    bad_manifest = _copy.deepcopy(HELDOUT_MANIFEST)
+    bad_manifest["fixtures"] = bad_manifest["fixtures"][:-1]
+    bad_manifest["fixture_count"] = 1799
+    result = score.gate_check(
+        heldout_report(), AMEND, bad_manifest,
+        prereg_sha256=AMEND_SHA, manifest_sha256=HELDOUT_MANIFEST_SHA)
+    assert not result["ok"]
+    assert any("heldout_v2 manifest" in e for e in result["errors"])

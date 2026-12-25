@@ -433,11 +433,11 @@
  },
  "harder_variants": {
   "assignment": "deterministic by fixture index: variant_band = index % 4 (0 = new-pool baseline, 1-3 = harder); recorded as ground_truth.harder_variant_band. Bands apply only to heldout_v2; tune/test generation is byte-unchanged.",
-  "receipt_scan": "bands 1-3: smaller font, lighter ink / lower paper contrast, more line items (class-specific caps keep text unclipped and quad ground truth valid)",
+  "receipt_scan": "bands 1-3: smaller font, lighter ink / lower paper contrast, more line items (class-specific caps keep text unclipped and quad ground truth valid); receipt_dense_smallprint heldout canvas enlarged to 520x900 so all 23-29 lines render inside the paper at every band, and the generator fails closed on any clipped receipt/OCR line (rendered_line_count == text_line_count == item_count + 5 asserted by --verify-heldout-v2)",
   "ocr": "bands 1-3: smaller font sizes, gray ink, tighter line spacing, more items; total/date pass definition unchanged, zero wrong-confident still required",
   "no_doc_negative": "heldout kinds cycle blank_ruled_paper / barcode_stripes / table_grid / blank_table / rectangular_mat (receipt-like blank paper and grids are false-accept traps; expected abstain/no_document)",
   "pdf": "more receipt lines; hybrid scanned image rendered pale; encrypted/damaged/pdfa_claim mechanisms unchanged with fixed encrypted_leak_evidence (long tokens only, bare total digits never a leak token)",
-  "forms": "heldout-disjoint form vocabulary (signers/reasons/locations/field prefix/CJK names/choices/XFA); flat template heldout labels/title",
+  "forms": "heldout-disjoint form vocabulary (signers/reasons/locations/field prefix/CJK names/choices/XFA), exact-string disjoint from tune/test for form, flat-label and corpus-topic vocabularies (asserted in validate_amendment); flat template heldout labels/title",
   "security": "redaction/injection channels unchanged (10 sentinel channels + split-TJ; 10 injection channels), fresh sentinel tokens via heldout_v2 split string",
   "stitch_image_corpus": "heldout-disjoint corpus topics/vocabulary; stitch/image mechanisms unchanged on new pools"
  },
