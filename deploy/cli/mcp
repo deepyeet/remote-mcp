@@ -100,7 +100,9 @@ SUBHELP = {
          "[ref] [-- FILE] | git show <ref> [--stat] | git blame <file[:a-b]>",
     "b": "batch [--json] [--fail-fast] < stdin\n"
          "  DSL: one `tool {json}` per line (# comments), or a JSON array\n"
-         "  of {\"name\":...,\"arguments\":{...}}. Runs via client.py batch.",
+         "  of {\"name\":...,\"arguments\":{...}}. Runs via client.py batch.\n"
+         "  Concurrent vm commands may overlap; order between separate\n"
+         "  calls is not guaranteed -- use one batch when it matters.",
     "e": "edit path 'old' 'new' [n] | e path [n] with @@@OLD@@@/@@@NEW@@@ stdin",
     "w": "write path [mode] < stdin (create-only); overwrite/append likewise",
     "p": "patch [cwd] < patch (*** Begin Patch ...)",

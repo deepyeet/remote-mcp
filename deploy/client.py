@@ -471,6 +471,11 @@ class Client:
                     if tool is None or tool in PARALLEL_SAFE_TOOLS
                     else POOL_MUTATING_MAX_IDLE_SECONDS)
         conn, reused = self._acquire_pool_conn(timeout, max_idle)
+        if time.monotonic() >= deadline:
+            # Connect consumed the whole budget; nothing was
+            # written, so this is pre-send, not outcome-unknown.
+            self._close_pool()
+            raise _PreSendError("pooled connect exceeded deadline")
         if getattr(conn, "sock", None) is not None:
             try:
                 conn.sock.settimeout(timeout)
@@ -1133,7 +1138,14 @@ class LanePool:
         On failure the lane goes cold and the error propagates."""
         try:
             if lane.client is None:
-                lane.client = self._factory()
+                candidate = self._factory()
+                if any(other is not lane
+                       and other.client is candidate
+                       for other in self._lanes):
+                    raise LaneUnavailable(
+                        "lane factory returned a Client already "
+                        "in use by another lane")
+                lane.client = candidate
             lane.client.initialize(timeout=timeout)
         except Exception:
             with self._cond:
