@@ -155,7 +155,7 @@ LONG_CALL_SECONDS = 10
 # entry to be ReadOnly in the server Tools() table.
 PARALLEL_SAFE_TOOLS = frozenset({
     "read", "read_multiple_files", "tail_file", "file_info",
-    "directory_tree", "search",
+    "directory_tree", "search", "code_search",
     "git_status", "git_diff", "git_log", "git_show", "git_blame",
     "device_info", "host_overview", "gpu_status", "list_processes",
     "unit_status", "unit_logs", "journal_search",
