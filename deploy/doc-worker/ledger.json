@@ -1,0 +1,4898 @@
+{
+  "distribution_posture": "private_local_only",
+  "entries": [
+    {
+      "attribution": "Retain upstream notices for Ansible (host provisioning).",
+      "code_license": "GPL-3.0 (assumed; verify at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "ansible",
+      "kind": "host_tooling",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "Ansible (host provisioning)",
+      "notes": "Host-side recreation plays only; not inside worker image. License assumed from general knowledge, not verified in research; pin version and verify before relying on it.",
+      "phases": [
+        2,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "plan-v2 U2.1/U4.1"
+      ],
+      "tier": "yellow",
+      "upstream": "Ansible (host provisioning)",
+      "upstream_commit": null,
+      "usage": "host_tooling",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "No license file (all rights reserved)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "azzindani-mcp-documents",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "azzindani/MCP_Documents",
+      "notes": "Information architecture ideas only; do not copy code or text.",
+      "phases": [
+        1
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include; inspiration only."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 9",
+        "deep-dive section 6.2.3",
+        "plan-v2 section 9.3"
+      ],
+      "tier": "red",
+      "upstream": "azzindani/MCP_Documents",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": null,
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "community-sr-weights",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "Community super-resolution weights (CC-BY-NC class)",
+      "notes": "Restricted community SR weights are inspiration only; generative SR is never an archival master.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include; inspiration only."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief sections 5.2/8"
+      ],
+      "tier": "red",
+      "upstream": "Community super-resolution weights (CC-BY-NC class)",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": "CC-BY-NC (non-commercial) class"
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "MIT",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "coreprocess-loupe-mcp",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "coreprocess/loupe-mcp",
+      "notes": "Upload/job/result flow reference only.",
+      "phases": [
+        1
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "deep-dive section 6.2.9"
+      ],
+      "tier": "green",
+      "upstream": "coreprocess/loupe-mcp",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for CPython.",
+      "code_license": "PSF-2.0 (assumed; verify at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "cpython",
+      "kind": "container_layer",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "CPython",
+      "notes": "Worker interpreter via pinned python:3.12-slim-bookworm base digest in U2.1; digest and license text hash required before use.",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "plan-v2 section 3.4"
+      ],
+      "tier": "green",
+      "upstream": "CPython",
+      "upstream_commit": null,
+      "usage": "container_layer",
+      "version_observed": "3.12 (plan base image)",
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "MIT",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "danielgatis-docscan",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "danielgatis/docscan",
+      "notes": "Name-collision reference only (rembg-based); not adopted.",
+      "phases": [
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 5.1"
+      ],
+      "tier": "green",
+      "upstream": "danielgatis/docscan",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for Debian bookworm slim base image layers.",
+      "code_license": "Mixed per-package licenses (audit SBOM at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "debian-bookworm-slim-base",
+      "kind": "container_layer",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "Debian bookworm slim base image layers",
+      "notes": "Container layers are ledger entries: every Debian package in the pinned base (libvips42, libheif1, libde265-0, tesseract, poppler-utils, exiftool) needs SBOM/license audit in U2.1; no libx265, no ImageMagick loader.",
+      "phases": [
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "plan-v2 section 3.4",
+        "research-brief section 8"
+      ],
+      "tier": "yellow",
+      "upstream": "Debian bookworm slim base image layers",
+      "upstream_commit": null,
+      "usage": "container_layer",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for DocAligner FastViT-SA24 heatmap model.",
+      "code_license": "Apache-2.0",
+      "conversion": "vendor_artifact",
+      "conversion_script_commit": null,
+      "dataset_terms": "Training dataset terms separate; datasets not redistributed",
+      "font_license": null,
+      "id": "docaligner-fastvit-sa24",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "DocAligner FastViT-SA24 heatmap model",
+      "notes": "Larger backbone named in deep dive; only adopted if Phase 0 shows a win over lcnet100/fastvit_t8. Vendor pinned ONNX + SHA-256; do not use pip package runtime downloads.",
+      "phases": [
+        0
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "deep-dive section 2.1.1"
+      ],
+      "tier": "green",
+      "upstream": "DocAligner FastViT-SA24 heatmap model",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": null,
+      "weights_license": "Apache-2.0 (official weights)"
+    },
+    {
+      "attribution": "Retain upstream notices for DocAligner FastViT-T8 heatmap model.",
+      "code_license": "Apache-2.0",
+      "conversion": "vendor_artifact",
+      "conversion_script_commit": null,
+      "dataset_terms": "Training dataset terms separate; datasets not redistributed",
+      "font_license": null,
+      "id": "docaligner-fastvit-t8",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "DocAligner FastViT-T8 heatmap model",
+      "notes": "Corner heatmap candidate; wrapper computes raw heatmap-peak confidence. Vendor pinned ONNX + SHA-256, reimplement pre/post.",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.1",
+        "deep-dive section 2.1.1",
+        "plan-v2 P0-1"
+      ],
+      "tier": "green",
+      "upstream": "DocAligner FastViT-T8 heatmap model",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": null,
+      "weights_license": "Apache-2.0 (official weights)"
+    },
+    {
+      "attribution": "Retain upstream notices for DocAligner LCNet100 (PP-LCNet100) heatmap model.",
+      "code_license": "Apache-2.0",
+      "conversion": "vendor_artifact",
+      "conversion_script_commit": null,
+      "dataset_terms": "Training dataset terms separate; datasets not redistributed",
+      "font_license": null,
+      "id": "docaligner-lcnet100",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "DocAligner LCNet100 (PP-LCNet100) heatmap model",
+      "notes": "Pi-favoured corner model candidate. Vendor pinned ONNX + SHA-256; pip package downloads weights/font at runtime and must not be depended on.",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.1",
+        "deep-dive section 2.1.1",
+        "plan-v2 P0-1"
+      ],
+      "tier": "green",
+      "upstream": "DocAligner LCNet100 (PP-LCNet100) heatmap model",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": null,
+      "weights_license": "Apache-2.0 (official weights)"
+    },
+    {
+      "attribution": "Retain upstream notices for DocAligner PReg-LC050 point model.",
+      "code_license": "Apache-2.0",
+      "conversion": "vendor_artifact",
+      "conversion_script_commit": null,
+      "dataset_terms": "Training dataset terms separate; datasets not redistributed",
+      "font_license": null,
+      "id": "docaligner-preg-lc050",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "DocAligner PReg-LC050 point model",
+      "notes": "Point-regression variant useful for no-document rejection; adopt only on Phase 0 evidence.",
+      "phases": [
+        0
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "deep-dive section 2.1.1"
+      ],
+      "tier": "green",
+      "upstream": "DocAligner PReg-LC050 point model",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": null,
+      "weights_license": "Apache-2.0 (official weights)"
+    },
+    {
+      "attribution": "Retain upstream notices for DocAligner training datasets.",
+      "code_license": null,
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": "Unknown/separate terms; not redistributed",
+      "font_license": null,
+      "id": "docaligner-training-datasets",
+      "kind": "dataset",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "DocAligner training datasets",
+      "notes": "Weight grant is explicit; dataset terms are not. Never redistribute or train from these datasets without pinning terms.",
+      "phases": [
+        0
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include until provenance is pinned and reviewed."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 8",
+        "deep-dive section 2.1.1"
+      ],
+      "tier": "amber",
+      "upstream": "DocAligner training datasets",
+      "upstream_commit": null,
+      "usage": "not_redistributed",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for Docker Buildx (multi-arch build).",
+      "code_license": "Apache-2.0 (assumed; verify at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "docker-buildx",
+      "kind": "host_tooling",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "Docker Buildx (multi-arch build)",
+      "notes": "Build tool on juju-vm only; never builds on Pi, never publishes to a public registry.",
+      "phases": [
+        2,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "plan-v2 U2.1/U4.1"
+      ],
+      "tier": "green",
+      "upstream": "Docker Buildx (multi-arch build)",
+      "upstream_commit": null,
+      "usage": "host_tooling",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for Docling.",
+      "code_license": "MIT",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "docling",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "Docling",
+      "notes": "Layout escalation candidate for U4.3 benchmark only; enable_docling stays false by default. Optional VLM presets restricted, avoid.",
+      "phases": [
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 6",
+        "deep-dive section 3.4",
+        "plan-v2 U4.3"
+      ],
+      "tier": "yellow",
+      "upstream": "Docling",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": null,
+      "weights_license": "Model licenses separate (CDLA-Permissive-2.0 / Apache-2.0 entries)"
+    },
+    {
+      "attribution": "Retain upstream notices for Docling Layout Heron (RT-DETRv2) model.",
+      "code_license": null,
+      "conversion": "vendor_artifact",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "docling-layout-heron",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "Docling Layout Heron (RT-DETRv2) model",
+      "notes": "Verify which license covers the exact pinned layout artifact before any adoption; CDLA attribution/share obligations recorded then.",
+      "phases": [
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "deep-dive section 3.4"
+      ],
+      "tier": "yellow",
+      "upstream": "Docling Layout Heron (RT-DETRv2) model",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": null,
+      "weights_license": "CDLA-Permissive-2.0 and/or Apache-2.0 (verify per artifact at pin)"
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "MIT",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "docling-mcp",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "docling-mcp",
+      "notes": "Borrow tool design only; duplicates the remote-mcp layer.",
+      "phases": [
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 6",
+        "deep-dive section 6.2.4"
+      ],
+      "tier": "green",
+      "upstream": "docling-mcp",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": "3.5.1 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "MIT",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "docling-rs",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "docling.rs",
+      "notes": "Reference only.",
+      "phases": [
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "deep-dive section 6.2.4"
+      ],
+      "tier": "green",
+      "upstream": "docling.rs",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for Docling TableFormer / TableFormerV2 model.",
+      "code_license": null,
+      "conversion": "vendor_artifact",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "docling-tableformer",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "Docling TableFormer / TableFormerV2 model",
+      "notes": "Pin exact model generation and license before U4.3 adoption; ResNet/EfficientNet backbones ride under the model artifact terms to verify.",
+      "phases": [
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "deep-dive section 3.4"
+      ],
+      "tier": "yellow",
+      "upstream": "Docling TableFormer / TableFormerV2 model",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": null,
+      "weights_license": "CDLA-Permissive-2.0 (TableFormer) / Apache-2.0 (TableFormerV2 preview); verify at pin"
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "GPL-3.0",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "docscan-salehjg",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "docscan (salehjg)",
+      "notes": "Borrow taxonomy only; GPL code is not copied or linked.",
+      "phases": [
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 5.1"
+      ],
+      "tier": "yellow",
+      "upstream": "docscan (salehjg)",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": "UVDoc weights MIT (separate entry)"
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "MIT",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "docscanner-porcupin26",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "docscanner (porcupin26) classical chain",
+      "notes": "Borrow candidate-ensemble/scoring design; reimplement in worker.",
+      "phases": [
+        0,
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 5.1"
+      ],
+      "tier": "green",
+      "upstream": "docscanner (porcupin26) classical chain",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "Restricted: non-commercial + share-alike",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "doctr-plusplus",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "DocTr / DocTr++",
+      "notes": "Quality-ceiling citation only; license contaminates a shipped product.",
+      "phases": [
+        0
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include; inspiration only."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 5.1",
+        "plan-v2 section 9.3"
+      ],
+      "tier": "red",
+      "upstream": "DocTr / DocTr++",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": "Restricted: non-commercial + share-alike"
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "Unlicensed (all rights reserved by default)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "docuwarp",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "docuwarp (UVDoc ONNX wrapper)",
+      "notes": "Reject code; borrow API shape only and self-export UVDoc ONNX from the pinned upstream checkpoint.",
+      "phases": [
+        0,
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include; inspiration only."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 5.1",
+        "plan-v2 section 9.3"
+      ],
+      "tier": "red",
+      "upstream": "docuwarp (UVDoc ONNX wrapper)",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": "UVDoc weights MIT (separate entry)"
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "Apache-2.0",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "easyocr",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "EasyOCR",
+      "notes": "Rejected: stale, Torch-scale, weights unverified, dominated by RapidOCR.",
+      "phases": [
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 6"
+      ],
+      "tier": "green",
+      "upstream": "EasyOCR",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": "1.7.2 (2024-09, stale)",
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for endesive.",
+      "code_license": "MIT",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "endesive",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "endesive",
+      "notes": "Secondary signature verify candidate only; signing stays disabled in v1.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 7.2"
+      ],
+      "tier": "green",
+      "upstream": "endesive",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": "3.0.4 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for ExifTool.",
+      "code_license": "Artistic-1.0-Perl OR GPL-1.0+ (dual; Artistic choice recorded)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "exiftool",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "ExifTool",
+      "notes": "Stay-open subprocess for metadata; record Artistic license choice in image NOTICE. Closed before child recycle.",
+      "phases": [
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.2",
+        "plan-v2 section 9.3"
+      ],
+      "tier": "yellow",
+      "upstream": "ExifTool",
+      "upstream_commit": null,
+      "usage": "invoke_unmodified",
+      "version_observed": "13.68 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for FFmpeg (bundled delegate in opencv-python wheels).",
+      "code_license": "LGPL-2.1 (wheel bundle; build flags must be audited)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "ffmpeg",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "FFmpeg (bundled delegate in opencv-python wheels)",
+      "notes": "Delegate audit per build: confirm no GPL components (e.g. libx264/x265) in the pinned wheel or use a system OpenCV build instead.",
+      "phases": [
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.2"
+      ],
+      "tier": "yellow",
+      "upstream": "FFmpeg (bundled delegate in opencv-python wheels)",
+      "upstream_commit": null,
+      "usage": "dynamic_link",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "MIT code with PyMuPDF AGPL dependency (combined distribution AGPL)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "fillpdf",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "fillpdf",
+      "notes": "Rejected: AGPL transitive dependency.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include; inspiration only."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 7.2"
+      ],
+      "tier": "red",
+      "upstream": "fillpdf",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": "0.7.3 stale",
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "MIT",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "flatstitch",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "flatstitch",
+      "notes": "Borrow rigid-transform stitch design; too immature to depend on.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 5.3"
+      ],
+      "tier": "green",
+      "upstream": "flatstitch",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for fontTools.",
+      "code_license": "MIT (assumed; verify at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "fonttools",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "fontTools",
+      "notes": "CJK subsetting (subset options, retain_gids for Identity fonts); verify license text at pin.",
+      "phases": [
+        0,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "deep-dive section 4.6"
+      ],
+      "tier": "green",
+      "upstream": "fontTools",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for GC-Net illumination weights (GCDRNet).",
+      "code_license": "MIT",
+      "conversion": "unknown",
+      "conversion_script_commit": null,
+      "dataset_terms": "RealDAE terms unknown (separate entry)",
+      "font_license": null,
+      "id": "gc-net-weights",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "GC-Net illumination weights (GCDRNet)",
+      "notes": "Blocked until weights provenance, clarification evidence, pinned URL and hash are recorded and reviewed. GC-Net stays off unless pinned plus measurable shadow win.",
+      "phases": [
+        0,
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include until provenance is pinned and reviewed."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief sections 5.1/8",
+        "deep-dive section 2.3",
+        "plan-v2 section 9.3"
+      ],
+      "tier": "amber",
+      "upstream": "GC-Net illumination weights (GCDRNet)",
+      "upstream_commit": null,
+      "usage": "blocked_pending_provenance",
+      "version_observed": null,
+      "weights_license": "Unknown: not named in LICENSE; author MIT clarification by issue only"
+    },
+    {
+      "attribution": "Retain upstream notices for GCDRNet DR-Net.",
+      "code_license": "MIT",
+      "conversion": "unknown",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "gcdrnet-drnet",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "GCDRNet DR-Net",
+      "notes": "Rejected on Pi (heavy) and blocked on the same weights provenance as GC-Net.",
+      "phases": [
+        0
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include until provenance is pinned and reviewed."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "deep-dive section 2.3"
+      ],
+      "tier": "amber",
+      "upstream": "GCDRNet DR-Net",
+      "upstream_commit": null,
+      "usage": "blocked_pending_provenance",
+      "version_observed": null,
+      "weights_license": "Unknown: same GCDRNet weights ambiguity"
+    },
+    {
+      "attribution": "Retain upstream notices for Ghostscript (unmodified CLI).",
+      "code_license": "AGPL-3.0 or commercial (Artifex)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "exception": {
+        "build_arg": "INCLUDE_GHOSTSCRIPT",
+        "invoke": "unmodified_cli_subprocess_only",
+        "kind": "include_ghostscript",
+        "scope": "private_local_only"
+      },
+      "font_license": null,
+      "id": "ghostscript",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "Ghostscript (unmodified CLI)",
+      "notes": "Explicit private-local INCLUDE_GHOSTSCRIPT exception to the red-tier rule: unmodified pdfwrite CLI fallback only when allow_ghostscript_fallback=true, backend logged in manifest. Tier stays red; this is an exception, not a re-tiering.",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image must never include Ghostscript under this exception: INCLUDE_GHOSTSCRIPT=1 is private local-only, unmodified CLI subprocess only, never linked and never redistributed modified; public/AGPL-free builds set INCLUDE_GHOSTSCRIPT=0 and need separate AGPL compliance sign-off."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief sections 7.1/8",
+        "plan-v2 section 9.3/U0.1"
+      ],
+      "tier": "red",
+      "upstream": "Ghostscript (unmodified CLI)",
+      "upstream_commit": null,
+      "usage": "private_local_exception",
+      "version_observed": "10.08.1 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for Model Context Protocol Go SDK.",
+      "code_license": "MIT (assumed; verify at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "go-mcp-sdk",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "Model Context Protocol Go SDK",
+      "notes": "Existing remote-mcp dependency carried into Phase 1/4; verify license text against go.mod pin. Embedded in the host remote-mcp binary, not in the worker image.",
+      "phases": [
+        1,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "plan-v2 section 2.2"
+      ],
+      "tier": "green",
+      "upstream": "Model Context Protocol Go SDK",
+      "upstream_commit": null,
+      "usage": "host_embed",
+      "version_observed": "v1.8.0 (plan)",
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for Go toolchain.",
+      "code_license": "BSD-3-Clause (assumed; verify at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "go-toolchain",
+      "kind": "host_tooling",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "Go toolchain",
+      "notes": "Control-plane build toolchain; static CGO_ENABLED=0 binary.",
+      "phases": [
+        1,
+        2,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "plan-v2 section 2.1"
+      ],
+      "tier": "green",
+      "upstream": "Go toolchain",
+      "upstream_commit": null,
+      "usage": "host_tooling",
+      "version_observed": "1.27.5 (juju-vm)",
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for golang.org/x/sys.",
+      "code_license": "BSD-3-Clause (assumed; verify at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "golang-x-sys",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "golang.org/x/sys",
+      "notes": "unix.Openat2 for descriptor-based roots; already in go.mod. Embedded in the host remote-mcp binary, not in the worker image.",
+      "phases": [
+        1
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "plan-v2 section 2.2"
+      ],
+      "tier": "green",
+      "upstream": "golang.org/x/sys",
+      "upstream_commit": null,
+      "usage": "host_embed",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for google/jsonschema-go.",
+      "code_license": "Apache-2.0 (assumed; verify at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "google-jsonschema-go",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "google/jsonschema-go",
+      "notes": "OutputSchema validation for the 21 doc/job tools. Embedded in the host remote-mcp binary, not in the worker image.",
+      "phases": [
+        1
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "plan-v2 section 2.2"
+      ],
+      "tier": "green",
+      "upstream": "google/jsonschema-go",
+      "upstream_commit": null,
+      "usage": "host_embed",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "Proprietary",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "google-ml-kit",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "Google ML Kit (document scanner)",
+      "notes": "Proprietary core; inspiration only.",
+      "phases": [
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include; inspiration only."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief sections 5.1/8",
+        "plan-v2 section 9.3"
+      ],
+      "tier": "red",
+      "upstream": "Google ML Kit (document scanner)",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "MIT (gridstitcher); MIT script driving GPL tools (stitch-scanned-images)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "gridstitcher",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "gridstitcher / stitch-scanned-images",
+      "notes": "Borrow grid-registration ideas only; experimental/archived.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 5.3"
+      ],
+      "tier": "green",
+      "upstream": "gridstitcher / stitch-scanned-images",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for Hugin / libpano13 / enblend.",
+      "code_license": "GPL-2.0+",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "hugin-libpano-enblend",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "Hugin / libpano13 / enblend",
+      "notes": "Invoke-only fallback for hard panoramas; constrained stitcher is the default for flat tiles. Not in the default worker image: optional escalation only, after pin; clearing the gate does not add it to the default image.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.3",
+        "deep-dive section 5.3"
+      ],
+      "tier": "yellow",
+      "upstream": "Hugin / libpano13 / enblend",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for ImageHash.",
+      "code_license": "BSD-2-Clause (assumed; verify at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "imagehash",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "ImageHash",
+      "notes": "Perceptual hashing (phash/dhash) for near-duplicate candidate generation after SHA-256 exact dedup; confirm candidates before declaring duplicates. License BSD-2 is assumed in the deep dive, not verified: provenance stays assumed and gated required_before_use=true until the pinned license text is verified.",
+      "phases": [
+        2,
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "deep-dive section 5.4"
+      ],
+      "tier": "green",
+      "upstream": "JohannesBuchner/imagehash",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for ImageMagick.",
+      "code_license": "ImageMagick License (approx. Apache-2.0); delegates under own licenses",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "imagemagick",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "ImageMagick",
+      "notes": "Odd-format one-offs only; libvips ImageMagick loader disabled and no ImageMagick in the default worker image. Optional escalation only, after a delegate audit and pin; clearing the gate does not add it to the default image.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.2",
+        "plan-v2 U3.1"
+      ],
+      "tier": "yellow",
+      "upstream": "ImageMagick",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for img2pdf.",
+      "code_license": "LGPL (version to verify at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "img2pdf",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "img2pdf",
+      "notes": "Default is reimplementing the trivial lossless JPEG embedding; invoke img2pdf only if reimplementation proves insufficient.",
+      "phases": [
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.1"
+      ],
+      "tier": "yellow",
+      "upstream": "img2pdf",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for Indra ONNX OCR (Marker fast route).",
+      "code_license": null,
+      "conversion": "unknown",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "indra-onnx-ocr",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "Indra ONNX OCR (Marker fast route)",
+      "notes": "Named inside Marker routing; blocked until provenance pinned. Marker itself is red.",
+      "phases": [
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include until provenance is pinned and reviewed."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "deep-dive section 3.4"
+      ],
+      "tier": "amber",
+      "upstream": "Indra ONNX OCR (Marker fast route)",
+      "upstream_commit": null,
+      "usage": "blocked_pending_provenance",
+      "version_observed": null,
+      "weights_license": "Unknown"
+    },
+    {
+      "attribution": "Retain upstream notices for Intel text-image-super-resolution-0001.",
+      "code_license": "Apache-2.0",
+      "conversion": "vendor_artifact",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "intel-text-sr-0001",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "Intel text-image-super-resolution-0001",
+      "notes": "Tiled, stroke-masked, labelled derivative only; never archival master.",
+      "phases": [
+        0,
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.1"
+      ],
+      "tier": "green",
+      "upstream": "Intel text-image-super-resolution-0001",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": null,
+      "weights_license": "Apache-2.0"
+    },
+    {
+      "attribution": "Retain upstream notices for jbig2 tooling (unspecified).",
+      "code_license": null,
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": "Unknown; named only as a missing tool in research",
+      "font_license": null,
+      "id": "jbig2",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "jbig2 tooling (unspecified)",
+      "notes": "Blocked: no specific jbig2 implementation/license was verified. Pin an implementation and license before any use; lossless-first optimize does not depend on it.",
+      "phases": [
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "unknown",
+      "public_image_obligations": [
+        "Public image: must not include until provenance is pinned and reviewed."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 4"
+      ],
+      "tier": "amber",
+      "upstream": "jbig2 tooling (unspecified)",
+      "upstream_commit": null,
+      "usage": "blocked_pending_provenance",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "MIT (PyMuPDF removed)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "jztan-pdf-mcp",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "jztan/pdf-mcp",
+      "notes": "Read-side reference design only.",
+      "phases": [
+        1
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "deep-dive section 6.2.1"
+      ],
+      "tier": "green",
+      "upstream": "jztan/pdf-mcp",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": "3.10.0 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for libde265 (HEVC decoder).",
+      "code_license": "LGPL-3.0",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "libde265",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "libde265 (HEVC decoder)",
+      "notes": "Decode-only HEIC path with libheif; no x265 encoder anywhere in the image. Dynamic link, relink/source obligations on public redistribution.",
+      "phases": [
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.2",
+        "plan-v2 U0.1/U3.1"
+      ],
+      "tier": "yellow",
+      "upstream": "libde265 (HEVC decoder)",
+      "upstream_commit": null,
+      "usage": "decode_only_dynamic_link",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for libheif.",
+      "code_license": "LGPL-3.0",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "libheif",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "libheif",
+      "notes": "Decode-only HEIC/AVIF via libde265; no x265 encoder, no HEVC encode. Dynamic link only.",
+      "phases": [
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.2",
+        "plan-v2 U0.1/U3.1"
+      ],
+      "tier": "yellow",
+      "upstream": "libheif",
+      "upstream_commit": null,
+      "usage": "decode_only_dynamic_link",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for LibRaw.",
+      "code_license": "LGPL-2.1 OR CDDL-1.0",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "libraw",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "LibRaw",
+      "notes": "RAW ingest is out of v1.0/v1.1; adopt only with a RAW scope decision and crafted-file hardening review.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.2",
+        "plan-v2 section 10.2"
+      ],
+      "tier": "yellow",
+      "upstream": "LibRaw",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for LibreOffice.",
+      "code_license": "MPL-2.0 (assumed; verify at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "libreoffice",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "LibreOffice",
+      "notes": "Office-conversion escalation only, off/out of v1.0-v1.1 defaults; macro/SSRF surface review required before adoption.",
+      "phases": [
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 7.1",
+        "plan-v2 section 10.2"
+      ],
+      "tier": "yellow",
+      "upstream": "LibreOffice",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for libvips.",
+      "code_license": "LGPL-2.1+",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "libvips",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "libvips",
+      "notes": "Streaming image core, dynamic link; ImageMagick loader disabled. Debian libvips42 package pin in U2.1.",
+      "phases": [
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.2",
+        "plan-v2 section 9.3"
+      ],
+      "tier": "yellow",
+      "upstream": "libvips",
+      "upstream_commit": null,
+      "usage": "dynamic_link",
+      "version_observed": "8.19 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "MIT (assumed)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "llama-cpp",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "llama.cpp (Surya client runtime)",
+      "notes": "Reference runtime for rejected Surya VLM route; not adopted.",
+      "phases": [
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "deep-dive section 3.4"
+      ],
+      "tier": "green",
+      "upstream": "llama.cpp (Surya client runtime)",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for MakeACopy DocQuadNet-256 corner+mask model.",
+      "code_license": "Apache-2.0",
+      "conversion": "ncnn_to_onnx",
+      "conversion_script_commit": null,
+      "dataset_terms": "Training datasets not redistributed; terms separate",
+      "font_license": null,
+      "id": "makeacopy-docquadnet-256",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "MakeACopy DocQuadNet-256 corner+mask model",
+      "notes": "Shipped NCNN param/bin upstream; prefer regenerated/pinned ONNX after parity check (<=0.5% diag) or adopt NCNN runtime. Conversion script commit and model SHA-256 required before use.",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.1",
+        "deep-dive section 2.1.2",
+        "plan-v2 P0-1"
+      ],
+      "tier": "green",
+      "upstream": "MakeACopy DocQuadNet-256 corner+mask model",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": null,
+      "weights_license": "Apache-2.0 (NOTICE grants trained weights)"
+    },
+    {
+      "attribution": "Retain upstream notices for MakeACopy training datasets.",
+      "code_license": null,
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": "Separate terms; datasets not redistributed",
+      "font_license": null,
+      "id": "makeacopy-training-datasets",
+      "kind": "dataset",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "MakeACopy training datasets",
+      "notes": "Weights grant does not clear training data; never redistribute.",
+      "phases": [
+        0
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include until provenance is pinned and reviewed."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "deep-dive section 2.1.2"
+      ],
+      "tier": "amber",
+      "upstream": "MakeACopy training datasets",
+      "upstream_commit": null,
+      "usage": "not_redistributed",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "Apache-2.0",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "marker",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "Marker",
+      "notes": "Restricted weights; trial only with explicit license acceptance, which plan v2 does not grant.",
+      "phases": [
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include; inspiration only."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 6",
+        "plan-v2 section 9.3"
+      ],
+      "tier": "red",
+      "upstream": "Marker",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": "Modified OpenRAIL-M (revenue/non-competing restrictions)"
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "MIT",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "markitdown-mcp",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "microsoft/markitdown-mcp",
+      "notes": "Documented anti-pattern (unauthenticated file/URL conversion); borrow name recognition only.",
+      "phases": [
+        1
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "deep-dive section 6.2.9"
+      ],
+      "tier": "green",
+      "upstream": "microsoft/markitdown-mcp",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "MIT (assumed)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "mattn-go-sqlite3",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "mattn/go-sqlite3 (rejected)",
+      "notes": "Rejected: requires CGO. Corpus uses Python sqlite3 FTS5 instead.",
+      "phases": [
+        1,
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "plan-v2 section 1.3"
+      ],
+      "tier": "green",
+      "upstream": "mattn/go-sqlite3 (rejected)",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "MIT (assumed; verify if ever copied)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "mcp-filesystem-reference",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "Official MCP filesystem server (reference)",
+      "notes": "Reference for trusted-execution contract discussion; not adopted, allowlist does not confine program behaviour.",
+      "phases": [
+        1
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "deep-dive section 6.2.8"
+      ],
+      "tier": "green",
+      "upstream": "Official MCP filesystem server (reference)",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for MinerU.",
+      "code_license": "Custom Apache-2.0-based license (attribution for online services; commercial thresholds)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "mineru",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "MinerU",
+      "notes": "Blocked until the custom license text is pinned (hash), read, and reviewed before any adoption; enable_mineru stays false by default. Basic tier only if ever adopted.",
+      "phases": [
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include until provenance is pinned and reviewed."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 6",
+        "deep-dive section 3.4",
+        "plan-v2 U4.3/section 9.3"
+      ],
+      "tier": "amber",
+      "upstream": "MinerU",
+      "upstream_commit": null,
+      "usage": "blocked_pending_provenance",
+      "version_observed": "3.1.0+ custom license observed",
+      "weights_license": "Per-model terms assumed, not verified"
+    },
+    {
+      "attribution": "Retain upstream notices for MinerU basic-tier models.",
+      "code_license": null,
+      "conversion": "unknown",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "mineru-models",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "MinerU basic-tier models",
+      "notes": "~0.8GB basic models; each artifact needs its own pinned URL/hash/license before U4.3 use.",
+      "phases": [
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include until provenance is pinned and reviewed."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 6"
+      ],
+      "tier": "amber",
+      "upstream": "MinerU basic-tier models",
+      "upstream_commit": null,
+      "usage": "blocked_pending_provenance",
+      "version_observed": null,
+      "weights_license": "Unknown per-model terms"
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "Apache-2.0 (repo; MinerU core is separate amber entry)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "mineru-open-mcp",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "mineru-open-mcp",
+      "notes": "Wrapper license does not clear MinerU custom license or models.",
+      "phases": [
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "deep-dive section 6.2.9"
+      ],
+      "tier": "green",
+      "upstream": "mineru-open-mcp",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for MNN inference runtime.",
+      "code_license": "Apache-2.0 (assumed; verify at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "mnn",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "MNN inference runtime",
+      "notes": "RapidOCR alternative runtime; ONNX Runtime is the default, adopt only on Phase 0 evidence.",
+      "phases": [
+        0,
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 6"
+      ],
+      "tier": "green",
+      "upstream": "MNN inference runtime",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "BSD-style (assumed; verify if ever adopted)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "modernc-sqlite",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "modernc.org/sqlite (deferred)",
+      "notes": "Deferred until measured >25k artifacts or >500ms startup trigger; not a v1 dependency.",
+      "phases": [
+        1,
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "plan-v2 section 3.2"
+      ],
+      "tier": "green",
+      "upstream": "modernc.org/sqlite (deferred)",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "AGPL-3.0 or commercial (Artifex)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "mupdf",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "MuPDF",
+      "notes": "Borrow API/redaction semantics only; never link or ship.",
+      "phases": [
+        2,
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include; inspiration only."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 7.1"
+      ],
+      "tier": "red",
+      "upstream": "MuPDF",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for ncnn inference runtime.",
+      "code_license": "BSD-3-Clause",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "ncnn",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "ncnn inference runtime",
+      "notes": "Only if Phase 0 parity gate picks DocQuadNet NCNN artifacts over ONNX; otherwise not shipped.",
+      "phases": [
+        0,
+        2,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.1",
+        "deep-dive section 2.1.2"
+      ],
+      "tier": "green",
+      "upstream": "ncnn inference runtime",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "Apache-2.0 own code with PyMuPDF AGPL-3.0 dependency (combined AGPL)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "nfsarch33-pdf-mcp-server",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "nfsarch33/pdf-mcp-server",
+      "notes": "Verb taxonomy reference only; AGPL dependency trap.",
+      "phases": [
+        1
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include; inspiration only."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "deep-dive section 6.2.6"
+      ],
+      "tier": "red",
+      "upstream": "nfsarch33/pdf-mcp-server",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for Noto Sans CJK.",
+      "code_license": null,
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": "SIL Open Font License 1.1 (OFL; version/RFN declaration to verify at pin)",
+      "id": "noto-sans-cjk",
+      "kind": "font",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "Noto Sans CJK",
+      "notes": "OFL subset naming: embed a per-document Type0/Identity-H subset with /ToUnicode; the PDF subset tag (ABCDEF+FontName) identifies the subset and is not a standalone modified-font distribution. Check the pinned license for a Reserved Font Name declaration: a modified or subset font distributed as a font file must not use the reserved font name (rename it), must keep the OFL and copyright notices, and must not claim the original authors endorse it. Pin exact font file, version, URL and SHA-256 before use.",
+      "phases": [
+        0,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image/PDFs may embed OFL subsets with copyright and OFL notice retained; the font itself must not be sold standalone, and any standalone modified font must follow OFL renaming rules."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "deep-dive section 4.6",
+        "plan-v2 U0.1/U3.2/P0-5"
+      ],
+      "tier": "green",
+      "upstream": "Noto Sans CJK",
+      "upstream_commit": null,
+      "usage": "font_subset_embed",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for NumPy.",
+      "code_license": "BSD-3-Clause (assumed; verify at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "numpy",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "NumPy",
+      "notes": "Worker array core; transitive license notices collected from hash-locked uv.lock in U2.1.",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 4"
+      ],
+      "tier": "green",
+      "upstream": "NumPy",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for OCRmyPDF.",
+      "code_license": "MPL-2.0",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "ocrmypdf",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "OCRmyPDF",
+      "notes": "Primary OCR-to-PDF orchestrator; speculative pikepdf.pdfa default, Ghostscript only via explicit exception. Publish modifications to MPL files on public redistribution.",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 6",
+        "deep-dive section 3.2"
+      ],
+      "tier": "yellow",
+      "upstream": "OCRmyPDF",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": "17.15.1 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "Bundles GPL x265 (opt-in extra)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "ocrmypdf-heic-extra",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "OCRmyPDF HEIC extra",
+      "notes": "Never install the HEIC extra; HEIC decode is libheif+libde265 decode-only.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include; inspiration only."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 6"
+      ],
+      "tier": "red",
+      "upstream": "OCRmyPDF HEIC extra",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "Apache-2.0",
+      "conversion": "vendor_artifact",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "olmocr",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "olmOCR",
+      "notes": "Rejected: needs NVIDIA GPU >=12GB VRAM, no Pi/VM CPU path.",
+      "phases": [
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 6"
+      ],
+      "tier": "green",
+      "upstream": "olmOCR",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": "0.4.27 observed",
+      "weights_license": "Apache-2.0"
+    },
+    {
+      "attribution": "Retain upstream notices for ONNX Runtime.",
+      "code_license": "MIT",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "onnx-runtime",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "ONNX Runtime",
+      "notes": "Default CPU inference for DocAligner/DocQuadNet/UVDoc/RapidOCR; offline, pinned wheels per arch.",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.1"
+      ],
+      "tier": "green",
+      "upstream": "ONNX Runtime",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "MIT (models per-project, separate entries)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "open-doc-scanner",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "open-doc-scanner chain",
+      "notes": "Reference chain DocAligner to UVDoc to Intel SR to GC-Net; models keep their own ledger entries.",
+      "phases": [
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 5.1"
+      ],
+      "tier": "green",
+      "upstream": "open-doc-scanner chain",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for OpenCV.",
+      "code_license": "Apache-2.0",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "opencv",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "OpenCV",
+      "notes": "Warp/remap, contours, ECC, features, SCANS stitch baseline.",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.2"
+      ],
+      "tier": "green",
+      "upstream": "OpenCV",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": "4.14 docs observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for opencv-python wheel packaging.",
+      "code_license": "MIT packaging; wheels bundle FFmpeg LGPL-2.1",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "opencv-python-wheel",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "opencv-python wheel packaging",
+      "notes": "Wheel is yellow because of the bundled FFmpeg delegate; audit pinned wheel contents per arch in U2.1.",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.2"
+      ],
+      "tier": "yellow",
+      "upstream": "opencv-python wheel packaging",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "BSD-3-Clause",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "openscan-flutter",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "OpenScan (Flutter)",
+      "notes": "Android-only scanner; rejected as substrate.",
+      "phases": [
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 5.1"
+      ],
+      "tier": "green",
+      "upstream": "OpenScan (Flutter)",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "Apache-2.0 (wrapper); ML Kit proprietary (separate red entry)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "openscan-mlkit-wrapper",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "OpenScan ML Kit wrapper",
+      "notes": "Wrapper license does not clear the proprietary ML Kit core.",
+      "phases": [
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 5.1"
+      ],
+      "tier": "green",
+      "upstream": "OpenScan ML Kit wrapper",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for OpenVINO runtime.",
+      "code_license": "Apache-2.0 (assumed; verify at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "openvino",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "OpenVINO runtime",
+      "notes": "RapidOCR/Intel SR alternative runtime; ONNX Runtime is the default.",
+      "phases": [
+        0,
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 6"
+      ],
+      "tier": "green",
+      "upstream": "OpenVINO runtime",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "MIT",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "oss-document-scanner",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "OSS Document Scanner",
+      "notes": "Mobile scanner reference; not adopted.",
+      "phases": [
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 5.1"
+      ],
+      "tier": "green",
+      "upstream": "OSS Document Scanner",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "Apache-2.0",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "paddleocr",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "PaddleOCR (direct)",
+      "notes": "Direct toolkit rejected (aarch64 PaddlePaddle SIGSEGV); PP-OCR weights consumed through RapidOCR ONNX entries.",
+      "phases": [
+        0,
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 6",
+        "deep-dive section 3.1"
+      ],
+      "tier": "green",
+      "upstream": "PaddleOCR (direct)",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": "Apache-2.0 (PP-OCR family via RapidOCR entries)"
+    },
+    {
+      "attribution": "Retain upstream notices for page-dewarp (lmmx fork; mzucker original).",
+      "code_license": "MIT",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "page-dewarp",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "page-dewarp (lmmx fork; mzucker original)",
+      "notes": "Classical cubic-sheet dewarp candidate in Phase 0 A/B against UVDoc; borrow algorithm or invoke.",
+      "phases": [
+        0,
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.1",
+        "deep-dive section 2.2",
+        "plan-v2 P0-3"
+      ],
+      "tier": "green",
+      "upstream": "page-dewarp (lmmx fork; mzucker original)",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for PaperPilot.",
+      "code_license": "License badge Other; Community Edition Apache-2.0 claimed, Enterprise separate; verify LICENSE",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "paperpilot",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "PaperPilot",
+      "notes": "Rejected as dependency; blocked until LICENSE text is pinned and verified. No code reuse meanwhile.",
+      "phases": [
+        1,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: must not include until provenance is pinned and reviewed."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "deep-dive section 6.2.7"
+      ],
+      "tier": "amber",
+      "upstream": "PaperPilot",
+      "upstream_commit": null,
+      "usage": "blocked_pending_provenance",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "Apache-2.0 (assumed)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "pdf-js",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "PDF.js (pdfvision worker)",
+      "notes": "Named via pdfvision; not adopted (pypdfium2 is the renderer).",
+      "phases": [
+        1
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "deep-dive section 6.2.9"
+      ],
+      "tier": "green",
+      "upstream": "PDF.js (pdfvision worker)",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for pdfcpu.",
+      "code_license": "Apache-2.0",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "pdfcpu",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "pdfcpu",
+      "notes": "Static binary verified by SHA-256 per TARGETARCH; confined LocalImageRoot to staging.",
+      "phases": [
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 7.1",
+        "deep-dive section 4.3"
+      ],
+      "tier": "green",
+      "upstream": "pdfcpu",
+      "upstream_commit": null,
+      "usage": "invoke_unmodified",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for PDFium.",
+      "code_license": "BSD-style (PDFium) plus third-party deps to audit",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "pdfium",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "PDFium",
+      "notes": "Bundled via pypdfium2 wheel; audit wheel license bundle per arch in U2.1.",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 7.1",
+        "deep-dive section 4.2"
+      ],
+      "tier": "green",
+      "upstream": "PDFium",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for pdfminer.six.",
+      "code_license": "MIT (assumed; verify at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "pdfminer-six",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "pdfminer.six",
+      "notes": "pdfplumber dependency; verify license text in hash-locked uv.lock.",
+      "phases": [
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 7.1"
+      ],
+      "tier": "green",
+      "upstream": "pdfminer.six",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for pdfplumber.",
+      "code_license": "MIT",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "pdfplumber",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "pdfplumber",
+      "notes": "Born-digital char/word/table geometry.",
+      "phases": [
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 7.1"
+      ],
+      "tier": "green",
+      "upstream": "pdfplumber",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": "0.11.11 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "Permissive non-standard (verify text if ever used)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "pdfrw",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "pdfrw",
+      "notes": "Rejected: unmaintained since ~2018.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 7.2"
+      ],
+      "tier": "green",
+      "upstream": "pdfrw",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for pdftext (Docling text extraction).",
+      "code_license": null,
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": "Unknown; named only as a reading-order layer in deep dive",
+      "font_license": null,
+      "id": "pdftext",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "pdftext (Docling text extraction)",
+      "notes": "Blocked until implementation and license are pinned; pdfplumber/pypdfium2 cover v1 extraction.",
+      "phases": [
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "unknown",
+      "public_image_obligations": [
+        "Public image: must not include until provenance is pinned and reviewed."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "deep-dive section 4.2"
+      ],
+      "tier": "amber",
+      "upstream": "pdftext (Docling text extraction)",
+      "upstream_commit": null,
+      "usage": "blocked_pending_provenance",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "MIT",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "piexif",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "piexif",
+      "notes": "Borrow narrowly at most; Pillow+ExifTool preferred.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 5.2"
+      ],
+      "tier": "green",
+      "upstream": "piexif",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": "1.1.3 (2019, stale)",
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for pikepdf (incl. pikepdf.pdfa / pikepdf.sanitize / form).",
+      "code_license": "MPL-2.0; wheels bundle qpdf Apache-2.0",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "pikepdf",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "pikepdf (incl. pikepdf.pdfa / pikepdf.sanitize / form)",
+      "notes": "Primary PDF object layer. MPL file-level copyleft: publish modifications to pikepdf files on public redistribution. not_checked is never reported as PDF/A pass.",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 7.1",
+        "deep-dive section 4.1"
+      ],
+      "tier": "yellow",
+      "upstream": "pikepdf (incl. pikepdf.pdfa / pikepdf.sanitize / form)",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": "v10 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for Pillow.",
+      "code_license": "MIT-CMU (HPND)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "pillow",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "Pillow",
+      "notes": "Decode/encode, EXIF transpose, thumbnails; whole-image RAM accounted in worker caps.",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.2"
+      ],
+      "tier": "green",
+      "upstream": "Pillow",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": "13.0.0 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "GPL-2.0 whole wheel (bundled x265); source alone is BSD-3-Clause",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "pillow-heif-wheel",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "pillow-heif binary wheel",
+      "notes": "Never bundle the wheel: x265 HEVC encoder makes the binary GPL. HEIC decode goes through libheif+libde265 decode-only instead.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include; inspiration only."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 5.2",
+        "plan-v2 U0.1"
+      ],
+      "tier": "red",
+      "upstream": "pillow-heif binary wheel",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for pnnx (NCNN conversion tool).",
+      "code_license": "BSD-3-Clause (assumed; verify at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "pnnx",
+      "kind": "host_tooling",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "pnnx (NCNN conversion tool)",
+      "notes": "Conversion tooling for DocQuadNet NCNN artifacts; conversion script commit recorded per model entry when used.",
+      "phases": [
+        0,
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "deep-dive section 2.1.2"
+      ],
+      "tier": "green",
+      "upstream": "pnnx (NCNN conversion tool)",
+      "upstream_commit": null,
+      "usage": "host_tooling",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "Apache-2.0 (assumed)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "podman",
+      "kind": "host_tooling",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "Podman (rejected)",
+      "notes": "Rejected for v1: Rootless Docker standardized on juju-vm and Pi.",
+      "phases": [
+        2,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "plan-v2 section 1.3"
+      ],
+      "tier": "green",
+      "upstream": "Podman (rejected)",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for Poppler utils (pdftotext/pdftoppm/pdfinfo/pdffonts/pdfimages/pdfsig/pdfdetach).",
+      "code_license": "GPL-2.0-or-3.0 core",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "poppler-utils",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "Poppler utils (pdftotext/pdftoppm/pdfinfo/pdffonts/pdfimages/pdfsig/pdfdetach)",
+      "notes": "Invoke unmodified CLI utils only (dual-renderer CJK check, redaction verification); never link libpoppler.",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 7.1",
+        "plan-v2 section 9.3"
+      ],
+      "tier": "yellow",
+      "upstream": "Poppler utils (pdftotext/pdftoppm/pdfinfo/pdffonts/pdfimages/pdfsig/pdfdetach)",
+      "upstream_commit": null,
+      "usage": "invoke_unmodified",
+      "version_observed": "26.12.0 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for pyHanko.",
+      "code_license": "MIT",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "pyhanko",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "pyHanko",
+      "notes": "Verify-only signatures and CJK font-engine design reference; signing disabled, no key custody in v1.",
+      "phases": [
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 7.2",
+        "deep-dive sections 4.6/4.7"
+      ],
+      "tier": "green",
+      "upstream": "pyHanko",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": "0.38.2 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "AGPL-3.0 or commercial (Artifex)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "pymupdf",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "PyMuPDF",
+      "notes": "Biggest license trap because most capable; borrow API/redaction semantics/checklist only.",
+      "phases": [
+        2,
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include; inspiration only."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 7.1",
+        "plan-v2 section 9.3"
+      ],
+      "tier": "red",
+      "upstream": "PyMuPDF",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": "2.3 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for pypdf.",
+      "code_license": "BSD-3-Clause",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "pypdf",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "pypdf",
+      "notes": "Secondary split/merge/text/forms cross-check.",
+      "phases": [
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 7.1"
+      ],
+      "tier": "green",
+      "upstream": "pypdf",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": "7.4.2 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for PyPDFForm.",
+      "code_license": "MIT",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "pypdfform",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "PyPDFForm",
+      "notes": "Evaluate creation/CJK rendering only; need_appearances default risk reviewed before adoption.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 7.2"
+      ],
+      "tier": "green",
+      "upstream": "PyPDFForm",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": "7.3.0 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for pypdfium2.",
+      "code_license": "BSD-3-Clause / Apache-2.0 bindings",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "pypdfium2",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "pypdfium2",
+      "notes": "Primary renderer, single-threaded per child; ship license bundle.",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 7.1",
+        "deep-dive section 4.2"
+      ],
+      "tier": "green",
+      "upstream": "pypdfium2",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": "5.16.0 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for PyTorch (escalation containers only).",
+      "code_license": "BSD-style (assumed; verify at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "pytorch",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "PyTorch (escalation containers only)",
+      "notes": "Rejected on Pi and in default worker (size/RAM); only inside a Docling/MinerU escalation profile if U4.3 adopts one.",
+      "phases": [
+        0,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.1"
+      ],
+      "tier": "green",
+      "upstream": "PyTorch (escalation containers only)",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for pyvips.",
+      "code_license": "MIT",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "pyvips",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "pyvips",
+      "notes": "Python binding over LGPL libvips (separate yellow entry).",
+      "phases": [
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.2"
+      ],
+      "tier": "green",
+      "upstream": "pyvips",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": "3.2 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for qpdf.",
+      "code_license": "Apache-2.0",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "qpdf",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "qpdf",
+      "notes": "Structural transform/repair/linearize/encrypt; also bundled inside pikepdf wheels.",
+      "phases": [
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 7.1"
+      ],
+      "tier": "green",
+      "upstream": "qpdf",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": "12.4.4 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for RapidOCR.",
+      "code_license": "Apache-2.0",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": "Dictionaries/fonts own terms (separate blocked entry)",
+      "font_license": null,
+      "id": "rapidocr",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "RapidOCR",
+      "notes": "Vendor pinned ONNX + dict + SHA-256; model-hosting endpoints never trusted at runtime, HF_HUB_OFFLINE=1.",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 6",
+        "deep-dive section 3.1"
+      ],
+      "tier": "green",
+      "upstream": "RapidOCR",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": "3.10.1 observed",
+      "weights_license": "Apache-2.0 (explicit in default_models.yaml/MODEL_LICENSES.md)"
+    },
+    {
+      "attribution": "Retain upstream notices for RapidOCR dictionaries and bundled fonts.",
+      "code_license": null,
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": "Own terms per dict/font; not yet pinned",
+      "font_license": "Own terms per bundled font; not yet pinned",
+      "id": "rapidocr-dicts-fonts",
+      "kind": "dataset",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "RapidOCR dictionaries and bundled fonts",
+      "notes": "Blocked until each vendored dictionary/font file has pinned URL, hash, and license recorded; repository Apache-2.0 does not clear them.",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include until provenance is pinned and reviewed."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 6",
+        "deep-dive section 3.1"
+      ],
+      "tier": "amber",
+      "upstream": "RapidOCR dictionaries and bundled fonts",
+      "upstream_commit": null,
+      "usage": "blocked_pending_provenance",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for RapidOCR PP-OCRv5 cls model (PP-LCNet textline orientation).",
+      "code_license": "Apache-2.0",
+      "conversion": "vendor_artifact",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "rapidocr-ppocrv5-cls",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "RapidOCR PP-OCRv5 cls model (PP-LCNet textline orientation)",
+      "notes": "Distinct PP-OCRv5 cls model: PP-OCRv6 has no cls model, so the PP-OCRv5 PP-LCNet textline-orientation classifier (shape [3,80,160], labels 0/180) is reused alongside the PP-OCRv6 det/rec models. Pin this cls ONNX artifact and its SHA-256 separately; a PP-OCRv6 det/rec pin does not clear the cls model, and vice versa.",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "deep-dive section 3.1",
+        "plan-v2 P0-2"
+      ],
+      "tier": "green",
+      "upstream": "RapidOCR PP-OCRv5 cls model (PP-LCNet textline orientation)",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": null,
+      "weights_license": "Apache-2.0"
+    },
+    {
+      "attribution": "Retain upstream notices for RapidOCR PP-OCRv6-medium models.",
+      "code_license": "Apache-2.0",
+      "conversion": "vendor_artifact",
+      "conversion_script_commit": null,
+      "dataset_terms": "Dictionaries separate blocked entry",
+      "font_license": null,
+      "id": "rapidocr-ppocrv6-medium",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "RapidOCR PP-OCRv6-medium models",
+      "notes": "PP-OCRv6-medium escalation if small misses small print; VM receipt profile candidate. Vendor pinned ONNX + SHA-256 per det/rec artifact; PP-OCRv6 has no cls model (see rapidocr-ppocrv5-cls).",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "deep-dive section 3.1",
+        "plan-v2 P0-2"
+      ],
+      "tier": "green",
+      "upstream": "RapidOCR PP-OCRv6-medium models",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": null,
+      "weights_license": "Apache-2.0"
+    },
+    {
+      "attribution": "Retain upstream notices for RapidOCR PP-OCRv6-small models.",
+      "code_license": "Apache-2.0",
+      "conversion": "vendor_artifact",
+      "conversion_script_commit": null,
+      "dataset_terms": "Dictionaries separate blocked entry",
+      "font_license": null,
+      "id": "rapidocr-ppocrv6-small",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "RapidOCR PP-OCRv6-small models",
+      "notes": "Default PP-OCRv6-small ONNX (en+chi_sim+chi_tra+ja+Latin); Phase 0 tunes limit_side_len/box_thresh/unclip_ratio. Vendor pinned ONNX + SHA-256 per det/rec artifact; PP-OCRv6 has no cls model (see rapidocr-ppocrv5-cls).",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "deep-dive section 3.1",
+        "plan-v2 P0-2"
+      ],
+      "tier": "green",
+      "upstream": "RapidOCR PP-OCRv6-small models",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": null,
+      "weights_license": "Apache-2.0"
+    },
+    {
+      "attribution": "Retain upstream notices for RapidOCR PP-OCRv6-tiny models.",
+      "code_license": "Apache-2.0",
+      "conversion": "vendor_artifact",
+      "conversion_script_commit": null,
+      "dataset_terms": "Dictionaries separate blocked entry",
+      "font_license": null,
+      "id": "rapidocr-ppocrv6-tiny",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "RapidOCR PP-OCRv6-tiny models",
+      "notes": "PP-OCRv6-tiny is hard-forbidden for ja/zh/auto languages (router rejects rapidocr_tiny); any use is limited to explicitly non-ja/zh/auto routing with Phase 0 evidence. Vendor pinned ONNX + SHA-256 per det/rec artifact; PP-OCRv6 has no cls model (see rapidocr-ppocrv5-cls).",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "deep-dive section 3.1",
+        "plan-v2 P0-2"
+      ],
+      "tier": "green",
+      "upstream": "RapidOCR PP-OCRv6-tiny models",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": null,
+      "weights_license": "Apache-2.0"
+    },
+    {
+      "attribution": "Retain upstream notices for rawpy.",
+      "code_license": "MIT",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "rawpy",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "rawpy",
+      "notes": "Only with RAW scope decision; LibRaw entry governs the native library.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.2"
+      ],
+      "tier": "green",
+      "upstream": "rawpy",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": "0.28.0 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "BSD-3-Clause",
+      "conversion": "vendor_artifact",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "real-esrgan",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "Real-ESRGAN",
+      "notes": "Rejected for archival enhancement (hallucination, Pi CPU impractical); community weights are a separate red entry.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 5.2"
+      ],
+      "tier": "green",
+      "upstream": "Real-ESRGAN",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": "BSD-3-Clause (official weights)"
+    },
+    {
+      "attribution": "Retain upstream notices for RealDAE paired-image dataset.",
+      "code_license": null,
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": "Unknown terms; not redistributed",
+      "font_license": null,
+      "id": "realdae-dataset",
+      "kind": "dataset",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "RealDAE paired-image dataset",
+      "notes": "GC-Net training data (600 paired images); terms must be pinned before any training/redistribution use.",
+      "phases": [
+        0
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include until provenance is pinned and reviewed."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "deep-dive section 2.3"
+      ],
+      "tier": "amber",
+      "upstream": "RealDAE paired-image dataset",
+      "upstream_commit": null,
+      "usage": "not_redistributed",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": null,
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "rembg-ben3-dinov3",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "rembg ben3 / DINOv3 models",
+      "notes": "Restricted weights; inspiration only.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include; inspiration only."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 5.2"
+      ],
+      "tier": "red",
+      "upstream": "rembg ben3 / DINOv3 models",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": "Restricted"
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": null,
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "rembg-bria-rmbg",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "rembg default bria-rmbg model",
+      "notes": "Default-model license trap; never pin rembg without an explicit model choice.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include; inspiration only."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief sections 5.2/8",
+        "plan-v2 section 9.3"
+      ],
+      "tier": "red",
+      "upstream": "rembg default bria-rmbg model",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": "Paid commercial license"
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "MIT",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "rembg-code",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "rembg code",
+      "notes": "Rejected for documents (saliency is not a page quad); weights are per-model entries.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 5.2"
+      ],
+      "tier": "green",
+      "upstream": "rembg code",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": null,
+      "conversion": "unknown",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "rembg-u2net",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "rembg u2net / u2netp models",
+      "notes": "Only if background removal is ever scoped, pin u2netp explicitly and record the ONNX conversion provenance first.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief sections 5.2/8"
+      ],
+      "tier": "green",
+      "upstream": "rembg u2net / u2netp models",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": "Apache-2.0 (u2net; u2netp to verify, conversion record lost)"
+    },
+    {
+      "attribution": "Retain upstream notices for ReportLab.",
+      "code_license": "BSD-style (assumed; verify at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "reportlab",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "ReportLab",
+      "notes": "Only as PyPDFForm dependency if that evaluation adopts it.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 7.2"
+      ],
+      "tier": "green",
+      "upstream": "ReportLab",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for Rootless Docker Engine.",
+      "code_license": "Apache-2.0 (assumed; verify at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "rootless-docker",
+      "kind": "host_tooling",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "Rootless Docker Engine",
+      "notes": "Host runtime for the worker container; image builds stay private local-only.",
+      "phases": [
+        2,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "plan-v2 U2.1"
+      ],
+      "tier": "green",
+      "upstream": "Rootless Docker Engine",
+      "upstream_commit": null,
+      "usage": "host_tooling",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "MIT",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "sandraschi-ocr-mcp",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "sandraschi/ocr-mcp",
+      "notes": "Routing ideas only; scope explosion rejected.",
+      "phases": [
+        1
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "deep-dive section 6.2.5"
+      ],
+      "tier": "green",
+      "upstream": "sandraschi/ocr-mcp",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for ScanTailor Advanced.",
+      "code_license": "GPL-3.0",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "scantailor-advanced",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "ScanTailor Advanced",
+      "notes": "Invoke-only candidate for flat/book scans; borrow Sauvola/Wolf choice, not GPL code, in the default path.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief sections 5.1/8"
+      ],
+      "tier": "yellow",
+      "upstream": "ScanTailor Advanced",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": "1.2.1 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for scikit-image.",
+      "code_license": "BSD-3-Clause",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "scikit-image",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "scikit-image",
+      "notes": "Selective reuse only; plan reimplements Sauvola/phase correlation in OpenCV/NumPy to avoid SciPy import weight.",
+      "phases": [
+        0,
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.2",
+        "deep-dive section 2.3"
+      ],
+      "tier": "green",
+      "upstream": "scikit-image",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": "0.26.0 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for SciPy.",
+      "code_license": "BSD-3-Clause (assumed; verify at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "scipy",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "SciPy",
+      "notes": "Only as scikit-image dependency if selectively reused; plan prefers OpenCV reimplementation to avoid import weight.",
+      "phases": [
+        0,
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.2"
+      ],
+      "tier": "green",
+      "upstream": "SciPy",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for sdcb SimdGcdrNet wrapper.",
+      "code_license": "Models package MIT claimed; other wrappers unspecified",
+      "conversion": "unknown",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "simd-gcdrnet",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "sdcb SimdGcdrNet wrapper",
+      "notes": "Third-party wrapper claim does not grant GCDRNet weights; blocked with GC-Net.",
+      "phases": [
+        0
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include until provenance is pinned and reviewed."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "deep-dive section 2.3"
+      ],
+      "tier": "amber",
+      "upstream": "sdcb SimdGcdrNet wrapper",
+      "upstream_commit": null,
+      "usage": "blocked_pending_provenance",
+      "version_observed": null,
+      "weights_license": "Unknown: GCDRNet weights ambiguity"
+    },
+    {
+      "attribution": "Retain upstream notices for SmartDoc benchmark dataset.",
+      "code_license": null,
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": "Unknown terms; benchmark citation only",
+      "font_license": null,
+      "id": "smartdoc-dataset",
+      "kind": "dataset",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "SmartDoc benchmark dataset",
+      "notes": "Upstream DocAligner eval numbers cite SmartDoc; do not redistribute or train without pinning terms. Phase 0 uses own synthetic corpus.",
+      "phases": [
+        0
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include until provenance is pinned and reviewed."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "deep-dive section 2.1.1"
+      ],
+      "tier": "amber",
+      "upstream": "SmartDoc benchmark dataset",
+      "upstream_commit": null,
+      "usage": "not_redistributed",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for SQLite FTS5 (via Python sqlite3).",
+      "code_license": "Public domain (SQLite; assumed, verify at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "sqlite-fts5",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "SQLite FTS5 (via Python sqlite3)",
+      "notes": "Per-principal corpus index, trigram tokenizer; no container corpus_ro_roots bypass.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "plan-v2 U3.4"
+      ],
+      "tier": "green",
+      "upstream": "SQLite FTS5 (via Python sqlite3)",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "Open-core: core MIT, proprietary/SaaS directories separate; bundled tools own licenses",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "stirling-pdf",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "Stirling-PDF",
+      "notes": "Borrow taxonomy/UX only; reject substrate and proprietary directories.",
+      "phases": [
+        2,
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include; inspiration only."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 7.1",
+        "plan-v2 section 9.3"
+      ],
+      "tier": "red",
+      "upstream": "Stirling-PDF",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": "3.6.2 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "Apache-2.0",
+      "conversion": "vendor_artifact",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "surya",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "Surya",
+      "notes": "Restricted weights and GPU-class throughput; rejected on Pi/VM CPU.",
+      "phases": [
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include; inspiration only."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 6",
+        "plan-v2 section 9.3"
+      ],
+      "tier": "red",
+      "upstream": "Surya",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": "OpenRAIL-M"
+    },
+    {
+      "attribution": "Retain upstream notices for Own synthetic benchmark corpus (U0.2).",
+      "code_license": null,
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": "Own generated synthetic fixtures; no private receipts, no third-party data",
+      "font_license": null,
+      "id": "synthetic-fixture-corpus",
+      "kind": "dataset",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "Own synthetic benchmark corpus (U0.2)",
+      "notes": "Pre-registered synthetic corpus with disjoint tune/test seeds and font/background pools; font pool entries must be added here before generation if third-party fonts are used.",
+      "phases": [
+        0,
+        2,
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "plan-v2 U0.2/P0 gates"
+      ],
+      "tier": "green",
+      "upstream": "Own synthetic benchmark corpus (U0.2)",
+      "upstream_commit": null,
+      "usage": "not_redistributed",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for Tesseract OCR.",
+      "code_license": "Apache-2.0",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "tesseract",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "Tesseract OCR",
+      "notes": "Fallback/cross-check OCR CLI, argv-only subprocess.",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 6",
+        "deep-dive section 3.3"
+      ],
+      "tier": "green",
+      "upstream": "Tesseract OCR",
+      "upstream_commit": null,
+      "usage": "invoke_unmodified",
+      "version_observed": "5.5.6 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for Tesseract traineddata (eng/jpn/jpn_vert/chi_sim/chi_tra).",
+      "code_license": null,
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": "Apache-2.0 traineddata",
+      "font_license": null,
+      "id": "tesseract-traineddata",
+      "kind": "dataset",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "Tesseract traineddata (eng/jpn/jpn_vert/chi_sim/chi_tra)",
+      "notes": "Debian tesseract-ocr-* package pins in U2.1; record exact package versions/hashes.",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 6",
+        "plan-v2 section 3.4"
+      ],
+      "tier": "green",
+      "upstream": "Tesseract traineddata (eng/jpn/jpn_vert/chi_sim/chi_tra)",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "Unlicensed",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "tomelliot-photo-to-scan",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "tomelliot/photo-to-scan",
+      "notes": "Unlicensed code; ideas only, do not copy.",
+      "phases": [
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include; inspiration only."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 8"
+      ],
+      "tier": "red",
+      "upstream": "tomelliot/photo-to-scan",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "MIT code; wraps GPL/AGPL system tools optionally",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "twoer-pdf-toolbox-mcp",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "twoer/pdf-toolbox-mcp",
+      "notes": "Write-side reference design; its GPL/AGPL aggregation claim is not legal advice and is not relied on.",
+      "phases": [
+        1
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 9",
+        "deep-dive section 6.2.2"
+      ],
+      "tier": "green",
+      "upstream": "twoer/pdf-toolbox-mcp",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for unpaper.",
+      "code_license": "GPL-2.0 project (some files MIT/Apache SPDX)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "unpaper",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "unpaper",
+      "notes": "Invoke-only book-scan cleanup candidate if needed.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief sections 5.1/8"
+      ],
+      "tier": "yellow",
+      "upstream": "unpaper",
+      "upstream_commit": null,
+      "usage": "optional_escalation",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for uv (Python package manager).",
+      "code_license": "MIT OR Apache-2.0 (assumed; verify at pin)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "uv",
+      "kind": "host_tooling",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "uv (Python package manager)",
+      "notes": "Hash-locked uv.lock for Phase 0 venv and worker image; Phase 0 venv is synthetic-fixtures only.",
+      "phases": [
+        0,
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "assumed",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "plan-v2 Phase 0/U2.1"
+      ],
+      "tier": "green",
+      "upstream": "uv (Python package manager)",
+      "upstream_commit": null,
+      "usage": "host_tooling",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for UVDoc dewarp model.",
+      "code_license": "MIT",
+      "conversion": "self_export_onnx",
+      "conversion_script_commit": null,
+      "dataset_terms": "Training-image terms unclear; dataset not redistributed",
+      "font_license": null,
+      "id": "uvdoc",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "UVDoc dewarp model",
+      "notes": "Self-export grid-only ONNX from pinned upstream checkpoint; conversion script commit, checkpoint hash and Jacobian>0 gate required before use. Curvature-gated only.",
+      "phases": [
+        0,
+        2,
+        3,
+        4
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 5.1",
+        "deep-dive section 2.2",
+        "plan-v2 P0-3"
+      ],
+      "tier": "green",
+      "upstream": "UVDoc dewarp model",
+      "upstream_commit": null,
+      "usage": "embed",
+      "version_observed": null,
+      "weights_license": "MIT (released weights in repo)"
+    },
+    {
+      "attribution": "Retain upstream notices for Third-party UVDoc ONNX conversions (e.g. fredcallagan).",
+      "code_license": "Apache-2.0 claimed by converter",
+      "conversion": "unknown",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "uvdoc-third-party-onnx",
+      "kind": "model",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "Third-party UVDoc ONNX conversions (e.g. fredcallagan)",
+      "notes": "Blocked: use self-export from pinned MIT upstream instead of third-party ONNX artifacts.",
+      "phases": [
+        0,
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include until provenance is pinned and reviewed."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "deep-dive sections 2.2/8.1"
+      ],
+      "tier": "amber",
+      "upstream": "Third-party UVDoc ONNX conversions (e.g. fredcallagan)",
+      "upstream_commit": null,
+      "usage": "blocked_pending_provenance",
+      "version_observed": null,
+      "weights_license": "Unknown: converter claim does not grant UVDoc weights"
+    },
+    {
+      "attribution": "Retain upstream notices for UVDoc training images.",
+      "code_license": null,
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": "Terms unclear; not redistributed",
+      "font_license": null,
+      "id": "uvdoc-training-images",
+      "kind": "dataset",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "UVDoc training images",
+      "notes": "Weight grant is explicit; training-image terms are not.",
+      "phases": [
+        0
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include until provenance is pinned and reviewed."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 8",
+        "deep-dive section 2.2"
+      ],
+      "tier": "amber",
+      "upstream": "UVDoc training images",
+      "upstream_commit": null,
+      "usage": "not_redistributed",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for veraPDF.",
+      "code_license": "Dual GPL-3.0+ / MPL-2.0+ (MPL choice recorded)",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "verapdf",
+      "kind": "host_tooling",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "veraPDF",
+      "notes": "Occasional/CI PDF/A reference gate on the host, not per-job on Pi (JVM) and not in the default worker image. Record MPL license choice in NOTICE.",
+      "phases": [
+        0,
+        2,
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: copyleft compliance required (license, notices, source/relink as applicable); do not publish without review."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "research-brief section 7.1",
+        "deep-dive section 4.4"
+      ],
+      "tier": "yellow",
+      "upstream": "veraPDF",
+      "upstream_commit": null,
+      "usage": "host_tooling",
+      "version_observed": "1.30.4 observed",
+      "weights_license": null
+    },
+    {
+      "attribution": "Retain upstream notices for veraPDF validation profiles.",
+      "code_license": null,
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": "CC BY 4.0",
+      "font_license": null,
+      "id": "verapdf-profiles",
+      "kind": "dataset",
+      "license_text_sha256": null,
+      "local_private_ok": true,
+      "modifications": "None planned; unmodified upstream artifact.",
+      "name": "veraPDF validation profiles",
+      "notes": "Validation profiles used with the host/CI veraPDF validator, not in the default worker image. Attribution required in NOTICE when profiles are redistributed with the validator.",
+      "phases": [
+        0,
+        2
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": true,
+      "source_refs": [
+        "deep-dive section 4.4"
+      ],
+      "tier": "green",
+      "upstream": "veraPDF validation profiles",
+      "upstream_commit": null,
+      "usage": "host_tooling",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "GPL-2.0",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "x265",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "x265 HEVC encoder",
+      "notes": "Never shipped: HEVC encode is the patent/redistribution risk. No libx265 in the image; HEIC is decode-only.",
+      "phases": [
+        3
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: must not include; inspiration only."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "research-brief section 5.2",
+        "plan-v2 section 3.4"
+      ],
+      "tier": "red",
+      "upstream": "x265 HEVC encoder",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    },
+    {
+      "attribution": "Not included.",
+      "code_license": "MIT",
+      "conversion": "none",
+      "conversion_script_commit": null,
+      "dataset_terms": null,
+      "font_license": null,
+      "id": "yamadashy-pdfvision",
+      "kind": "component",
+      "license_text_sha256": null,
+      "local_private_ok": false,
+      "modifications": "None; nothing copied.",
+      "name": "yamadashy/pdfvision",
+      "notes": "Three-tool read surface reference only.",
+      "phases": [
+        1
+      ],
+      "pinned_urls": [],
+      "provenance_status": "verified",
+      "public_image_obligations": [
+        "Public image: retain notices/attribution; no copyleft source offer expected for this entry alone."
+      ],
+      "required_before_use": false,
+      "source_refs": [
+        "deep-dive section 6.2.9"
+      ],
+      "tier": "green",
+      "upstream": "yamadashy/pdfvision",
+      "upstream_commit": null,
+      "usage": "inspiration_only",
+      "version_observed": null,
+      "weights_license": null
+    }
+  ],
+  "generated_by": "deploy/doc-worker/gen_notice.py (U0.1, plan v2)",
+  "notes": "Initial U0.1 ledger from plan v2 plus research brief/deep dive license sections. Null upstream_commit/license_text_sha256 and empty pinned_urls are deliberate: no hashes or commits were invented. required_before_use=true gates every shipped/host/optional entry until the adopting unit pins upstream commit, license text hash, pinned URLs, observed version, and real attribution (verbatim notice plus license-text location) and flips the flag with evidence. Amber entries cannot clear in place; clearing an optional or Ghostscript entry does not enable it by default.",
+  "schema_version": 1
+}
