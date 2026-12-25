@@ -1,8 +1,11 @@
 # remote-mcp
 
-Native MCP tools for one OS account on the Raspberry Pi (`muse`), served as
-its own tailnet node via [tsnet](https://tailscale.com/docs/features/tsnet).
-No LAN or loopback listener in production, no Hub, no auto-update.
+Native MCP tools for one OS account, served as its own tailnet node via
+[tsnet](https://tailscale.com/docs/features/tsnet). Instances run on
+juju-vm (`juju-vm-mcp`, the development and document-pack host) and on
+the Raspberry Pi (`pi-muse`, plus the separate `pi-muse2` tenant
+instance). No LAN or loopback listener in production, no Hub, no
+auto-update. The old WSL instance is retired.
 
 Forked from [soren-labs/rmc](https://github.com/soren-labs/hostmcp) (MIT,
 see LICENSE) at audited commit `fa0d4cb`. Kept: the host tool layer
@@ -24,7 +27,7 @@ merges are new untrusted code: re-audit before taking them.
   the tailnet ACL, and the two auth factors below.
 - Auth factor 1: bearer token, checked in constant time against a
   SHA-256 hash in a `0600` config. Plaintext exists only in Muse's
-  credential vault, never on the Pi. Missing/permissive config fails
+  credential vault, never on the host. Missing/permissive config fails
   startup.
 - Auth factor 2: tsnet WhoIs caller allowlist (`node:`/`user:`/`tag:`
   entries in config), fail closed. A leaked token is useless from a
@@ -43,27 +46,24 @@ merges are new untrusted code: re-audit before taking them.
 
 ## Build
 
-Toolchain used: Go 1.25.5 installed user-space, auto-upgraded by the
-module graph to go1.27.4 (`tailscale.com v1.106.7` requires it). On this
-VM `/tmp` is a 512 MiB tmpfs, too small for tsnet builds; point GOTMPDIR
-at disk:
+Development and builds happen on juju-vm (Go 1.27.5 system toolchain;
+the module graph requires go1.27.4+). The Pi only runs release
+binaries. `deploy/build.sh` builds all three targets with checksums:
 
 ```sh
-export PATH=$HOME/workspace/toolchains/go1.25.5/bin:$PATH
-export GOPATH=$HOME/workspace/toolchains/gopath
-export GOCACHE=$HOME/workspace/toolchains/gocache
-export GOTMPDIR=$HOME/workspace/toolchains/gotmp
-go vet ./... && go test ./...
-GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath \
-  -o remote-mcp-arm64 ./cmd/remote-mcp
+go vet ./... && go test -race ./...
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build ./cmd/remote-mcp   # juju-vm
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build ./cmd/remote-mcp   # Pi
+CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build ./cmd/remote-mcp
 ```
 
 ## Enrollment (the owner's steps, in order)
 
-1. Tailnet policy: create tag `tag:pi-muse`; grant only Muse's VM node
-   inbound `tcp:443` to `tag:pi-muse`; grant `tag:pi-muse` **no**
-   outbound access to anything. No Funnel.
-2. Mint a one-time, pre-authorized auth key with `tag:pi-muse`.
+1. Tailnet policy: create the instance tag (e.g. `tag:res-mcp` for
+   juju-vm-mcp, `tag:pi-muse` for the Pi); grant only Muse's VM node
+   inbound `tcp:443` to that tag; grant the tag **no** outbound access
+   to anything. No Funnel.
+2. Mint a one-time, pre-authorized auth key with the instance tag.
 3. Token: run `remote-mcp gen-token` yourself. Put the plaintext token
    in Muse's credential vault (custom connector `custom.pi_muse`,
    host `pi-muse.tail1d4696.ts.net`, Bearer placement) when Muse
@@ -73,9 +73,15 @@ GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -trimpath \
    See `deploy/config.example.json`.
 4. Install binary to `~/.local/bin/remote-mcp` and
    `deploy/remote-mcp.service` to `~/.config/systemd/user/`.
+   Parent safety is checked for every ancestor up to the root, so
+   no ancestor of the audit log, roots or sockets may be
+   group/other writable (sticky directories owned by root or the
+   service account, like `/tmp`, excepted) — `deploy/enroll.sh`
+   chmods `~/.local` and friends 0700 for this.
    First start only: provide the auth key via a temporary drop-in
    (`Environment=TS_AUTHKEY=...`), start, verify the node appears as
-   `pi-muse`, then remove the drop-in and restart. Node keys persist in
+   the instance hostname, then remove the drop-in and restart. Node
+   keys persist in
    `~/.local/state/remote-mcp/tsnet` (0700).
 5. `systemctl --user enable --now remote-mcp` (linger already on for
    `muse`). Verify: unauthenticated request 401, authenticated
@@ -114,7 +120,91 @@ connector.json is an error, never a silent default. Image content
 from tools is saved to /tmp (0600) and returned as a path; text
 duplicating structuredContent is dropped.
 
-Instances: Pi `muse`/`muse2` (strict hardening) and muse-vm
-`muse` (dev hardening — the VM is the sandbox; gpu/docker tools
-disabled; `/desktop/` route on). The WSL instance is retired;
-its tsnet identity moves to the VM (DESIGN467 V2).
+Instances: juju-vm `muse` (dev hardening — the VM is the sandbox;
+gpu/docker tools disabled; `/desktop/` route on), Pi `muse`/`muse2`
+(strict hardening, separate configs and state per tenant).
+
+## Document pack (optional, Linux only)
+
+With a `document_pack` object in config, the instance also advertises
+document/job tools (19 document + 2 job) with bundled JSON Schema
+2020-12 input/output contracts and full MCP annotations; the 36 legacy
+host tools are unchanged and carry no output schema. Two independent
+knobs govern it:
+
+- `deployment_profile` (`vm-doc` on juju-vm, `pi-doc` on the Pi, `off`)
+  is per-instance. `enabled: true` requires a non-off profile and a
+  complete, in-bounds config (worker socket, docstore, allowed/export
+  roots that exist, do not overlap and do not cover sensitive trees —
+  system trees, the effective account's credential directories
+  resolved from the account database rather than `$HOME`, and this
+  instance's own config file, audit log, desktop socket and tsnet
+  state directory; the docstore and the worker socket parent
+  directory are `0700` owned by the service account with no special
+  mode bits, allowed/export roots are service-owned and not
+  group/other writable under non-replaceable parents, and the
+  password-refs file and
+  worker socket are disjoint from the docstore, allowed/export
+  roots, each other and those sensitive/instance paths, resolved
+  paths including dangling symlinks and hard-link aliases;
+  `pi-doc` caps heavy/light slots at 1); anything malformed fails
+  startup. Config JSON is strict: duplicate or case-variant keys at
+  any level and malformed or duplicate caller entries fail startup.
+  `audit_log` is validated with or without the pack (absolute,
+  non-symlink, single-link, `0600`, never aliasing the config file,
+  desktop socket or tsnet state) and opened with `O_NOFOLLOW`. Capability flags
+  (`allow_hardlinks`, `allow_ghostscript_fallback`, `enable_docling`,
+  `enable_mineru`, `enable_semantic_search`, `enable_url_fetch`)
+  must stay false while the pack is enabled until worker capability
+  negotiation lands — a true flag fails startup instead of being
+  silently ignored. Omitting `document_pack` entirely keeps existing
+  configs valid with host tools only.
+- `document_access` (`off` | `read` | `full`) is per-principal,
+  resolved from `principal_access` rules (same `node:`/`user:`/`tag:`
+  syntax as `allowed_callers`, first match wins) over
+  `default_document_access`, both fail-closed to `off`.
+  `loopback_document_access` applies only to `--listen` test mode.
+  Read principals discover 9 read/job-status tools, full principals
+  all 21, off principals none. `disabled_tools` overrides access for
+  every principal. Each MCP session is bound to its creating
+  principal and resolved document access (`Mcp-Session-Id` reuse by
+  another principal, or by the same principal after its access
+  changes, is 403 and the client re-initializes; the owning
+  principal may always `DELETE` its own session), and access is
+  re-checked on every call. Sessions idle for 24h are closed by the
+  SDK and their bindings pruned, but never while a POST for the
+  session is still in flight (the SDK idle timer pauses during a
+  POST, however slow; GET/DELETE do not refresh the binding, as
+  they do not reset that timer). A session ended by DELETE/404
+  under an in-flight POST keeps its binding marked terminated —
+  still counting toward both caps, owner 404, others 403 — until
+  the last in-flight POST completes and drops it; completions
+  never rebind. Failed initializes are never bound, only a
+  session-creating POST reserves binding capacity (a stale session
+  ID at the cap still gets the SDK 404, not a 503), and capacity is
+  capped per principal as well as globally, so one caller looping
+  initialize cannot exhaust sessions for the others.
+
+Honest scope: `document_access: read` is a tool-surface guardrail, not
+OS isolation — while mutating host tools (`exec_command`, `write_file`)
+are enabled, a valid caller still holds the `muse` account's
+authority. Tenant isolation (e.g. `pi-muse2`) comes from a separate
+instance with its own config, `document_pack` disabled, and its own
+docstore.
+
+Until the worker dispatch unit lands, document/job handlers return a
+structured `worker_unavailable` error; the registry, schemas, access
+control and session binding are live. See
+`docs/document-processing-e6-plan.md` for the full design.
+
+Accepted fail-closed deviations from the plan, pending the E6 staging
+decision (documented here so they are choices, not drift):
+`artifact_visibility` accepts only `"principal"` — the plan's
+`"instance"` opt-in is rejected at startup until per-principal grant
+enforcement is live and E6 stages the wider visibility deliberately.
+Likewise `allow_ghostscript_fallback: true` (staged in
+`deploy/config.example.json` while the pack is disabled) is rejected
+while the pack is enabled: Ghostscript stays out until worker
+capability negotiation exists and the AGPL/private-build staging
+decision is taken. Enabling the pack before then means flipping the
+flag to false, not silently running without the fallback.

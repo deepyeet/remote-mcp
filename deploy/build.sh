@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build remote-mcp for Pi (linux/arm64), WSL (linux/amd64), Windows
+# Build remote-mcp for Pi (linux/arm64), juju-vm (linux/amd64), Windows
 # (windows/amd64). Outputs to ~/workspace/toolchains/ with SHA256SUMS.
 set -euo pipefail
 cd "$(dirname "$0")/.."
