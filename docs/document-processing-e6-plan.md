@@ -52,7 +52,7 @@ We will extend `remote-mcp` into a **polyglot, local-first document, image, and 
 - **No Podman** in v1 (standardized on Rootless Docker across `juju-vm` and Pi).
 - **No public OCI image publication** (private local-only builds; public redistribution forbidden without separate AGPL/GPL compliance sign-off).
 - **No cloud OCR, cloud LLM, or outbound URL fetching** (`--network=none`, offline models).
-- **No digital signing in v1** (verify-only; signing params omitted from schema; signed forms fail-closed refused by default).
+- **No digital signing in v1** (verify-only; signing params omitted from schema; signed forms fail-closed refused for MUTATION only — coordinator adjudication per `Q-06`/`M-12`, recorded in U2.2 fix: read ops inspect/find/search/extract/render/compare ALLOW signed documents; `form_fill`/transform/redact/sanitize refuse unless `allow_invalidate_signatures: true`).
 - **No in-place overwriting** of originals or existing export destinations; **no black-box "redaction"**; **no XFA filling**; **no generative SR as archival master**.
 - **No cross-host transparent worker RPC or VM↔Pi docstore auto-sync** (independent host-local docstores; explicit one-way archive export only).
 - **No Docling/MinerU/Marker/Surya/olmOCR, semantic embeddings, LibreOffice, or RAW ingest** in v1.0/v1.1 defaults.
@@ -769,7 +769,7 @@ Phase 4 — v1.2 Pi Rollout & Optional Escalations:
 | 1 | Container runtime (`Q-01`) | **Rootless Docker** on both `juju-vm` and Pi (Podman unsupported) | Single unified runtime, Ansible role, and UID-mapping model |
 | 2 | Release slicing (`Q-04`) | **v1.0 MVP → v1.1 Expansion → v1.2 Pi Rollout** with pre-release security gates | Fastest path to safe end-to-end receipt/PDF/OCR workflow on `juju-vm` |
 | 3 | Distribution & Ghostscript (`Q-02`) | **Private local-only builds**; `INCLUDE_GHOSTSCRIPT=1` + `allow_ghostscript_fallback: true` (never publish image publicly) | Full PDF/A fallback locally with zero public AGPL redistribution |
-| 4 | Digital signing & signed forms (`Q-06`) | **Signing disabled (verify-only)**; `form_fill` refuses signed/DocMDP PDFs unless `allow_invalidate_signatures: true` | Zero key-custody risk and zero silent signature invalidation |
+| 4 | Digital signing & signed forms (`Q-06`) | **Signing disabled (verify-only)**; signed reads ALLOW (inspect/find/search/extract/render/compare); mutation only refused — `form_fill` refuses signed/DocMDP PDFs unless `allow_invalidate_signatures: true` | Zero key-custody risk and zero silent signature invalidation |
 | 5 | Artifact visibility & host sync (`Q-05`) | `artifact_visibility: "principal"` (strict per-principal grants); **independent host-local docstores** (no VM↔Pi auto-sync) | Clean principal ACLs and zero cross-host split-brain |
 | 6 | `pi-muse2` document access | **`off`** (`deployment_profile: off`, `document_pack.enabled: false`) | `pi-muse2` untouched |
 | 7 | Optional escalations & features | Docling, MinerU, GC-Net, semantic search, LibreOffice, RAW, URL fetch all **off / out of v1.0–v1.1** | Lean image, bounded RAM, zero SSRF/macro/license risk |
