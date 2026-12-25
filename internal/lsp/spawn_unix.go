@@ -35,24 +35,29 @@ func platformEnv(string) []string { return nil }
 // readRegular reads a regular file of at most max bytes. It opens
 // without blocking, so a file swapped for a FIFO cannot hang it.
 func readRegular(path string, max int64) ([]byte, error) {
+	data, _, err := readRegularWithStat(path, max)
+	return data, err
+}
+
+func readRegularWithStat(path string, max int64) ([]byte, os.FileInfo, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if !info.Mode().IsRegular() {
-		return nil, errNotRegular
+		return nil, nil, errNotRegular
 	}
 	data, err := io.ReadAll(io.LimitReader(f, max+1))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if int64(len(data)) > max {
-		return nil, errTooLarge
+		return nil, nil, errTooLarge
 	}
-	return data, nil
+	return data, info, nil
 }
