@@ -103,6 +103,14 @@ func SummarizeArgs(tool string, raw json.RawMessage) map[string]any {
 				continue
 			}
 		}
+		// write_stdin's offset and coalescing window: logged only as
+		// numbers, so a malformed call cannot put text in the record.
+		if tool == "write_stdin" && (k == "since_offset" || k == "coalesce_ms") {
+			if n, ok := v.(float64); ok {
+				out[k] = n
+				continue
+			}
+		}
 		if !keep[k] {
 			out[k] = fmt.Sprintf("<redacted %d bytes>", len(fmt.Sprint(v)))
 			continue

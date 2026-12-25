@@ -1614,13 +1614,39 @@ def run_parallel_reads(pool, lane, calls, should_continue=None):
 DAEMON_SOCK = None  # set from connector.json in main()
 
 
+# write_stdin arguments that cannot change anything on the server. An
+# argument not listed here makes the call mutating.
+_POLL_READ_ARGS = frozenset({
+    "session_id", "since_offset", "coalesce_ms", "yield_time_ms",
+    "max_output_bytes", "wait_for_exit", "output_mode", "clean_ansi",
+    "_ack"})
+# Arguments that act on the process; harmless only when empty.
+_POLL_ACTION_ARGS = frozenset({
+    "chars", "signal", "close_stdin", "rows", "cols"})
+
+
+def _is_idempotent_poll(payload):
+    """True for a write_stdin that only reads from since_offset: the
+    server removes nothing, so repeating it is safe."""
+    args = payload.get("arguments")
+    if payload.get("name") != "write_stdin" or not isinstance(args, dict):
+        return False
+    offset = args.get("since_offset")
+    if (isinstance(offset, bool) or not isinstance(offset, int)
+            or offset < 0):
+        return False
+    if set(args) - _POLL_READ_ARGS - _POLL_ACTION_ARGS:
+        return False
+    return not any(args.get(key) for key in _POLL_ACTION_ARGS)
+
+
 def _payload_is_mutating(payload):
     """True if a lost daemon reply must never fall back to a direct
     call (the work may already have run)."""
     if not isinstance(payload, dict):
         return True
     if "name" in payload:
-        return True
+        return not _is_idempotent_poll(payload)
     return payload.get("command") == "batch"
 
 

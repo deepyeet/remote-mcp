@@ -42,6 +42,11 @@ class ToolError(Exception):
         self.sc = sc or {}
 
 
+class TransportError(ToolError):
+    """No answer arrived, as opposed to the tool saying no: the call may
+    or may not have run."""
+
+
 @dataclass
 class Target:
     host: str

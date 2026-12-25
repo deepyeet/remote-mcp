@@ -3,7 +3,8 @@
 
   vm [@repo[/sub]] [--cwd DIR|@repo] [global flags] <subcmd> ...
   Global flags: --cap N (opt-in output cap+spill for exec/git diff/batch), --raw,
-    --raw-ansi, -q, --timeout SEC, --allow-sleep, --probe-other, -h/--help.
+    --raw-ansi, -q, --timeout SEC, --no-stream (or MCP_STREAM=0), --allow-sleep,
+    --probe-other, -h/--help.
     -C N is context lines for search/read only. Cwd precedence: @repo/--cwd >
     VM_CWD/PI_CWD > MCP_CWD > host default. No sticky cwd.
   Full words lead; single letters are aliases (same token count for an
@@ -11,6 +12,12 @@
   write=w overwrite=wf append=wa patch=p image=img.
   vm exec cmd...         argv-safe; one quoted arg = shell string;
                           no args = stdin script. Exit code passthrough.
+                          Output prints as it arrives; a command running
+                          past the first wait prints a `vm attach` resume
+                          line. A lost connection never re-runs it.
+  vm attach <session> [--from N]
+                          output of a running or finished (30 min) command
+                          from byte N, then its exit code.
   vm read [-t N] [-n] [-C N] <path[:a-b|a-|-b|line]...>  content only.
                           Exit 1 any error, 3 truncated.
   vm search [-C N] [-i] [-F] [-g GLOB] [-x GLOB] [-H] [--deps] [-d N]
@@ -49,14 +56,17 @@ Empty stdin for write/overwrite/append is refused.
 import json
 import os
 import re
+import secrets
 import shlex
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mcp_lib
-from mcp_lib import CliError, CWD_TOOLS, HOSTS, HOST_LABEL, ToolError
+from mcp_lib import (CliError, CWD_TOOLS, HOSTS, HOST_LABEL, ToolError,
+                     TransportError)
 
 try:
     import mcp_shortcuts
@@ -71,7 +81,19 @@ except ImportError:  # older install without T1 module beside it
 OLD_MARKS = ("@@@OLD@@@", "<<<OLD")
 NEW_MARKS = ("@@@NEW@@@", ">>>NEW")
 KNOWN = {"x", "r", "s", "e", "w", "wf", "w!", "wa", "w+", "p", "tools",
-         "img", "repos", "g", "b", "wait", "bridge", "atomic-edit"}
+         "img", "repos", "g", "b", "wait", "bridge", "atomic-edit",
+         "attach"}
+# vm exec / vm attach. The first exec wait is short so a long command shows
+# its resume line early; later polls wait long and coalesce output.
+FIRST_WAIT_MS = 10000
+POLL_WAIT_MS = 30000
+COALESCE_MS = 2000
+OUTPUT_BUDGET = 262144
+POLL_RETRY_DELAYS = (1, 2, 4, 8)
+LOOKUP_DELAYS = (1, 3, 6)
+# Server error texts (internal/host/process.go).
+UNKNOWN_SESSION = "unknown session for this principal"
+REQUEST_TABLE_FULL = "idempotency record capacity reached"
 # Full-word forms lead in docs; single letters stay as aliases. For an
 # AI caller they cost the same tokens and are far less overloaded.
 ALIASES = {"exec": "x", "read": "r", "search": "s", "git": "g",
@@ -90,12 +112,17 @@ def normalize_cmd(cmd, rest):
 SUBHELP = {
     "x": "exec cmd... (alias x) | x 'shell string' | x <<'EOF' script EOF\n"
          "  --cap N caps displayed output (spill file keeps the rest);\n"
+         "  output streams unless --cap, --no-stream or MCP_STREAM=0;\n"
+         "  if the connection drops, resume with attach <session>;\n"
          "  sleep >60s / sleep-poll loops warn on stderr, never refuse.",
     "r": "read [-t N|--tail N] [-n|--line-numbers] [-C N] <spec...>\n"
          "  spec: path, path:a-b, path:a-, path:-b, path:line (-C expands);\n"
          "  back-compat: r path a-b. Multiple ranged specs use one batch.",
     "s": "search [-C N] [-i] [-F] [-g GLOB] [-x GLOB]... [-H] [--deps] "
          "[-d N] [-n N] [-l] [-c] [--files] <pattern> [path]",
+    "attach": "attach <session> [--from N]  print a session's retained and new\n"
+              "  output from byte offset N (default 0) and exit with the\n"
+              "  command's exit code. Sessions expire 30 minutes after exit.",
     "g": "git [status] | git log [N] [ref] [-f FILE] | git diff [-S|--staged] [--stat] "
          "[ref] [-- FILE] | git show <ref> [--stat] | git blame <file[:a-b]>",
     "b": "batch [--json] [--fail-fast] < stdin\n"
@@ -143,6 +170,7 @@ class Ctx:
     cap: int = None
     allow_sleep: bool = False
     probe_other: bool = False
+    no_stream: bool = False
 
     @property
     def host(self):
@@ -165,7 +193,7 @@ def client_path(host):
         f"~/workspace/custom-connectors/{HOSTS[host]}/bin/client.py")
 
 
-def _run_client(ctx, argv, payload, timeout=None):
+def _run_client(ctx, argv, payload, timeout=None, what="client"):
     try:
         proc = subprocess.run(
             [sys.executable, client_path(ctx.host), *argv],
@@ -176,13 +204,16 @@ def _run_client(ctx, argv, payload, timeout=None):
         # be executing (or queued work is dropped unexecuted): the
         # outcome is unknown and a blind retry could duplicate a
         # mutation. Say so cleanly instead of a traceback (B1).
-        raise ToolError(
+        raise TransportError(
             f"client timed out after {timeout}s; outcome unknown, "
             "not replayed -- check state before retrying") from None
     if ctx.raw or os.environ.get("MCP_RAW") == "1":
         sys.stdout.write(proc.stdout)
         sys.stderr.write(proc.stderr)
         raise SystemExit(proc.returncode)
+    if proc.returncode and not proc.stdout.strip():
+        raise TransportError(proc.stderr.strip()
+                             or f"{what} failed (exit {proc.returncode})")
     return proc
 
 
@@ -195,10 +226,7 @@ def call(ctx, tool, args, timeout=None):
         timeout = mcp_lib.cli_call_timeout(tool, args)
     proc = _run_client(ctx, ["call-tool", "--name", tool,
                              "--arguments-stdin"], json.dumps(args),
-                       timeout=timeout)
-    if proc.returncode and not proc.stdout.strip():
-        raise ToolError(proc.stderr.strip()
-                        or f"{tool} failed (exit {proc.returncode})")
+                       timeout=timeout, what=tool)
     try:
         result = json.loads(proc.stdout)
     except ValueError:
@@ -232,7 +260,8 @@ def batch_call(ctx, calls, fail_fast=False):
     if fail_fast:
         argv.append("--fail-fast")
     proc = _run_client(ctx, argv, json.dumps(prepared),
-                       timeout=mcp_lib.cli_batch_timeout(prepared))
+                       timeout=mcp_lib.cli_batch_timeout(prepared),
+                       what="batch")
     try:
         results = json.loads(proc.stdout)
     except ValueError:
@@ -275,32 +304,211 @@ def do_exec(ctx, rest):
         mcp_shortcuts.sleep_warn(ctx, cmd)
     if ctx.target.env_script:
         cmd = mcp_lib.wrap_env_script(ctx.target.env_script, argv)
-    args = {"cmd": cmd, "yield_time_ms": 30000,
-            "max_output_bytes": 262144}
+    args = {"cmd": cmd, "yield_time_ms": POLL_WAIT_MS,
+            "max_output_bytes": OUTPUT_BUDGET}
     if not ctx.raw_ansi:
         args["clean_ansi"] = True
     if ctx.target.env:
         args["env"] = ctx.target.env
     if ctx.timeout:
         args["timeout_seconds"] = ctx.timeout
-    capper = (mcp_shortcuts.Capper(ctx) if ctx.cap and mcp_shortcuts
-              else None)
-    sc, _ = call(ctx, "exec_command", args)
+    capper = new_capper(ctx)
+    # --raw prints the single raw response, so it keeps the plain call.
+    if not (ctx.raw or os.environ.get("MCP_RAW") == "1"):
+        args["request_id"] = secrets.token_hex(16)
+        if capper is None and not ctx.no_stream:
+            args["yield_time_ms"] = FIRST_WAIT_MS
+    try:
+        try:
+            sc = start_exec(ctx, args)
+        except TransportError as err:
+            if "request_id" not in args:
+                raise
+            found = find_lost_exec(ctx, args["request_id"], err)
+            if found is None:
+                return 1
+            pos = Position(found["session_id"], 0)
+            if found.get("running"):
+                resume_line(ctx, pos.session_id)
+            return read_to_end(ctx, pos, capper)
+    except KeyboardInterrupt:
+        note = (f" (request_id {args['request_id']})"
+                if "request_id" in args else "")
+        print("[interrupted before the server answered; the command may be "
+              f"running: check {ctx.host} list_processes{note}]",
+              file=sys.stderr)
+        return 130
+    if "next_offset" not in sc:  # server without output offsets
+        return drain_without_offsets(ctx, sc, capper)
+    pos = Position(sc["session_id"], sc["next_offset"])
+    if sc.get("running"):
+        resume_line(ctx, pos.session_id)
+    return read_to_end(ctx, pos, capper, sc)
+
+
+@dataclass
+class Position:
+    """The session being read and the offset printed so far."""
+    session_id: str
+    offset: int
+
+
+def new_capper(ctx):
+    return (mcp_shortcuts.Capper(ctx) if ctx.cap and mcp_shortcuts
+            else None)
+
+
+def resume_line(ctx, session_id, offset=None):
+    start = "" if offset is None else f" --from {offset}"
+    print(f"[session {session_id} running; resume: "
+          f"{ctx.host} attach {session_id}{start}]", file=sys.stderr,
+          flush=True)
+
+
+def print_output(sc, capper):
+    out = sc.get("output", "")
+    if capper is not None:
+        capper.feed(out)
+    else:
+        sys.stdout.write(out)
+        sys.stdout.flush()
+
+
+def exit_status(sc):
+    code = sc.get("exit_code") or 0
+    if code:
+        print(f"[exit {code}]", file=sys.stderr)
+    return code if 0 < code < 256 else (1 if code else 0)
+
+
+def start_exec(ctx, args):
+    try:
+        return call(ctx, "exec_command", args)[0]
+    except TransportError:
+        raise
+    except ToolError as err:
+        if REQUEST_TABLE_FULL not in err.text or "request_id" not in args:
+            raise
+        # The server refused the call, so nothing ran.
+        del args["request_id"]
+        print("[exec: the server's request_id table is full; this command "
+              "cannot be looked up if the connection drops]", file=sys.stderr)
+        return call(ctx, "exec_command", args)[0]
+
+
+def find_lost_exec(ctx, request_id, err):
+    """The first exec_command got no answer. It may have run, so it is
+    never sent again: look for the session it would have created.
+    Returns that list_processes entry, or None after explaining."""
+    host = HOST_LABEL[ctx.host]
+    print(f"[exec: no answer from {host} ({err.text}); looking the command "
+          "up, not sending it again]", file=sys.stderr, flush=True)
+    answered, started = False, None
+    for delay in LOOKUP_DELAYS:
+        time.sleep(delay)
+        try:
+            sc, _ = call(ctx, "list_processes", {})
+        except ToolError:
+            continue
+        answered, started = True, sc.get("server_started_at")
+        for item in sc.get("sessions") or []:
+            if item.get("request_id") == request_id:
+                return item
+    if not answered:
+        why = (f"could not reach {host} to look up this command "
+               f"(request_id {request_id})")
+    elif not started:
+        why = f"{host} runs an older server that cannot look up this command"
+    else:
+        why = (f"{host} has no session for this command "
+               f"(server started {started})")
+    print(f"outcome unknown: {why}. It may have run; check its effects "
+          "before running it again.", file=sys.stderr)
+    return None
+
+
+def poll_output(ctx, poll):
+    """A write_stdin by offset removes nothing, so retry the same one."""
+    for delay in POLL_RETRY_DELAYS:
+        try:
+            return call(ctx, "write_stdin", poll)[0]
+        except TransportError:
+            time.sleep(delay)
+    return call(ctx, "write_stdin", poll)[0]
+
+
+def follow(ctx, pos, capper):
+    """Print output from pos until the command has exited and nothing is
+    left. Returns the last result, or None after explaining why not."""
     wire_cap = mcp_shortcuts.WIRE_CAP if mcp_shortcuts else 0
     while True:
-        out = sc.get("output", "")
-        if capper is not None:
-            capper.feed(out)
+        poll = {"session_id": pos.session_id, "since_offset": pos.offset,
+                "yield_time_ms": POLL_WAIT_MS,
+                "max_output_bytes": OUTPUT_BUDGET}
+        if capper is None and not ctx.no_stream:
+            poll["coalesce_ms"] = COALESCE_MS
         else:
-            sys.stdout.write(out)
-            sys.stdout.flush()
+            poll["wait_for_exit"] = True
+        if not ctx.raw_ansi:
+            poll["clean_ansi"] = True
+        if capper is not None and capper.total > wire_cap:
+            poll["output_mode"] = "tail"
+            capper.note_tail_switch()
+        try:
+            sc = poll_output(ctx, poll)
+        except TransportError as err:
+            print(err.text, file=sys.stderr)
+            resume_line(ctx, pos.session_id, pos.offset)
+            return None
+        except ToolError as err:
+            if UNKNOWN_SESSION not in err.text:
+                raise
+            print(f"mcp: unknown session {pos.session_id} on "
+                  f"{HOST_LABEL[ctx.host]}: it expired (30 minutes after "
+                  "exit) or the server restarted", file=sys.stderr)
+            return None
+        print_output(sc, capper)
+        if sc.get("dropped_bytes"):
+            print(f"[dropped_bytes={sc['dropped_bytes']}]", file=sys.stderr)
+        pos.offset = sc.get("next_offset", pos.offset)
+        if not sc.get("running") and not sc.get("has_more_output"):
+            return sc
+
+
+def read_to_end(ctx, pos, capper, first=None):
+    """Print the first result, if any, then follow the session. Returns the
+    exit status. Ctrl-C leaves the remote command running."""
+    try:
+        if first is not None:
+            print_output(first, capper)
+            if first.get("dropped_bytes"):
+                print(f"[dropped_bytes={first['dropped_bytes']}]",
+                      file=sys.stderr)
+        if (first is None or first.get("running")
+                or first.get("has_more_output")):
+            first = follow(ctx, pos, capper)
+    except KeyboardInterrupt:
+        resume_line(ctx, pos.session_id, pos.offset)
+        return 130
+    finally:
+        if capper is not None:
+            capper.finish()
+    return 1 if first is None else exit_status(first)
+
+
+def drain_without_offsets(ctx, sc, capper):
+    """The loop for a server that reports no next_offset: each read removes
+    what it returns, so nothing can be retried."""
+    wire_cap = mcp_shortcuts.WIRE_CAP if mcp_shortcuts else 0
+    while True:
+        print_output(sc, capper)
         if sc.get("dropped_bytes") or sc.get("dropped_bytes_total"):
             print(f"[dropped_bytes={sc.get('dropped_bytes_total')}]",
                   file=sys.stderr)
         if not sc.get("running") and not sc.get("has_more_output"):
             break
-        poll = {"session_id": sc["session_id"], "yield_time_ms": 30000,
-                "wait_for_exit": True, "max_output_bytes": 262144}
+        poll = {"session_id": sc["session_id"], "yield_time_ms": POLL_WAIT_MS,
+                "wait_for_exit": True, "max_output_bytes": OUTPUT_BUDGET}
         if not ctx.raw_ansi:
             poll["clean_ansi"] = True
         if capper is not None and capper.total > wire_cap:
@@ -309,10 +517,23 @@ def do_exec(ctx, rest):
         sc, _ = call(ctx, "write_stdin", poll)
     if capper is not None:
         capper.finish()
-    code = sc.get("exit_code") or 0
-    if code:
-        print(f"[exit {code}]", file=sys.stderr)
-    return code if 0 < code < 256 else (1 if code else 0)
+    return exit_status(sc)
+
+
+def do_attach(ctx, rest):
+    session_id, offset = None, 0
+    tokens = iter(rest)
+    for tok in tokens:
+        if tok == "--from" or tok.startswith("--from="):
+            value = tok[7:] if "=" in tok else next(tokens, None)
+            offset = _int_flag("--from", value, minimum=0)
+        elif session_id is None and not tok.startswith("-"):
+            session_id = tok
+        else:
+            die("attach: <session> [--from N]")
+    if session_id is None:
+        die("attach: <session> [--from N]")
+    return read_to_end(ctx, Position(session_id, offset), new_capper(ctx))
 
 
 
@@ -643,7 +864,7 @@ def parse_global(argv):
         die(f"host must be vm or pi, got {host!r}")
     opts = {"raw": False, "raw_ansi": False, "quiet": False,
             "timeout": None, "cap": None, "allow_sleep": False,
-            "probe_other": False}
+            "probe_other": False, "no_stream": False}
     at_repo = cwd_arg = None
     i = 1
     while i < len(argv):
@@ -678,11 +899,12 @@ def parse_global(argv):
             i += 1
             continue
         if tok in ("--raw", "--raw-ansi", "-q", "--quiet",
-                   "--allow-sleep", "--probe-other"):
+                   "--allow-sleep", "--probe-other", "--no-stream"):
             key = {"--raw": "raw", "--raw-ansi": "raw_ansi",
                    "-q": "quiet", "--quiet": "quiet",
                    "--allow-sleep": "allow_sleep",
-                   "--probe-other": "probe_other"}[tok]
+                   "--probe-other": "probe_other",
+                   "--no-stream": "no_stream"}[tok]
             opts[key] = True
             i += 1
             continue
@@ -699,6 +921,8 @@ def parse_global(argv):
                                 os.environ["MCP_MAX_CHARS"])
     if os.environ.get("MCP_ALLOW_SLEEP") == "1":
         opts["allow_sleep"] = True
+    if os.environ.get("MCP_STREAM") == "0":
+        opts["no_stream"] = True
     return host, at_repo, cwd_arg, opts, cmd, rest
 
 
@@ -716,6 +940,8 @@ def main(argv):
     ctx = Ctx(target=target, data=data, **opts)
     if cmd == "x":
         return do_exec(ctx, rest)
+    if cmd == "attach":
+        return do_attach(ctx, rest)
     if cmd in ("r", "s", "g", "b") and mcp_shortcuts is None:
         die(f"{cmd}: mcp_shortcuts.py not installed beside mcp")
     if cmd == "r":
