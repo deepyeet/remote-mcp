@@ -258,7 +258,7 @@ class TestTemplates(unittest.TestCase):
         text = self.read("spawn-brief-header.md")
         self.assertLessEqual(len(text.splitlines()), 18)
         self.assertLessEqual(len(text.split()), 200)
-        for needle in ("vm2 wait", "vm2 bridge usage", "sleep-polling",
+        for needle in ("vm wait", "vm bridge usage", "sleep-polling",
                        "states why", "bundle-transfer", "mirrors",
                        "stacked", "Checkpoint"):
             self.assertIn(needle, text)

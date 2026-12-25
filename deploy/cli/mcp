@@ -1,38 +1,38 @@
 #!/usr/bin/env python3
-"""Low-token remote-mcp CLI. `vm2` is `mcp2 vm`; hosts: vm=juju-vm, pi=Pi.
+"""Low-token remote-mcp CLI. `vm` is `mcp vm`; hosts: vm=juju-vm, pi=Pi.
 
-  vm2 [@repo[/sub]] [--cwd DIR|@repo] [global flags] <subcmd> ...
+  vm [@repo[/sub]] [--cwd DIR|@repo] [global flags] <subcmd> ...
   Global flags: --cap N (opt-in output cap+spill for x/g d/b), --raw,
     --raw-ansi, -q, --timeout SEC, --allow-sleep, --probe-other, -h/--help.
     -C N is context lines for s/r only. Cwd precedence: @repo/--cwd >
     VM_CWD/PI_CWD > MCP_CWD > host default. No sticky cwd.
-  vm2 x cmd...            exec, argv-safe; one quoted arg = shell string;
+  vm x cmd...            exec, argv-safe; one quoted arg = shell string;
                           no args = stdin script. Exit code passthrough.
-  vm2 r [-t N] [-n] [-C N] <path[:a-b|a-|-b|line]...>  read, content only.
+  vm r [-t N] [-n] [-C N] <path[:a-b|a-|-b|line]...>  read, content only.
                           Exit 1 any error, 3 truncated.
-  vm2 s [-C N] [-i] [-F] [-g GLOB] [-x GLOB] [-H] [--deps] [-d N]
+  vm s [-C N] [-i] [-F] [-g GLOB] [-x GLOB] [-H] [--deps] [-d N]
         [-n N] [-l] [-c] [--files] <pattern> [path]
                           RE2 search; exit 1 no matches, 3 truncated.
-  vm2 g [s|l [N] [ref] [-f FILE]|d [-S] [--stat] [ref] [-- FILE]|
+  vm g [s|l [N] [ref] [-f FILE]|d [-S] [--stat] [ref] [-- FILE]|
          show <ref> [--stat]|blame <file[:a-b]>]   structured git.
-  vm2 b [--json] [--fail-fast]   batch via client.py (stdin DSL/JSON).
-  vm2 e path 'old' 'new' [n] | e path [n] <<'MCP_EOF' @@@OLD@@@/@@@NEW@@@
-  vm2 w|wf path [mode] <<'MCP_EOF'   write create-only / overwrite
-  vm2 wa path <<'MCP_EOF'            append (blind retry duplicates)
-  vm2 p [cwd] <<'MCP_EOF'            apply_patch
-  vm2 img <remote-path>   view_image; prints local /tmp path, never base64.
-  vm2 wait unit|port|file|bridge ... [-t SEC] [-q]
+  vm b [--json] [--fail-fast]   batch via client.py (stdin DSL/JSON).
+  vm e path 'old' 'new' [n] | e path [n] <<'MCP_EOF' @@@OLD@@@/@@@NEW@@@
+  vm w|wf path [mode] <<'MCP_EOF'   write create-only / overwrite
+  vm wa path <<'MCP_EOF'            append (blind retry duplicates)
+  vm p [cwd] <<'MCP_EOF'            apply_patch
+  vm img <remote-path>   view_image; prints local /tmp path, never base64.
+  vm wait unit|port|file|bridge ... [-t SEC] [-q]
                           wait_for in <=30s slices; exit 0 matched,
                           124 timeout, 1 error/worker-died, 2 usage.
                           bridge needs --turn <8hex> (per-turn ledger).
-  vm2 bridge usage [--json] [--fresh] | bridge status [name] [--turn ID]
-  vm2 bridge run <name> <cwd> [--model M] [--bg]
+  vm bridge usage [--json] [--fresh] | bridge status [name] [--turn ID]
+  vm bridge run <name> <cwd> [--model M] [--bg]
         --prompt-file F|--prompt-stdin   new bridge session; prompt
                           never in argv/audit cmd (0600 temp upload).
-  vm2 repos [list|sync [path...]|add <name> <path> [--env K=V]...
+  vm repos [list|sync [path...]|add <name> <path> [--env K=V]...
              [--env-script PATH]]
-  vm2 tools               list tool names
-  vm2 <tool> [json|-]     any other remote-mcp tool; - reads JSON stdin
+  vm tools               list tool names
+  vm <tool> [json|-]     any other remote-mcp tool; - reads JSON stdin
 Relative paths resolve on the remote host (default cwd /home/muse).
 Empty stdin for w/wf/wa is refused. MCP_RAW=1 = --raw.
 """
