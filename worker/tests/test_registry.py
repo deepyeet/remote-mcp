@@ -119,12 +119,14 @@ def test_discover_ops_duplicate_op_spec_rejected(tmp_path):
         registry.discover_ops(tmp_path)
 
 
-def test_capability_import_binary_and_ocrmypdf_ghostscript_gate(
+def test_capability_import_binary_and_ocrmypdf_ghostscript_free(
     tmp_path, monkeypatch
 ):
     monkeypatch.setattr(registry, "_dist_version", lambda dist: "1.0")
     monkeypatch.setattr(registry, "_import_ok", lambda name: True)
-    # Ghostscript binary does not run: ocrmypdf must not advertise.
+    # Ghostscript binary does not run: ocrmypdf STILL advertises
+    # (U2.4: --pdfa-backend internal is Ghostscript-free; the U2.1b
+    # gate produced a false "ocrmypdf unavailable" warning).
     monkeypatch.setattr(
         registry, "_binary_ok", lambda binary, args: binary != "gs"
     )
@@ -134,11 +136,12 @@ def test_capability_import_binary_and_ocrmypdf_ghostscript_gate(
         traineddata_copyright=tmp_path / "none",
     )
     by_name = {e["name"]: e for e in caps.engines}
-    assert by_name["ocrmypdf"]["available"] is False
+    assert by_name["ocrmypdf"]["available"] is True
+    assert not any("ocrmypdf unavailable" in w for w in caps.warnings)
     assert by_name["ghostscript"]["available"] is False
     assert by_name["pikepdf"]["available"] is True
 
-    # Ghostscript runs: ocrmypdf advertises.
+    # Ghostscript runs: ocrmypdf also advertises.
     monkeypatch.setattr(registry, "_binary_ok", lambda binary, args: True)
     caps = registry.probe_capabilities(
         models_dir=tmp_path, manifest={},

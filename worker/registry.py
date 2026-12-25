@@ -355,14 +355,17 @@ def probe_capabilities(
     if stray:
         warnings.append("standalone dict/font files present in models mount")
 
-    # Native binaries first: ocrmypdf's availability gates on
-    # ghostscript actually running (INCLUDE_GHOSTSCRIPT=0 images must
-    # not advertise ocrmypdf), and tesseract gates on traineddata.
+    # Native binaries first: tesseract gates on traineddata.
+    # ocrmypdf does NOT gate on ghostscript (U2.4 fix): the pinned
+    # OCRmyPDF 17.15.1 runs Ghostscript-free via --pdfa-backend
+    # internal + --rasterizer pypdfium, verified in the
+    # INCLUDE_GHOSTSCRIPT=0 image. Gating it on gs produced the
+    # U2.1b "ocrmypdf unavailable" warning in exactly the image
+    # where it works.
     td_ok, td_problems = traineddata_gate(tessdata_dir, traineddata_copyright)
     native_ok: dict[str, bool] = {}
     for name, binary, version_args, _license in NATIVE_ENGINES:
         native_ok[name] = _binary_ok(binary, version_args)
-    ghostscript_ok = native_ok.get("ghostscript", False)
 
     engines: list[dict[str, Any]] = []
     import_cache: dict[str, bool] = {}
@@ -380,11 +383,6 @@ def probe_capabilities(
                 m.verified for m in models if m.name.startswith("rapidocr-")
             )
             available = available and models_ok and not stray
-        if name == "ocrmypdf" and not ghostscript_ok:
-            available = False
-            warnings.append(
-                "ocrmypdf unavailable: ghostscript not present/running"
-            )
         entry: dict[str, Any] = {
             "name": name,
             "available": bool(available),
