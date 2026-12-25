@@ -37,6 +37,7 @@ ALL_TOOLS: set[str] = {
     "terminate_process",
     "read",
     "search",
+    "code_search",
     "write_file",
     "move_path",
     "apply_patch",
@@ -86,6 +87,7 @@ TOOL_TIMEOUTS = {
     "exec_command": 50,     # 30s yield cap + 20, floored at 45
     "write_stdin": 55,      # 30s yield + 5s stdin wait + 15, floor 45
     "search": 45,           # 20s search budget + margin, floor 45
+    "code_search": 45,      # 20s index build budget + margin, floor 45
     "http_probe": 45,       # 30s timeout_ms cap + 15, floor 45
 }
 # Daemon layer: a caller may queue behind in-flight calls when

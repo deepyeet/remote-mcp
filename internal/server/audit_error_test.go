@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -240,7 +241,7 @@ func TestAuditErrorProseCoversKnownTools(t *testing.T) {
 		"apply_patch": true, "search": true, "edit_block": true,
 		"atomic_edit": true, "git_status": true, "git_diff": true,
 		"git_log": true, "git_show": true, "git_blame": true,
-		"journal_search": true, "wait_for": true,
+		"journal_search": true, "wait_for": true, "code_search": true,
 	}
 	for _, tool := range host.Tools() {
 		prose, hold := auditErrorProse[tool.Name], withheld[tool.Name]
@@ -257,5 +258,93 @@ func TestAuditErrorProseCoversKnownTools(t *testing.T) {
 		if !found {
 			t.Errorf("auditErrorProse lists unknown tool %q", name)
 		}
+	}
+}
+
+// TestAuditRedactsQuery is the U5 sentinel test (PLAN2-OPUS 4.3):
+// the marker rides in the query, the glob and the indexed file
+// content. A success and a failure are both recorded the way main.go
+// records them; the marker must be absent from the audit record in
+// both cases, while the caller still gets the snippet.
+func TestAuditRedactsQuery(t *testing.T) {
+	const sentinel = "U5-SENTINEL-9b1e42"
+	rt, err := host.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+	rt.SetFeatures(host.Features{CodeIndex: true})
+	dir := t.TempDir()
+	run := func(args ...string) {
+		cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-q")
+	content := "package demo\n\n// " + sentinel + " marker comment\nfunc Demo() {}\n"
+	if err := os.WriteFile(filepath.Join(dir, "demo.go"), []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	record := func(args json.RawMessage, callErr error) string {
+		fields := map[string]any{
+			"principal": "test", "tool": "code_search",
+			"args": SummarizeArgs("code_search", args),
+			"ok":   callErr == nil,
+		}
+		if callErr != nil {
+			fields["error"] = callErr.Error()
+		}
+		line, err := json.Marshal(sanitizeToolCallFields("tool_call", fields))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(line)
+	}
+
+	// Success: sentinel in query and glob, snippet returns it to the
+	// caller, audit record must not contain it.
+	args, _ := json.Marshal(map[string]any{
+		"query": sentinel + " marker", "glob": "*" + sentinel + "*",
+		"cwd": dir,
+	})
+	// The glob matches no file (it is a sentinel carrier), so run a
+	// second success without it for the snippet assertion.
+	res, err := rt.Call(context.Background(), "test", "code_search", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if line := record(args, nil); strings.Contains(line, sentinel) {
+		t.Fatalf("sentinel in audit record (success): %s", line)
+	}
+	args, _ = json.Marshal(map[string]any{
+		"query": sentinel + " marker", "cwd": dir,
+	})
+	res, err = rt.Call(context.Background(), "test", "code_search", args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(res.Data), sentinel) {
+		t.Fatalf("caller did not get the snippet: %s", res.Data)
+	}
+	if line := record(args, nil); strings.Contains(line, sentinel) {
+		t.Fatalf("sentinel in audit record (snippet success): %s", line)
+	}
+
+	// Failure: invalid glob carrying the sentinel; the caller sees
+	// it in the error, the audit record must not.
+	args, _ = json.Marshal(map[string]any{
+		"query": sentinel, "glob": "[" + sentinel, "cwd": dir,
+	})
+	_, err = rt.Call(context.Background(), "test", "code_search", args)
+	if err == nil {
+		t.Fatal("invalid glob accepted")
+	}
+	if !strings.Contains(err.Error(), sentinel) {
+		t.Fatalf("caller error lost the glob: %v", err)
+	}
+	if line := record(args, err); strings.Contains(line, sentinel) {
+		t.Fatalf("sentinel in audit record (failure): %s", line)
 	}
 }

@@ -188,7 +188,9 @@ var auditErrorClassPrefixes = []auditErrorClassRule{
 		"blame range is capped ", "start_line/end_line must be ",
 		"limit must be between ", "lines must be between ",
 		"max_bytes must be between ", "max_lines_per_file must be between ",
-		"max_bytes_per_file must be between ", "max_depth must be between ",
+		"max_bytes_per_file must be between ", "max_depth must be between ", "max_results must be between ",
+		"query must be between ", "query has no usable tokens",
+		"glob must be at most ", "code_search needs a git repository",
 		"max_entries must be between ", "timeout_ms must be between ",
 		"timeout_seconds must be between ", "port must be between ",
 		"pattern must be at most ", "file_pattern must be at most ",
@@ -210,7 +212,7 @@ var auditErrorClassPrefixes = []auditErrorClassRule{
 		"refusing to ", "a nonempty authenticated principal is required",
 	}},
 	{"timeout", []string{
-		"context deadline exceeded",
+		"context deadline exceeded", "code index build exceeded ",
 	}},
 	{"cancelled", []string{
 		"context canceled", "call cancelled while session ",

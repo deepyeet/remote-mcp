@@ -30,8 +30,8 @@ func callJSON(t *testing.T, r *Runtime, name string, args map[string]any) map[st
 }
 
 func TestTools2CountAndDisabled(t *testing.T) {
-	if got := len(Tools()); got != 37 {
-		t.Fatalf("tool count = %d, want 37", got)
+	if got := len(Tools()); got != 38 {
+		t.Fatalf("tool count = %d, want 38", got)
 	}
 	r, err := New()
 	if err != nil {
@@ -44,6 +44,8 @@ func TestTools2CountAndDisabled(t *testing.T) {
 	if err := r.SetDisabledTools([]string{"unit_control", "docker_control"}); err != nil {
 		t.Fatal(err)
 	}
+	// 38 total, minus code_search (feature off by default), minus
+	// the two disabled above.
 	if got := len(r.Tools()); got != 35 {
 		t.Fatalf("advertised = %d, want 35", got)
 	}

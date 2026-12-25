@@ -1,0 +1,17 @@
+{
+  "comment": "U5 acceptance pairs, committed before any index tuning (PLAN2-OPUS 5.3). At least 10 of 12 expected files must rank in the top 5 distinct files. The acceptance test excludes this fixture and itself from the index because both contain the answers.",
+  "pairs": [
+    {"query": "rollback concurrent write conflict", "file": "internal/host/atomic_edit.go"},
+    {"query": "audit error prose withheld caller content", "file": "internal/server/audit_error.go"},
+    {"query": "glob doublestar path segments matching", "file": "internal/host/search.go"},
+    {"query": "patch anchor hunk previous not found", "file": "internal/host/patch.go"},
+    {"query": "config allowed callers token hash permissions", "file": "internal/server/config.go"},
+    {"query": "summarize args redacted byte count audit", "file": "internal/server/audit.go"},
+    {"query": "disabled tools advertised callable typo config", "file": "internal/host/runtime.go"},
+    {"query": "porcelain branch ahead behind untracked counts", "file": "internal/host/extra.go"},
+    {"query": "journal priority since until lines", "file": "internal/host/tools2.go"},
+    {"query": "request fingerprint replay session principal", "file": "internal/host/process.go"},
+    {"query": "keepalive pooled socket idle evict daemon", "file": "deploy/client.py"},
+    {"query": "view image png jpeg gif pixels", "file": "internal/host/files.go"}
+  ]
+}

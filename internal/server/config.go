@@ -35,8 +35,19 @@ type Config struct {
 	// DesktopSocket is the agent-owned desktop service unix socket
 	// forwarded at /desktop/ (R1). Absent = route not registered.
 	DesktopSocket string `json:"desktop_socket,omitempty"`
+	// CodeIndex gates the code_search tool (U5). Absent or disabled
+	// means the tool is neither advertised nor callable; the index
+	// is memory-only and built per repository on first use.
+	CodeIndex CodeIndexConfig `json:"code_index,omitempty"`
 
 	tokenHash [sha256.Size]byte
+}
+
+// CodeIndexConfig is the code_index config block. Only enabled for
+// now; unknown fields fail startup like everywhere else, so a typo
+// cannot silently leave the feature off (or on).
+type CodeIndexConfig struct {
+	Enabled bool `json:"enabled"`
 }
 
 func LoadConfig(path string) (*Config, error) {
