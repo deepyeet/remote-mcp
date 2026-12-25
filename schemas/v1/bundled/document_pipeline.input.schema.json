@@ -1,0 +1,1583 @@
+{
+  "$defs": {
+    "document_ocr__OcrEngine": {
+      "enum": [
+        "auto",
+        "rapidocr_small",
+        "rapidocr_medium",
+        "tesseract"
+      ],
+      "type": "string"
+    },
+    "document_ocr__OcrSidecar": {
+      "enum": [
+        "txt",
+        "json",
+        "hocr",
+        "alto",
+        "tsv"
+      ],
+      "type": "string"
+    },
+    "document_pipeline__ParamsBookScan": {
+      "additionalProperties": false,
+      "properties": {
+        "detect_blank_pages": {
+          "default": true,
+          "type": "boolean"
+        },
+        "dewarp": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "off",
+            "force"
+          ],
+          "type": "string"
+        },
+        "languages": {
+          "items": {
+            "$ref": "#/$defs/envelope__LanguageCode"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "output_type": {
+          "default": "pdfa-2b",
+          "enum": [
+            "pdfa-2b",
+            "pdf"
+          ],
+          "type": "string"
+        },
+        "split_two_up": {
+          "default": false,
+          "type": "boolean"
+        },
+        "variants": {
+          "items": {
+            "$ref": "#/$defs/scan_process__ScanVariant"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "type": "object"
+    },
+    "document_pipeline__ParamsFilingProposal": {
+      "additionalProperties": false,
+      "description": "Proposal-only filing/renaming metadata; never moves or uploads files.",
+      "properties": {
+        "check_duplicates": {
+          "default": true,
+          "type": "boolean"
+        },
+        "existing_folders": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "languages": {
+          "items": {
+            "$ref": "#/$defs/envelope__LanguageCode"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "naming_pattern": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "ocr_as_needed": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "document_pipeline__ParamsFormFillBatch": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_invalidate_signatures": {
+          "default": false,
+          "type": "boolean"
+        },
+        "appearance_strategy": {
+          "$ref": "#/$defs/form_fill__AppearanceStrategy"
+        },
+        "flatten": {
+          "default": false,
+          "type": "boolean"
+        },
+        "records": {
+          "items": {
+            "$ref": "#/$defs/form_fill__FieldValueMap"
+          },
+          "maxItems": 500,
+          "minItems": 1,
+          "type": "array"
+        },
+        "render_verify": {
+          "default": true,
+          "type": "boolean"
+        },
+        "template_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        }
+      },
+      "required": [
+        "records"
+      ],
+      "type": "object"
+    },
+    "document_pipeline__ParamsImageBatch": {
+      "additionalProperties": false,
+      "properties": {
+        "contact_sheet": {
+          "default": false,
+          "type": "boolean"
+        },
+        "ops": {
+          "items": {
+            "$ref": "#/$defs/image_process__ImageOp"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array"
+        },
+        "preserve_icc": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "ops"
+      ],
+      "type": "object"
+    },
+    "document_pipeline__ParamsPhotoScan": {
+      "additionalProperties": false,
+      "properties": {
+        "assemble_pdf": {
+          "default": true,
+          "type": "boolean"
+        },
+        "contact_sheet": {
+          "default": true,
+          "type": "boolean"
+        },
+        "dewarp": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "off",
+            "force"
+          ],
+          "type": "string"
+        },
+        "enhance_color": {
+          "default": true,
+          "type": "boolean"
+        },
+        "variants": {
+          "items": {
+            "$ref": "#/$defs/scan_process__ScanVariant"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "type": "object"
+    },
+    "document_pipeline__ParamsPublishClean": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "not": {
+              "properties": {
+                "explicit_bboxes_only": {
+                  "const": true
+                }
+              },
+              "required": [
+                "explicit_bboxes_only"
+              ]
+            },
+            "required": [
+              "redact_targets"
+            ]
+          },
+          "then": {
+            "required": [
+              "preview_artifact_id",
+              "preview_binding_hash"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "explicit_bboxes_only": {
+                "const": true
+              }
+            },
+            "required": [
+              "explicit_bboxes_only"
+            ]
+          },
+          "then": {
+            "properties": {
+              "redact_targets": {
+                "items": {
+                  "properties": {
+                    "kind": {
+                      "const": "bbox"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ]
+                },
+                "minItems": 1
+              }
+            },
+            "required": [
+              "redact_targets"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "explicit_bboxes_only": {
+          "default": false,
+          "description": "When true, permits redacting inside publish_clean without preview_artifact_id ONLY when redact_targets is non-empty AND EVERY target in redact_targets has kind='bbox' (B4).",
+          "type": "boolean"
+        },
+        "linearize": {
+          "default": true,
+          "type": "boolean"
+        },
+        "optimize_profile": {
+          "default": "lossless",
+          "enum": [
+            "lossless",
+            "balanced",
+            "compact"
+          ],
+          "type": "string"
+        },
+        "preview_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "preview_binding_hash": {
+          "$ref": "#/$defs/envelope__SHA256Hex",
+          "description": "REQUIRED when redact_targets is present unless explicit_bboxes_only=true. Canonical SHA-256 preview binding digest stored on the preview ArtifactGrantRecord keyed by preview_artifact_id. Server MUST look up stored binding by preview_artifact_id and verify hash + ordered inputs + normalized redact_targets + overrides (never trusting client hash alone)."
+        },
+        "redact_targets": {
+          "items": {
+            "$ref": "#/$defs/document_redact__RedactTarget"
+          },
+          "maxItems": 200,
+          "minItems": 1,
+          "type": "array"
+        },
+        "strip": {
+          "items": {
+            "$ref": "#/$defs/document_sanitize__StripChannel"
+          },
+          "maxItems": 11,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "type": "object"
+    },
+    "document_pipeline__ParamsReceiptArchive": {
+      "additionalProperties": false,
+      "properties": {
+        "assemble_pdf": {
+          "default": true,
+          "type": "boolean"
+        },
+        "contact_sheet": {
+          "default": true,
+          "type": "boolean"
+        },
+        "dewarp": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "off",
+            "force"
+          ],
+          "type": "string"
+        },
+        "extract_kv": {
+          "default": true,
+          "type": "boolean"
+        },
+        "languages": {
+          "items": {
+            "$ref": "#/$defs/envelope__LanguageCode"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "output_type": {
+          "default": "pdfa-2b",
+          "enum": [
+            "pdfa-2b",
+            "pdf"
+          ],
+          "type": "string"
+        },
+        "variants": {
+          "items": {
+            "$ref": "#/$defs/scan_process__ScanVariant"
+          },
+          "maxItems": 4,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "type": "object"
+    },
+    "document_pipeline__ParamsSearchablePdf": {
+      "additionalProperties": false,
+      "properties": {
+        "engine": {
+          "$ref": "#/$defs/document_ocr__OcrEngine"
+        },
+        "languages": {
+          "items": {
+            "$ref": "#/$defs/envelope__LanguageCode"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "ocr_mode": {
+          "default": "skip_text",
+          "enum": [
+            "skip_text",
+            "redo_ocr",
+            "force_ocr"
+          ],
+          "type": "string"
+        },
+        "output_type": {
+          "default": "pdfa-2b",
+          "enum": [
+            "pdfa-2b",
+            "pdf"
+          ],
+          "type": "string"
+        },
+        "sidecars": {
+          "items": {
+            "$ref": "#/$defs/document_ocr__OcrSidecar"
+          },
+          "maxItems": 5,
+          "type": "array",
+          "uniqueItems": true
+        }
+      },
+      "type": "object"
+    },
+    "document_pipeline__ParamsStitchAndOcr": {
+      "additionalProperties": false,
+      "properties": {
+        "extract_kv": {
+          "default": "receipt",
+          "enum": [
+            "none",
+            "receipt"
+          ],
+          "type": "string"
+        },
+        "languages": {
+          "items": {
+            "$ref": "#/$defs/envelope__LanguageCode"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "ordered": {
+          "default": true,
+          "type": "boolean"
+        },
+        "output_type": {
+          "default": "pdfa-2b",
+          "enum": [
+            "pdfa-2b",
+            "pdf"
+          ],
+          "type": "string"
+        },
+        "stitch_engine": {
+          "default": "constrained",
+          "enum": [
+            "constrained",
+            "opencv_scans"
+          ],
+          "type": "string"
+        },
+        "stitch_mode": {
+          "default": "long_receipt",
+          "enum": [
+            "long_receipt",
+            "document_tile",
+            "panorama"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "document_pipeline__ParamsTaxEvidencePack": {
+      "additionalProperties": false,
+      "properties": {
+        "date_from": {
+          "$ref": "#/$defs/envelope__DateYMD"
+        },
+        "date_to": {
+          "$ref": "#/$defs/envelope__DateYMD"
+        },
+        "detect_duplicates": {
+          "default": true,
+          "type": "boolean"
+        },
+        "include_originals_index": {
+          "default": true,
+          "type": "boolean"
+        },
+        "label": {
+          "$ref": "#/$defs/envelope__Label"
+        },
+        "languages": {
+          "items": {
+            "$ref": "#/$defs/envelope__LanguageCode"
+          },
+          "maxItems": 8,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "output_type": {
+          "default": "pdfa-2b",
+          "enum": [
+            "pdfa-2b",
+            "pdf"
+          ],
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "document_pipeline__PipelineOverrides": {
+      "additionalProperties": false,
+      "description": "Human/agent review overrides applied when resuming a pipeline job. quad_overrides uses clockwise [[x,y]x4] in EXIF-normalized image pixel space.",
+      "properties": {
+        "field_overrides": {
+          "$ref": "#/$defs/envelope__FieldOverrides"
+        },
+        "quad_overrides": {
+          "$ref": "#/$defs/envelope__QuadOverrides"
+        }
+      },
+      "type": "object"
+    },
+    "document_pipeline__RecipeName": {
+      "enum": [
+        "receipt_archive",
+        "photo_scan",
+        "searchable_pdf",
+        "tax_evidence_pack",
+        "publish_clean",
+        "book_scan",
+        "stitch_and_ocr",
+        "form_fill_batch",
+        "image_batch",
+        "filing_proposal"
+      ],
+      "type": "string"
+    },
+    "document_redact__PiiCategory": {
+      "enum": [
+        "card_number",
+        "ssn",
+        "phone",
+        "email",
+        "bank_account",
+        "my_number",
+        "passport",
+        "address",
+        "dob",
+        "all"
+      ],
+      "type": "string"
+    },
+    "document_redact__RedactTarget": {
+      "description": "Discriminated redaction target union (5 kinds: text, regex, pii, bbox, field).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/document_redact__TargetText"
+        },
+        {
+          "$ref": "#/$defs/document_redact__TargetRegex"
+        },
+        {
+          "$ref": "#/$defs/document_redact__TargetPii"
+        },
+        {
+          "$ref": "#/$defs/document_redact__TargetBbox"
+        },
+        {
+          "$ref": "#/$defs/document_redact__TargetField"
+        }
+      ]
+    },
+    "document_redact__TargetBbox": {
+      "additionalProperties": false,
+      "description": "Explicit PDF-point bounding box in visible post-/Rotate CropBox top-left coordinates.",
+      "properties": {
+        "expand_pt": {
+          "default": 3,
+          "maximum": 36,
+          "minimum": 0,
+          "type": "number"
+        },
+        "kind": {
+          "const": "bbox",
+          "type": "string"
+        },
+        "page": {
+          "$ref": "#/$defs/envelope__PageNumber"
+        },
+        "rect": {
+          "$ref": "#/$defs/envelope__PdfRect"
+        }
+      },
+      "required": [
+        "kind",
+        "page",
+        "rect"
+      ],
+      "type": "object"
+    },
+    "document_redact__TargetField": {
+      "additionalProperties": false,
+      "properties": {
+        "expand_pt": {
+          "default": 3,
+          "maximum": 36,
+          "minimum": 0,
+          "type": "number"
+        },
+        "field_names": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 200,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "kind": {
+          "const": "field",
+          "type": "string"
+        },
+        "pages": {
+          "$ref": "#/$defs/envelope__PageRange"
+        }
+      },
+      "required": [
+        "kind",
+        "field_names"
+      ],
+      "type": "object"
+    },
+    "document_redact__TargetPii": {
+      "additionalProperties": false,
+      "properties": {
+        "categories": {
+          "items": {
+            "$ref": "#/$defs/document_redact__PiiCategory"
+          },
+          "maxItems": 10,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "expand_pt": {
+          "default": 3,
+          "maximum": 36,
+          "minimum": 0,
+          "type": "number"
+        },
+        "kind": {
+          "const": "pii",
+          "type": "string"
+        },
+        "pages": {
+          "$ref": "#/$defs/envelope__PageRange"
+        }
+      },
+      "required": [
+        "kind",
+        "categories"
+      ],
+      "type": "object"
+    },
+    "document_redact__TargetRegex": {
+      "additionalProperties": false,
+      "properties": {
+        "case_sensitive": {
+          "default": true,
+          "type": "boolean"
+        },
+        "expand_pt": {
+          "default": 3,
+          "maximum": 36,
+          "minimum": 0,
+          "type": "number"
+        },
+        "kind": {
+          "const": "regex",
+          "type": "string"
+        },
+        "pages": {
+          "$ref": "#/$defs/envelope__PageRange"
+        },
+        "pattern": {
+          "description": "Linear-time RE2 regex pattern (<= 256 chars).",
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "pattern"
+      ],
+      "type": "object"
+    },
+    "document_redact__TargetText": {
+      "additionalProperties": false,
+      "properties": {
+        "case_sensitive": {
+          "default": false,
+          "type": "boolean"
+        },
+        "expand_pt": {
+          "default": 3,
+          "maximum": 36,
+          "minimum": 0,
+          "type": "number"
+        },
+        "kind": {
+          "const": "text",
+          "type": "string"
+        },
+        "pages": {
+          "$ref": "#/$defs/envelope__PageRange"
+        },
+        "query": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "whole_word": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "query"
+      ],
+      "type": "object"
+    },
+    "document_sanitize__StripChannel": {
+      "enum": [
+        "javascript",
+        "openaction",
+        "metadata",
+        "xmp",
+        "attachments",
+        "embedded_files",
+        "annotations",
+        "thumbnails",
+        "outlines",
+        "acroform",
+        "hidden_layers"
+      ],
+      "type": "string"
+    },
+    "envelope__AckFlag": {
+      "description": "Opt-in slim acknowledgement flag consumed by mcpserver before tool execution; returns scalar summary instead of full payload.",
+      "type": "boolean"
+    },
+    "envelope__ArtifactID": {
+      "description": "Content-addressed immutable artifact identifier (SHA-256 hex digest). Never a host filesystem path.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "envelope__DateYMD": {
+      "description": "Valid Gregorian calendar date YYYY-MM-DD (years 0001..9999 with exact leap-year Feb 29 enforcement).",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^((000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|(0[48]|[2468][048]|[13579][26])00)-02-29)$",
+      "type": "string"
+    },
+    "envelope__FieldOverrideValue": {
+      "description": "Typed scalar override value for a named field.",
+      "oneOf": [
+        {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "envelope__FieldOverrides": {
+      "additionalProperties": {
+        "$ref": "#/$defs/envelope__FieldOverrideValue"
+      },
+      "description": "Map of field name to corrected scalar value for pipeline resume/review overrides.",
+      "maxProperties": 200,
+      "minProperties": 1,
+      "propertyNames": {
+        "maxLength": 128,
+        "minLength": 1,
+        "not": {
+          "pattern": "[\\r\\n]"
+        },
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "envelope__IdempotencyKey": {
+      "description": "Caller-supplied idempotency key scoped to (principal, tool, idempotency_key) for 24h.",
+      "maxLength": 128,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "type": "string"
+    },
+    "envelope__ImagePoint": {
+      "description": "Canonical image point [x, y] in EXIF-orientation-normalized pixel space with top-left origin (0,0).",
+      "items": false,
+      "maxItems": 2,
+      "minItems": 2,
+      "prefixItems": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        }
+      ],
+      "type": "array"
+    },
+    "envelope__ImageQuad": {
+      "description": "Canonical strictly convex clockwise quadrilateral [[x_tl,y_tl],[x_tr,y_tr],[x_br,y_br],[x_bl,y_bl]] starting at top-left in EXIF-orientation-normalized image pixel space.",
+      "items": false,
+      "maxItems": 4,
+      "minItems": 4,
+      "prefixItems": [
+        {
+          "$ref": "#/$defs/envelope__ImagePoint"
+        },
+        {
+          "$ref": "#/$defs/envelope__ImagePoint"
+        },
+        {
+          "$ref": "#/$defs/envelope__ImagePoint"
+        },
+        {
+          "$ref": "#/$defs/envelope__ImagePoint"
+        }
+      ],
+      "type": "array"
+    },
+    "envelope__ImageRect": {
+      "description": "Canonical image rectangle [x0, y0, x1, y1] (exact length 4) in EXIF-orientation-normalized pixel space with top-left origin (0,0). Semantic validator enforces finite >= 0, non-bool, x0 < x1, y0 < y1, and optional image bounds.",
+      "items": false,
+      "maxItems": 4,
+      "minItems": 4,
+      "prefixItems": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        }
+      ],
+      "type": "array"
+    },
+    "envelope__JobID": {
+      "description": "Opaque server-generated job identifier.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^job_[A-Za-z0-9_-]{8,64}$",
+      "type": "string"
+    },
+    "envelope__Label": {
+      "description": "Shared logical basename/label pattern across all schemas (1..256 Unicode codepoints enforced via minLength/maxLength; pattern enforces allowed character class without UTF-16 vs codepoint quantifier drift; forbids slashes/backslashes/control chars/newlines and '.' or '..'). Never a host filesystem path.",
+      "maxLength": 256,
+      "minLength": 1,
+      "not": {
+        "anyOf": [
+          {
+            "enum": [
+              ".",
+              ".."
+            ]
+          },
+          {
+            "pattern": "[\\r\\n]"
+          }
+        ]
+      },
+      "pattern": "^[^/\\\\\\x00-\\x1f\\x7f]+$",
+      "type": "string"
+    },
+    "envelope__LanguageCode": {
+      "description": "Language code (e.g. 'ja', 'en', 'zh', 'zh-Hans', 'zh-Hant', 'jpn', 'eng', or 'auto').",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^(auto|[a-z]{2,3}(-[A-Za-z0-9]{2,8})?)$",
+      "type": "string"
+    },
+    "envelope__PageNumber": {
+      "description": "1-indexed page number.",
+      "maximum": 1000000,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "envelope__PageRange": {
+      "description": "1-indexed page selection grammar (e.g. '1', '1-3,5,10-'). Enforces 1-indexed positive integers (rejecting page 0 and trailing newlines); semantic range ordering (start <= end) and page_count bounds are enforced in Go/Python validators.",
+      "maxLength": 256,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[1-9][0-9]*(-([1-9][0-9]*)?)?(,[1-9][0-9]*(-([1-9][0-9]*)?)?)*$",
+      "type": "string"
+    },
+    "envelope__PasswordRef": {
+      "description": "Opaque lookup key into host password_refs_file (0600). Inline passwords are strictly forbidden.",
+      "maxLength": 128,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "type": "string"
+    },
+    "envelope__PdfRect": {
+      "description": "Canonical PDF rectangle [x0, y0, x1, y1] (exact length 4) in visible post-/Rotate CropBox top-left origin PDF points (1/72 in). Semantic validator enforces finite >= 0, non-bool, x0 < x1, y0 < y1, and optional page bounds.",
+      "items": false,
+      "maxItems": 4,
+      "minItems": 4,
+      "prefixItems": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        }
+      ],
+      "type": "array"
+    },
+    "envelope__QuadOverrides": {
+      "additionalProperties": {
+        "$ref": "#/$defs/envelope__ImageQuad"
+      },
+      "description": "Map of quad overrides keyed by source ArtifactID (preferred, e.g. from review_items) or canonical 0-based source index string ('0', '1', ..., '9999', no leading zeros) to strictly convex clockwise TL-start ImageQuad in EXIF-normalized pixel space.",
+      "maxProperties": 200,
+      "minProperties": 1,
+      "propertyNames": {
+        "not": {
+          "pattern": "[\\r\\n]"
+        },
+        "pattern": "^(sha256:[0-9a-f]{64}|0|[1-9][0-9]{0,3})$",
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "envelope__SHA256Hex": {
+      "description": "Lowercase 64-character SHA-256 hex digest.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "envelope__SourceRef": {
+      "description": "Input document source: either an ArtifactID (sha256:<64hex>) or a server-side path confined to configured allowed_roots via Go openat2. Go normalizes all host paths to ArtifactID before worker UDS dispatch.",
+      "maxLength": 4096,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[^\\x00\\r\\n]+$",
+      "type": "string"
+    },
+    "envelope__WaitMs": {
+      "default": 0,
+      "description": "Optional milliseconds to wait for async job progress/completion before returning handle (0..20000; 0 recommended with single-flight client daemon).",
+      "maximum": 20000,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "form_fill__AppearanceStrategy": {
+      "enum": [
+        "auto_cjk",
+        "overlay_flatten",
+        "need_appearances"
+      ],
+      "type": "string"
+    },
+    "form_fill__FieldValue": {
+      "oneOf": [
+        {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "form_fill__FieldValueMap": {
+      "additionalProperties": {
+        "$ref": "#/$defs/form_fill__FieldValue"
+      },
+      "maxProperties": 500,
+      "minProperties": 1,
+      "propertyNames": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "object"
+    },
+    "image_process__HexColor": {
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^#[0-9A-Fa-f]{6}$",
+      "type": "string"
+    },
+    "image_process__ImageOp": {
+      "description": "Discriminated image operation union (10 ops).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/image_process__OpConvert"
+        },
+        {
+          "$ref": "#/$defs/image_process__OpResize"
+        },
+        {
+          "$ref": "#/$defs/image_process__OpCrop"
+        },
+        {
+          "$ref": "#/$defs/image_process__OpRotate"
+        },
+        {
+          "$ref": "#/$defs/image_process__OpThumbnail"
+        },
+        {
+          "$ref": "#/$defs/image_process__OpContactSheet"
+        },
+        {
+          "$ref": "#/$defs/image_process__OpPhash"
+        },
+        {
+          "$ref": "#/$defs/image_process__OpBlurRegion"
+        },
+        {
+          "$ref": "#/$defs/image_process__OpStripMetadata"
+        },
+        {
+          "$ref": "#/$defs/image_process__OpOptimizeForLlm"
+        }
+      ]
+    },
+    "image_process__OpBlurRegion": {
+      "additionalProperties": false,
+      "properties": {
+        "method": {
+          "default": "gaussian",
+          "enum": [
+            "gaussian",
+            "pixelate"
+          ],
+          "type": "string"
+        },
+        "op": {
+          "const": "blur_region",
+          "type": "string"
+        },
+        "radius": {
+          "default": 12,
+          "maximum": 100,
+          "minimum": 1,
+          "type": "number"
+        },
+        "rect": {
+          "$ref": "#/$defs/envelope__ImageRect"
+        }
+      },
+      "required": [
+        "op",
+        "rect"
+      ],
+      "type": "object"
+    },
+    "image_process__OpContactSheet": {
+      "additionalProperties": false,
+      "properties": {
+        "columns": {
+          "default": 4,
+          "maximum": 10,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "include_labels": {
+          "default": true,
+          "type": "boolean"
+        },
+        "op": {
+          "const": "contact_sheet",
+          "type": "string"
+        },
+        "padding_px": {
+          "default": 8,
+          "maximum": 64,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "thumb_max_edge": {
+          "default": 320,
+          "maximum": 1024,
+          "minimum": 64,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "image_process__OpConvert": {
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "enum": [
+            "jpeg",
+            "png",
+            "webp",
+            "tiff",
+            "pdf"
+          ],
+          "type": "string"
+        },
+        "lossless": {
+          "type": "boolean"
+        },
+        "op": {
+          "const": "convert",
+          "type": "string"
+        },
+        "quality": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "strip_alpha": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "op",
+        "format"
+      ],
+      "type": "object"
+    },
+    "image_process__OpCrop": {
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "crop",
+          "type": "string"
+        },
+        "rect": {
+          "$ref": "#/$defs/envelope__ImageRect"
+        }
+      },
+      "required": [
+        "op",
+        "rect"
+      ],
+      "type": "object"
+    },
+    "image_process__OpOptimizeForLlm": {
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "default": "jpeg",
+          "enum": [
+            "jpeg",
+            "webp",
+            "png"
+          ],
+          "type": "string"
+        },
+        "max_bytes": {
+          "default": 524288,
+          "maximum": 2516582,
+          "minimum": 16384,
+          "type": "integer"
+        },
+        "max_edge": {
+          "default": 1568,
+          "maximum": 4096,
+          "minimum": 256,
+          "type": "integer"
+        },
+        "op": {
+          "const": "optimize_for_llm",
+          "type": "string"
+        },
+        "quality": {
+          "default": 82,
+          "maximum": 95,
+          "minimum": 40,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "image_process__OpPhash": {
+      "additionalProperties": false,
+      "properties": {
+        "algorithm": {
+          "default": "phash",
+          "enum": [
+            "phash",
+            "dhash",
+            "ahash"
+          ],
+          "type": "string"
+        },
+        "hash_size": {
+          "default": 8,
+          "enum": [
+            8,
+            16
+          ],
+          "type": "integer"
+        },
+        "op": {
+          "const": "phash",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "image_process__OpResize": {
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "width"
+          ]
+        },
+        {
+          "required": [
+            "height"
+          ]
+        }
+      ],
+      "properties": {
+        "allow_upscale": {
+          "default": false,
+          "type": "boolean"
+        },
+        "fit": {
+          "default": "inside",
+          "enum": [
+            "contain",
+            "cover",
+            "fill",
+            "inside",
+            "outside"
+          ],
+          "type": "string"
+        },
+        "height": {
+          "maximum": 20000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "op": {
+          "const": "resize",
+          "type": "string"
+        },
+        "width": {
+          "maximum": 20000,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "image_process__OpRotate": {
+      "additionalProperties": false,
+      "properties": {
+        "angle": {
+          "maximum": 360,
+          "minimum": -360,
+          "type": "number"
+        },
+        "background": {
+          "$ref": "#/$defs/image_process__HexColor"
+        },
+        "expand": {
+          "default": true,
+          "type": "boolean"
+        },
+        "op": {
+          "const": "rotate",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "angle"
+      ],
+      "type": "object"
+    },
+    "image_process__OpStripMetadata": {
+      "additionalProperties": false,
+      "properties": {
+        "keep_icc": {
+          "default": true,
+          "type": "boolean"
+        },
+        "keep_orientation": {
+          "default": false,
+          "type": "boolean"
+        },
+        "op": {
+          "const": "strip_metadata",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "image_process__OpThumbnail": {
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "default": "jpeg",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp"
+          ],
+          "type": "string"
+        },
+        "max_edge": {
+          "maximum": 2048,
+          "minimum": 16,
+          "type": "integer"
+        },
+        "op": {
+          "const": "thumbnail",
+          "type": "string"
+        },
+        "quality": {
+          "default": 85,
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "op",
+        "max_edge"
+      ],
+      "type": "object"
+    },
+    "scan_process__ScanVariant": {
+      "enum": [
+        "archival_color",
+        "enhanced_gray",
+        "bw_sauvola",
+        "rectified_raw"
+      ],
+      "type": "string"
+    }
+  },
+  "$id": "https://remote-mcp.local/schemas/v1/bundled/document_pipeline.input.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Standalone bundled JSON Schema 2020-12 input contract for document_pipeline. Generated deterministically from schemas/v1/tools/document_pipeline.schema.json#/$defs/input by schemas/v1/bundle.py. Do not edit manually.",
+  "oneOf": [
+    {
+      "properties": {
+        "params": {
+          "$ref": "#/$defs/document_pipeline__ParamsReceiptArchive"
+        },
+        "recipe": {
+          "const": "receipt_archive"
+        }
+      },
+      "required": [
+        "recipe"
+      ]
+    },
+    {
+      "properties": {
+        "params": {
+          "$ref": "#/$defs/document_pipeline__ParamsPhotoScan"
+        },
+        "recipe": {
+          "const": "photo_scan"
+        }
+      },
+      "required": [
+        "recipe"
+      ]
+    },
+    {
+      "properties": {
+        "params": {
+          "$ref": "#/$defs/document_pipeline__ParamsSearchablePdf"
+        },
+        "recipe": {
+          "const": "searchable_pdf"
+        }
+      },
+      "required": [
+        "recipe"
+      ]
+    },
+    {
+      "properties": {
+        "params": {
+          "$ref": "#/$defs/document_pipeline__ParamsTaxEvidencePack"
+        },
+        "recipe": {
+          "const": "tax_evidence_pack"
+        }
+      },
+      "required": [
+        "recipe"
+      ]
+    },
+    {
+      "properties": {
+        "params": {
+          "$ref": "#/$defs/document_pipeline__ParamsPublishClean"
+        },
+        "recipe": {
+          "const": "publish_clean"
+        }
+      },
+      "required": [
+        "recipe"
+      ]
+    },
+    {
+      "properties": {
+        "params": {
+          "$ref": "#/$defs/document_pipeline__ParamsBookScan"
+        },
+        "recipe": {
+          "const": "book_scan"
+        }
+      },
+      "required": [
+        "recipe"
+      ]
+    },
+    {
+      "properties": {
+        "params": {
+          "$ref": "#/$defs/document_pipeline__ParamsStitchAndOcr"
+        },
+        "recipe": {
+          "const": "stitch_and_ocr"
+        }
+      },
+      "required": [
+        "recipe"
+      ]
+    },
+    {
+      "properties": {
+        "params": {
+          "$ref": "#/$defs/document_pipeline__ParamsFormFillBatch"
+        },
+        "recipe": {
+          "const": "form_fill_batch"
+        }
+      },
+      "required": [
+        "recipe",
+        "params"
+      ]
+    },
+    {
+      "properties": {
+        "params": {
+          "$ref": "#/$defs/document_pipeline__ParamsImageBatch"
+        },
+        "recipe": {
+          "const": "image_batch"
+        }
+      },
+      "required": [
+        "recipe",
+        "params"
+      ]
+    },
+    {
+      "properties": {
+        "params": {
+          "$ref": "#/$defs/document_pipeline__ParamsFilingProposal"
+        },
+        "recipe": {
+          "const": "filing_proposal"
+        }
+      },
+      "required": [
+        "recipe"
+      ]
+    }
+  ],
+  "properties": {
+    "_ack": {
+      "$ref": "#/$defs/envelope__AckFlag"
+    },
+    "idempotency_key": {
+      "$ref": "#/$defs/envelope__IdempotencyKey"
+    },
+    "inputs": {
+      "items": {
+        "$ref": "#/$defs/envelope__SourceRef"
+      },
+      "maxItems": 200,
+      "minItems": 1,
+      "type": "array"
+    },
+    "overrides": {
+      "$ref": "#/$defs/document_pipeline__PipelineOverrides"
+    },
+    "params": {
+      "type": "object"
+    },
+    "password_ref": {
+      "$ref": "#/$defs/envelope__PasswordRef"
+    },
+    "recipe": {
+      "$ref": "#/$defs/document_pipeline__RecipeName"
+    },
+    "resume_from_job": {
+      "$ref": "#/$defs/envelope__JobID"
+    },
+    "wait_ms": {
+      "$ref": "#/$defs/envelope__WaitMs"
+    }
+  },
+  "required": [
+    "recipe",
+    "inputs"
+  ],
+  "title": "document_pipeline (input)",
+  "type": "object"
+}

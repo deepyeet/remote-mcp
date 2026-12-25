@@ -1,0 +1,1489 @@
+{
+  "description": "Golden positive and negative vectors for discriminated durable state records (M13 StateRecordEnvelope + state-discriminated JobRecord + Artifact/Grant/Tombstone/Manifest).",
+  "vectors": [
+    {
+      "name": "state_envelope_job_completed_valid",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 4,
+        "crc32": "94b631f7",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "version": 4,
+          "tool": "document_pipeline",
+          "recipe": "receipt_archive",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:12Z",
+          "started_at": "2026-12-25T05:00:01Z",
+          "completed_at": "2026-12-25T05:00:12Z",
+          "done": 4,
+          "total": 4,
+          "stage": "done",
+          "partial": false,
+          "needs_review": false,
+          "review_count": 0,
+          "review_items": [],
+          "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+          "manifest_artifact_id": "sha256:3333333333333333333333333333333333333333333333333333333333333333",
+          "result": {
+            "job_id": "job_20261225abcd1234",
+            "state": "completed",
+            "recipe": "receipt_archive",
+            "partial": false,
+            "steps_done": 4,
+            "steps_total": 4,
+            "needs_review": false,
+            "review_items": [],
+            "content_warning": "untrusted_document_text"
+          },
+          "outputs": [
+            {
+              "artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+              "role": "output",
+              "media_type": "application/pdf",
+              "bytes": 524288
+            }
+          ],
+          "idempotency_key": "receipt-batch-001",
+          "canonical_args_hash": "4444444444444444444444444444444444444444444444444444444444444444",
+          "executed_on": {
+            "deployment_profile": "vm-doc",
+            "arch": "amd64"
+          }
+        }
+      }
+    },
+    {
+      "name": "state_envelope_artifact_valid",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "schema_version": 1,
+        "record_type": "artifact",
+        "version": 1,
+        "crc32": "561da5dd",
+        "payload": {
+          "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "bytes": 102400,
+          "media_type": "image/jpeg",
+          "refcount": 1,
+          "created_at": "2026-12-25T05:00:00Z",
+          "width_px": 1500,
+          "height_px": 4200
+        }
+      }
+    },
+    {
+      "name": "state_envelope_artifact_grant_valid",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "schema_version": 1,
+        "record_type": "artifact_grant",
+        "version": 1,
+        "crc32": "f5e1a3d4",
+        "payload": {
+          "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "bytes": 102400,
+          "media_type": "image/jpeg",
+          "retention": "origin",
+          "pinned": false,
+          "created_at": "2026-12-25T05:00:00Z",
+          "label": "receipt_01.jpg"
+        }
+      }
+    },
+    {
+      "name": "state_envelope_artifact_tombstone_valid",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "schema_version": 1,
+        "record_type": "artifact_tombstone",
+        "version": 1,
+        "crc32": "481cbc6a",
+        "payload": {
+          "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "deleted_at": "2026-12-25T05:10:00Z",
+          "blob_unlinked": true,
+          "reason": "explicit_delete"
+        }
+      }
+    },
+    {
+      "name": "state_envelope_idempotency_valid",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "schema_version": 1,
+        "record_type": "idempotency",
+        "version": 1,
+        "crc32": "3ed19bf6",
+        "payload": {
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "tool": "document_ocr",
+          "idempotency_key": "ocr-001",
+          "canonical_args_hash": "5555555555555555555555555555555555555555555555555555555555555555",
+          "job_id": "job_20261225abcd1234",
+          "created_at": "2026-12-25T05:00:00Z",
+          "expires_at": "2026-12-26T05:00:00Z"
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_crc_mismatch",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "artifact",
+        "version": 1,
+        "crc32": "561da5dc",
+        "payload": {
+          "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "bytes": 102400,
+          "media_type": "image/jpeg",
+          "refcount": 1,
+          "created_at": "2026-12-25T05:00:00Z",
+          "width_px": 1500,
+          "height_px": 4200
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_missing_discriminator",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "version": 1,
+        "crc32": "561da5dd",
+        "payload": {
+          "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "bytes": 102400,
+          "media_type": "image/jpeg",
+          "refcount": 1,
+          "created_at": "2026-12-25T05:00:00Z"
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_version_mismatch",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 2,
+        "crc32": "be9ac4bf",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "queued",
+          "version": 1,
+          "tool": "document_ocr",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:00Z",
+          "done": 0,
+          "total": 1,
+          "stage": "queued"
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_job_working_version_1",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 1,
+        "crc32": "1459761e",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "working",
+          "version": 1,
+          "tool": "document_ocr",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:00Z",
+          "started_at": "2026-12-25T05:00:01Z",
+          "done": 0,
+          "total": 1,
+          "stage": "ocr"
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_job_queued_done_nonzero",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 1,
+        "crc32": "964e6f1f",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "queued",
+          "version": 1,
+          "tool": "document_ocr",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:00Z",
+          "done": 1,
+          "total": 1,
+          "stage": "queued"
+        }
+      }
+    },
+    {
+      "name": "state_envelope_job_queued_valid",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 1,
+        "crc32": "95b7977c",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "queued",
+          "version": 1,
+          "tool": "document_ocr",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:00Z",
+          "done": 0,
+          "total": 1,
+          "stage": "queued"
+        }
+      }
+    },
+    {
+      "name": "state_envelope_job_working_valid",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 2,
+        "crc32": "8a42c8e2",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "working",
+          "version": 2,
+          "tool": "document_ocr",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:02Z",
+          "started_at": "2026-12-25T05:00:01Z",
+          "done": 1,
+          "total": 4,
+          "stage": "ocr"
+        }
+      }
+    },
+    {
+      "name": "state_envelope_job_completed_spilled_valid",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 4,
+        "crc32": "8bb384fb",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "version": 4,
+          "tool": "document_ocr",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:12Z",
+          "started_at": "2026-12-25T05:00:01Z",
+          "completed_at": "2026-12-25T05:00:12Z",
+          "done": 4,
+          "total": 4,
+          "stage": "done",
+          "partial": false,
+          "needs_review": false,
+          "review_count": 0,
+          "review_items": [],
+          "outputs": [],
+          "result_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        }
+      }
+    },
+    {
+      "name": "state_envelope_job_failed_valid",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 2,
+        "crc32": "ad882266",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "failed",
+          "version": 2,
+          "tool": "document_ocr",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:05Z",
+          "completed_at": "2026-12-25T05:00:05Z",
+          "done": 0,
+          "total": 1,
+          "stage": "ocr",
+          "partial": false,
+          "error": { "error_code": "worker_crashed", "error": "Worker crashed" }
+        }
+      }
+    },
+    {
+      "name": "state_envelope_job_cancelled_valid",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 2,
+        "crc32": "441f3f9a",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "cancelled",
+          "version": 2,
+          "tool": "document_ocr",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:03Z",
+          "completed_at": "2026-12-25T05:00:03Z",
+          "done": 0,
+          "total": 1,
+          "stage": "cancelled",
+          "reason": "caller_requested"
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_job_completed_both_result_and_spill",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 4,
+        "crc32": "574b0c42",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "version": 4,
+          "tool": "document_ocr",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:12Z",
+          "started_at": "2026-12-25T05:00:01Z",
+          "completed_at": "2026-12-25T05:00:12Z",
+          "done": 4,
+          "total": 4,
+          "stage": "done",
+          "partial": false,
+          "needs_review": false,
+          "review_count": 0,
+          "review_items": [],
+          "outputs": [],
+          "result": { "ok": true },
+          "result_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_job_completed_neither_result_nor_spill",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 4,
+        "crc32": "3e26aed2",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "version": 4,
+          "tool": "document_ocr",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:12Z",
+          "started_at": "2026-12-25T05:00:01Z",
+          "completed_at": "2026-12-25T05:00:12Z",
+          "done": 4,
+          "total": 4,
+          "stage": "done",
+          "partial": false,
+          "needs_review": false,
+          "review_count": 0,
+          "review_items": [],
+          "outputs": []
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_job_completed_incoherent_review",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 4,
+        "crc32": "9cd440db",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "version": 4,
+          "tool": "document_ocr",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:12Z",
+          "started_at": "2026-12-25T05:00:01Z",
+          "completed_at": "2026-12-25T05:00:12Z",
+          "done": 4,
+          "total": 4,
+          "stage": "done",
+          "partial": false,
+          "needs_review": false,
+          "review_count": 1,
+          "review_items": [],
+          "outputs": [],
+          "result": { "ok": true }
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_job_completed_done_lt_total_nonpartial_semantic",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 4,
+        "crc32": "d1be0a31",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "version": 4,
+          "tool": "document_ocr",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:12Z",
+          "started_at": "2026-12-25T05:00:01Z",
+          "completed_at": "2026-12-25T05:00:12Z",
+          "done": 2,
+          "total": 4,
+          "stage": "done",
+          "partial": false,
+          "needs_review": false,
+          "review_count": 0,
+          "review_items": [],
+          "outputs": [],
+          "result": {
+            "job_id": "job_20261225abcd1234",
+            "state": "completed",
+            "output_artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "pdfa_verdict": "pass",
+            "confidence_summary": {
+              "stage": "ocr",
+              "calibration_status": "calibrated",
+              "score": 0.95,
+              "components": {
+                "mean_line_conf": 0.95,
+                "arithmetic_ok": true
+              }
+            },
+            "needs_review": false,
+            "sidecar_artifact_ids": {
+              "txt": "sha256:3333333333333333333333333333333333333333333333333333333333333333"
+            },
+            "extracted_fields": {
+              "merchant": "Sample Cafe",
+              "date": "2026-12-24",
+              "currency": "JPY",
+              "subtotal": 1000,
+              "tax_10_pct": 100,
+              "total": 1100,
+              "arithmetic_ok": true,
+              "masked_payment_hint": "card:****"
+            },
+            "content_warning": "untrusted_document_text",
+            "review_items": []
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_job_queued_empty_stage",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 1,
+        "crc32": "e21956bf",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "queued",
+          "version": 1,
+          "tool": "document_ocr",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:00Z",
+          "done": 0,
+          "total": 1,
+          "stage": ""
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_job_working_missing_started_at",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 2,
+        "crc32": "723c00aa",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "working",
+          "version": 2,
+          "tool": "document_ocr",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:02Z",
+          "done": 1,
+          "total": 4,
+          "stage": "ocr"
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_job_failed_bad_error_code",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 2,
+        "crc32": "b844a6f9",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "failed",
+          "version": 2,
+          "tool": "document_ocr",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:05Z",
+          "completed_at": "2026-12-25T05:00:05Z",
+          "done": 0,
+          "total": 1,
+          "stage": "ocr",
+          "partial": false,
+          "error": { "error_code": "bogus_error_code", "error": "bad" }
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_job_cancelled_empty_reason",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 2,
+        "crc32": "e933f6eb",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "cancelled",
+          "version": 2,
+          "tool": "document_ocr",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:03Z",
+          "completed_at": "2026-12-25T05:00:03Z",
+          "done": 0,
+          "total": 1,
+          "stage": "cancelled",
+          "reason": ""
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_artifact_bad_width_zero",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "artifact",
+        "version": 1,
+        "crc32": "02322a1b",
+        "payload": {
+          "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "bytes": 100,
+          "media_type": "image/jpeg",
+          "refcount": 1,
+          "created_at": "2026-12-25T05:00:00Z",
+          "width_px": 0
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_artifact_grant_bad_lineage",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "artifact_grant",
+        "version": 1,
+        "crc32": "1e6dd9d3",
+        "payload": {
+          "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "bytes": 100,
+          "media_type": "image/jpeg",
+          "retention": "origin",
+          "created_at": "2026-12-25T05:00:00Z",
+          "lineage_parents": ["/etc/passwd"]
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_artifact_tombstone_bad_reason",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "artifact_tombstone",
+        "version": 1,
+        "crc32": "70a701f9",
+        "payload": {
+          "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "deleted_at": "2026-12-25T05:10:00Z",
+          "blob_unlinked": true,
+          "reason": "not_a_real_reason"
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_idempotency_expires_before_created_semantic",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "idempotency",
+        "version": 1,
+        "crc32": "94a62193",
+        "payload": {
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "tool": "document_ocr",
+          "idempotency_key": "k1",
+          "canonical_args_hash": "5555555555555555555555555555555555555555555555555555555555555555",
+          "job_id": "job_20261225abcd1234",
+          "created_at": "2026-12-25T05:10:00Z",
+          "expires_at": "2026-12-25T05:00:00Z"
+        }
+      }
+    },
+    {
+      "name": "state_envelope_artifact_grant_with_preview_binding_valid",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "schema_version": 1,
+        "record_type": "artifact_grant",
+        "version": 1,
+        "crc32": "0ad56f5b",
+        "payload": {
+          "artifact_id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "bytes": 4096,
+          "media_type": "image/png",
+          "retention": "ephemeral_sensitive",
+          "created_at": "2026-12-25T05:00:00Z",
+          "preview_binding_hash": "22a12f7eabb788ad240b03e6050f763e03ed5a9f0ad156bb0794e40f1d097b3b",
+          "preview_binding": {
+            "tool": "document_redact",
+            "preview_artifact_id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "preview_binding_hash": "22a12f7eabb788ad240b03e6050f763e03ed5a9f0ad156bb0794e40f1d097b3b",
+            "source_artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "scope": "affected_pages",
+            "dpi": 300,
+            "re_ocr": true,
+            "targets": [
+              { "kind": "regex", "pattern": "[0-9]{4}-[0-9]{4}" },
+              { "kind": "field", "field_names": ["ssn_box"] }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_artifact_grant_preview_binding_hash_mismatch_semantic",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": true,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "artifact_grant",
+        "version": 1,
+        "crc32": "23659cfc",
+        "payload": {
+          "artifact_id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "bytes": 4096,
+          "media_type": "image/png",
+          "retention": "ephemeral_sensitive",
+          "created_at": "2026-12-25T05:00:00Z",
+          "preview_binding_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+          "preview_binding": {
+            "tool": "document_redact",
+            "preview_artifact_id": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "preview_binding_hash": "22a12f7eabb788ad240b03e6050f763e03ed5a9f0ad156bb0794e40f1d097b3b",
+            "source_artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "scope": "affected_pages",
+            "dpi": 300,
+            "re_ocr": true,
+            "targets": [
+              { "kind": "regex", "pattern": "[0-9]{4}-[0-9]{4}" },
+              { "kind": "field", "field_names": ["ssn_box"] }
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_unknown_discriminator",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "bogus_kind",
+        "version": 1,
+        "crc32": "deadbeef",
+        "payload": {}
+      }
+    },
+    {
+      "name": "neg_state_envelope_mismatched_payload",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "artifact",
+        "version": 1,
+        "crc32": "deadbeef",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "queued"
+        }
+      }
+    },
+    {
+      "name": "job_record_queued_valid",
+      "kind": "schema_only",
+      "schema": "job.schema.json#/$defs/JobRecord",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "queued",
+        "version": 1,
+        "tool": "document_ocr",
+        "principal_hash": "0123456789abcdef0123456789abcdef",
+        "created_at": "2026-12-25T05:00:00Z",
+        "updated_at": "2026-12-25T05:00:00Z",
+        "done": 0,
+        "total": 1,
+        "stage": "queued"
+      }
+    },
+    {
+      "name": "job_record_working_valid",
+      "kind": "schema_only",
+      "schema": "job.schema.json#/$defs/JobRecord",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "working",
+        "version": 2,
+        "tool": "document_ocr",
+        "principal_hash": "0123456789abcdef0123456789abcdef",
+        "created_at": "2026-12-25T05:00:00Z",
+        "updated_at": "2026-12-25T05:00:02Z",
+        "started_at": "2026-12-25T05:00:01Z",
+        "done": 1,
+        "total": 5,
+        "stage": "ocr_pages"
+      }
+    },
+    {
+      "name": "job_record_failed_valid",
+      "kind": "schema_only",
+      "schema": "job.schema.json#/$defs/JobRecord",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "failed",
+        "version": 2,
+        "tool": "document_ocr",
+        "principal_hash": "0123456789abcdef0123456789abcdef",
+        "created_at": "2026-12-25T05:00:00Z",
+        "updated_at": "2026-12-25T05:00:05Z",
+        "completed_at": "2026-12-25T05:00:05Z",
+        "done": 0,
+        "total": 1,
+        "stage": "ocr",
+        "partial": false,
+        "error": {
+          "error_code": "worker_crashed",
+          "error": "Worker exited unexpectedly"
+        }
+      }
+    },
+    {
+      "name": "job_record_cancelled_valid",
+      "kind": "schema_only",
+      "schema": "job.schema.json#/$defs/JobRecord",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "cancelled",
+        "version": 2,
+        "tool": "document_ocr",
+        "principal_hash": "0123456789abcdef0123456789abcdef",
+        "created_at": "2026-12-25T05:00:00Z",
+        "updated_at": "2026-12-25T05:00:03Z",
+        "completed_at": "2026-12-25T05:00:03Z",
+        "done": 0,
+        "total": 1,
+        "stage": "cancelled",
+        "reason": "caller_requested"
+      }
+    },
+    {
+      "name": "neg_job_record_queued_with_result",
+      "kind": "schema_only",
+      "schema": "job.schema.json#/$defs/JobRecord",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "queued",
+        "version": 1,
+        "tool": "document_ocr",
+        "principal_hash": "0123456789abcdef0123456789abcdef",
+        "created_at": "2026-12-25T05:00:00Z",
+        "updated_at": "2026-12-25T05:00:00Z",
+        "done": 0,
+        "total": 1,
+        "stage": "queued",
+        "result": { "bad": true }
+      }
+    },
+    {
+      "name": "neg_job_record_failed_without_error",
+      "kind": "schema_only",
+      "schema": "job.schema.json#/$defs/JobRecord",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "failed",
+        "version": 2,
+        "tool": "document_ocr",
+        "principal_hash": "0123456789abcdef0123456789abcdef",
+        "created_at": "2026-12-25T05:00:00Z",
+        "updated_at": "2026-12-25T05:00:05Z",
+        "completed_at": "2026-12-25T05:00:05Z",
+        "done": 0,
+        "total": 1,
+        "stage": "ocr",
+        "partial": false
+      }
+    },
+    {
+      "name": "neg_job_record_sync_tool_disallowed",
+      "kind": "schema_only",
+      "schema": "job.schema.json#/$defs/JobRecord",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "job_id": "job_20261225abcd1234",
+        "state": "queued",
+        "version": 1,
+        "tool": "document_inspect",
+        "principal_hash": "0123456789abcdef0123456789abcdef",
+        "created_at": "2026-12-25T05:00:00Z",
+        "updated_at": "2026-12-25T05:00:00Z",
+        "done": 0,
+        "total": 1,
+        "stage": "queued"
+      }
+    },
+    {
+      "name": "artifact_grant_valid",
+      "kind": "schema_only",
+      "schema": "artifact.schema.json#/$defs/ArtifactGrantRecord",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "principal_hash": "0123456789abcdef0123456789abcdef",
+        "bytes": 102400,
+        "media_type": "image/jpeg",
+        "retention": "origin",
+        "pinned": false,
+        "created_at": "2026-12-25T05:00:00Z",
+        "label": "receipt_01.jpg"
+      }
+    },
+    {
+      "name": "neg_artifact_grant_host_path_label",
+      "kind": "schema_only",
+      "schema": "artifact.schema.json#/$defs/ArtifactGrantRecord",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "principal_hash": "0123456789abcdef0123456789abcdef",
+        "bytes": 102400,
+        "media_type": "image/jpeg",
+        "retention": "origin",
+        "created_at": "2026-12-25T05:00:00Z",
+        "label": "/home/muse/doc-inbox/receipt_01.jpg"
+      }
+    },
+    {
+      "name": "neg_artifact_grant_dotdot_label",
+      "kind": "schema_only",
+      "schema": "artifact.schema.json#/$defs/ArtifactGrantRecord",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "principal_hash": "0123456789abcdef0123456789abcdef",
+        "bytes": 102400,
+        "media_type": "image/jpeg",
+        "retention": "origin",
+        "created_at": "2026-12-25T05:00:00Z",
+        "label": ".."
+      }
+    },
+    {
+      "name": "artifact_tombstone_valid",
+      "kind": "schema_only",
+      "schema": "artifact.schema.json#/$defs/ArtifactTombstoneRecord",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+        "principal_hash": "0123456789abcdef0123456789abcdef",
+        "deleted_at": "2026-12-25T05:10:00Z",
+        "blob_unlinked": true,
+        "reason": "explicit_delete"
+      }
+    },
+    {
+      "name": "job_manifest_valid",
+      "kind": "schema_only",
+      "schema": "manifest.schema.json#/$defs/JobManifest",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "schema_version": 1,
+        "job_id": "job_20261225abcd1234",
+        "tool": "document_pipeline",
+        "recipe": "receipt_archive",
+        "worker_image_digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+        "executed_on": {
+          "deployment_profile": "vm-doc",
+          "arch": "amd64"
+        },
+        "inputs": [
+          {
+            "artifact_id": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+            "sha256": "1111111111111111111111111111111111111111111111111111111111111111",
+            "bytes": 102400,
+            "media_type": "image/jpeg",
+            "role": "input",
+            "label": "receipt_01.jpg"
+          }
+        ],
+        "outputs": [
+          {
+            "artifact_id": "sha256:2222222222222222222222222222222222222222222222222222222222222222",
+            "sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+            "bytes": 524288,
+            "media_type": "application/pdf",
+            "role": "output",
+            "label": "receipt_archive.pdf"
+          }
+        ],
+        "engines": [
+          {
+            "name": "rapidocr",
+            "version": "2.0.0",
+            "backend": "onnxruntime",
+            "model_name": "PP-OCRv6-small",
+            "model_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          }
+        ],
+        "steps": [
+          {
+            "step_id": "step_1",
+            "name": "scan_process",
+            "status": "completed",
+            "started_at": "2026-12-25T05:00:01Z",
+            "finished_at": "2026-12-25T05:00:04Z",
+            "duration_ms": 3000,
+            "peak_rss_bytes": 314572800,
+            "input_artifact_ids": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+            "output_artifact_ids": ["sha256:2222222222222222222222222222222222222222222222222222222222222222"],
+            "confidence_summary": {
+              "stage": "corners",
+              "calibration_status": "calibrated",
+              "score": 0.97,
+              "components": { "iou_est": 0.97, "disagreement_px": 1.2 }
+            }
+          }
+        ],
+        "review_items": [],
+        "created_at": "2026-12-25T05:00:00Z",
+        "completed_at": "2026-12-25T05:00:12Z",
+        "warnings": []
+      }
+    },
+    {
+      "name": "neg_state_envelope_job_completed_garbage_result_scan_process",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 4,
+        "crc32": "25a78d85",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "version": 4,
+          "tool": "scan_process",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:12Z",
+          "started_at": "2026-12-25T05:00:01Z",
+          "completed_at": "2026-12-25T05:00:12Z",
+          "done": 1,
+          "total": 1,
+          "stage": "done",
+          "partial": false,
+          "needs_review": false,
+          "review_count": 0,
+          "review_items": [],
+          "outputs": [],
+          "result": {
+            "garbage": true
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_job_completed_garbage_result_image_process",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 4,
+        "crc32": "881edb9f",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "version": 4,
+          "tool": "image_process",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:12Z",
+          "started_at": "2026-12-25T05:00:01Z",
+          "completed_at": "2026-12-25T05:00:12Z",
+          "done": 1,
+          "total": 1,
+          "stage": "done",
+          "partial": false,
+          "needs_review": false,
+          "review_count": 0,
+          "review_items": [],
+          "outputs": [],
+          "result": {
+            "garbage": true
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_job_completed_garbage_result_image_stitch",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 4,
+        "crc32": "813a98d9",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "version": 4,
+          "tool": "image_stitch",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:12Z",
+          "started_at": "2026-12-25T05:00:01Z",
+          "completed_at": "2026-12-25T05:00:12Z",
+          "done": 1,
+          "total": 1,
+          "stage": "done",
+          "partial": false,
+          "needs_review": false,
+          "review_count": 0,
+          "review_items": [],
+          "outputs": [],
+          "result": {
+            "garbage": true
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_job_completed_garbage_result_document_ocr",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 4,
+        "crc32": "11b19a54",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "version": 4,
+          "tool": "document_ocr",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:12Z",
+          "started_at": "2026-12-25T05:00:01Z",
+          "completed_at": "2026-12-25T05:00:12Z",
+          "done": 1,
+          "total": 1,
+          "stage": "done",
+          "partial": false,
+          "needs_review": false,
+          "review_count": 0,
+          "review_items": [],
+          "outputs": [],
+          "result": {
+            "garbage": true
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_job_completed_garbage_result_document_transform",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 4,
+        "crc32": "bc5e51a5",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "version": 4,
+          "tool": "document_transform",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:12Z",
+          "started_at": "2026-12-25T05:00:01Z",
+          "completed_at": "2026-12-25T05:00:12Z",
+          "done": 1,
+          "total": 1,
+          "stage": "done",
+          "partial": false,
+          "needs_review": false,
+          "review_count": 0,
+          "review_items": [],
+          "outputs": [],
+          "result": {
+            "garbage": true
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_job_completed_garbage_result_form_fill",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 4,
+        "crc32": "27751d4a",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "version": 4,
+          "tool": "form_fill",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:12Z",
+          "started_at": "2026-12-25T05:00:01Z",
+          "completed_at": "2026-12-25T05:00:12Z",
+          "done": 1,
+          "total": 1,
+          "stage": "done",
+          "partial": false,
+          "needs_review": false,
+          "review_count": 0,
+          "review_items": [],
+          "outputs": [],
+          "result": {
+            "garbage": true
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_job_completed_garbage_result_document_redact",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 4,
+        "crc32": "7c78af2f",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "version": 4,
+          "tool": "document_redact",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:12Z",
+          "started_at": "2026-12-25T05:00:01Z",
+          "completed_at": "2026-12-25T05:00:12Z",
+          "done": 1,
+          "total": 1,
+          "stage": "done",
+          "partial": false,
+          "needs_review": false,
+          "review_count": 0,
+          "review_items": [],
+          "outputs": [],
+          "result": {
+            "garbage": true
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_job_completed_garbage_result_document_sanitize",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 4,
+        "crc32": "aecc4f3b",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "version": 4,
+          "tool": "document_sanitize",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:12Z",
+          "started_at": "2026-12-25T05:00:01Z",
+          "completed_at": "2026-12-25T05:00:12Z",
+          "done": 1,
+          "total": 1,
+          "stage": "done",
+          "partial": false,
+          "needs_review": false,
+          "review_count": 0,
+          "review_items": [],
+          "outputs": [],
+          "result": {
+            "garbage": true
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_job_completed_garbage_result_document_pipeline",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 4,
+        "crc32": "bf8e2ab2",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "version": 4,
+          "tool": "document_pipeline",
+          "recipe": "receipt_archive",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:12Z",
+          "started_at": "2026-12-25T05:00:01Z",
+          "completed_at": "2026-12-25T05:00:12Z",
+          "done": 1,
+          "total": 1,
+          "stage": "done",
+          "partial": false,
+          "needs_review": false,
+          "review_count": 0,
+          "review_items": [],
+          "outputs": [],
+          "result": {
+            "garbage": true
+          }
+        }
+      }
+    },
+    {
+      "name": "neg_state_envelope_job_completed_garbage_result_corpus_ingest",
+      "kind": "state_envelope",
+      "schema": "envelope.schema.json#/$defs/StateRecordEnvelope",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "schema_version": 1,
+        "record_type": "job",
+        "version": 4,
+        "crc32": "0ff25959",
+        "payload": {
+          "job_id": "job_20261225abcd1234",
+          "state": "completed",
+          "version": 4,
+          "tool": "corpus_ingest",
+          "principal_hash": "0123456789abcdef0123456789abcdef",
+          "created_at": "2026-12-25T05:00:00Z",
+          "updated_at": "2026-12-25T05:00:12Z",
+          "started_at": "2026-12-25T05:00:01Z",
+          "completed_at": "2026-12-25T05:00:12Z",
+          "done": 1,
+          "total": 1,
+          "stage": "done",
+          "partial": false,
+          "needs_review": false,
+          "review_count": 0,
+          "review_items": [],
+          "outputs": [],
+          "result": {
+            "garbage": true
+          }
+        }
+      }
+    }
+  ]
+}

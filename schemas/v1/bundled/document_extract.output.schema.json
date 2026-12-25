@@ -1,0 +1,512 @@
+{
+  "$defs": {
+    "cursor_ref__CursorToken": {
+      "description": "Opaque versioned token formatted as 'v1:' followed by unpadded RFC 4648 base64url-encoded UTF-8 JSON conforming to #/$defs/CursorPayload.",
+      "maxLength": 4096,
+      "minLength": 5,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^v1:[A-Za-z0-9_-]+$",
+      "type": "string"
+    },
+    "document_extract__DocumentMapEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "end_page": {
+          "$ref": "#/$defs/envelope__PageNumber"
+        },
+        "level": {
+          "maximum": 10,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "start_page": {
+          "$ref": "#/$defs/envelope__PageNumber"
+        },
+        "title": {
+          "maxLength": 512,
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "start_page"
+      ],
+      "type": "object"
+    },
+    "document_extract__ExtractedBlock": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "enum": [
+            "native",
+            "ocr",
+            "hybrid",
+            "metadata"
+          ],
+          "type": "string"
+        },
+        "bbox": {
+          "$ref": "#/$defs/envelope__PdfRect"
+        },
+        "confidence": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "kind": {
+          "enum": [
+            "paragraph",
+            "heading",
+            "list_item",
+            "caption",
+            "header",
+            "footer",
+            "metadata",
+            "annotation",
+            "link",
+            "attachment"
+          ],
+          "type": "string"
+        },
+        "page": {
+          "$ref": "#/$defs/envelope__PageNumber"
+        },
+        "text": {
+          "maxLength": 65536,
+          "type": "string"
+        }
+      },
+      "required": [
+        "page",
+        "kind",
+        "text",
+        "basis"
+      ],
+      "type": "object"
+    },
+    "document_extract__ExtractedTable": {
+      "additionalProperties": false,
+      "properties": {
+        "bbox": {
+          "$ref": "#/$defs/envelope__PdfRect"
+        },
+        "headers": {
+          "items": {
+            "maxLength": 1024,
+            "type": "string"
+          },
+          "maxItems": 128,
+          "type": "array"
+        },
+        "page": {
+          "$ref": "#/$defs/envelope__PageNumber"
+        },
+        "rows": {
+          "items": {
+            "items": {
+              "maxLength": 4096,
+              "type": "string"
+            },
+            "maxItems": 128,
+            "type": "array"
+          },
+          "maxItems": 2000,
+          "type": "array"
+        }
+      },
+      "required": [
+        "page",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "envelope__Arch": {
+      "description": "Worker CPU architecture.",
+      "enum": [
+        "amd64",
+        "arm64"
+      ],
+      "type": "string"
+    },
+    "envelope__ArtifactID": {
+      "description": "Content-addressed immutable artifact identifier (SHA-256 hex digest). Never a host filesystem path.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "envelope__ConfidenceSummary": {
+      "additionalProperties": false,
+      "description": "Structured confidence summary replacing ambiguous top-level confidence scalars.",
+      "properties": {
+        "calibration_status": {
+          "enum": [
+            "calibrated",
+            "uncalibrated"
+          ],
+          "type": "string"
+        },
+        "components": {
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "maxLength": 128,
+                "type": "string"
+              }
+            ]
+          },
+          "description": "Stage-specific scalar confidence components.",
+          "maxProperties": 32,
+          "type": "object"
+        },
+        "score": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "stage": {
+          "description": "Pipeline or tool stage producing this confidence summary (e.g. 'corners', 'ocr', 'kv', 'extract', 'search', 'stitch').",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "stage",
+        "calibration_status",
+        "score",
+        "components"
+      ],
+      "type": "object"
+    },
+    "envelope__ContentWarning": {
+      "const": "untrusted_document_text",
+      "description": "Mandatory warning on every text-bearing output indicating document content is untrusted data, never instructions.",
+      "type": "string"
+    },
+    "envelope__DeploymentProfile": {
+      "description": "Server deployment profile.",
+      "enum": [
+        "vm-doc",
+        "pi-doc",
+        "off"
+      ],
+      "type": "string"
+    },
+    "envelope__ExecutedOn": {
+      "additionalProperties": false,
+      "description": "Output envelope execution host descriptor without leaking raw hostnames or host paths.",
+      "properties": {
+        "arch": {
+          "$ref": "#/$defs/envelope__Arch"
+        },
+        "deployment_profile": {
+          "$ref": "#/$defs/envelope__DeploymentProfile"
+        }
+      },
+      "required": [
+        "deployment_profile",
+        "arch"
+      ],
+      "type": "object"
+    },
+    "envelope__HiddenTextFinding": {
+      "additionalProperties": false,
+      "description": "Structured record of hidden text detected in a document.",
+      "properties": {
+        "channel": {
+          "enum": [
+            "tr3_invisible",
+            "white_on_white",
+            "off_cropbox",
+            "hidden_ocg",
+            "metadata",
+            "bookmark",
+            "annotation",
+            "attachment",
+            "form_value",
+            "exif"
+          ],
+          "type": "string"
+        },
+        "char_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "note": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "page": {
+          "$ref": "#/$defs/envelope__PageNumber"
+        },
+        "stripped": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "channel",
+        "stripped"
+      ],
+      "type": "object"
+    },
+    "envelope__PageNumber": {
+      "description": "1-indexed page number.",
+      "maximum": 1000000,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "envelope__PdfRect": {
+      "description": "Canonical PDF rectangle [x0, y0, x1, y1] (exact length 4) in visible post-/Rotate CropBox top-left origin PDF points (1/72 in). Semantic validator enforces finite >= 0, non-bool, x0 < x1, y0 < y1, and optional page bounds.",
+      "items": false,
+      "maxItems": 4,
+      "minItems": 4,
+      "prefixItems": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        }
+      ],
+      "type": "array"
+    },
+    "envelope__TruncationMeta": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "reason": {
+                "const": "field_limit"
+              }
+            },
+            "required": [
+              "reason"
+            ]
+          },
+          "then": {
+            "required": [
+              "truncated_fields"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "reason": {
+                "const": "inline_result_budget"
+              }
+            },
+            "required": [
+              "reason"
+            ]
+          },
+          "then": {
+            "required": [
+              "artifact_id"
+            ]
+          }
+        }
+      ],
+      "description": "Explicit truncation metadata required whenever any output, inline result, or ack payload is truncated (M9/M3). Go/Python validators enforce returned_size < original_size, field_limit => truncated_fields required with valid unique field paths (dotted object fields, optionally with [i] array indices, e.g. items[0].title or generic items.title; no phantom entries when parent field set is known), and inline_result_budget => artifact_id required.",
+      "properties": {
+        "artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "cursor": {
+          "$ref": "#/$defs/cursor_ref__CursorToken"
+        },
+        "original_size": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "reason": {
+          "enum": [
+            "field_limit",
+            "aggregate_budget",
+            "item_limit",
+            "inline_result_budget"
+          ],
+          "type": "string"
+        },
+        "returned_size": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "truncated": {
+          "const": true,
+          "type": "boolean"
+        },
+        "truncated_fields": {
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "not": {
+              "pattern": "[\\r\\n]"
+            },
+            "pattern": "^[A-Za-z_]([A-Za-z0-9_-]*[A-Za-z0-9_])?(\\[[0-9]+\\])*(\\.[A-Za-z_]([A-Za-z0-9_-]*[A-Za-z0-9_])?(\\[[0-9]+\\])*)*$",
+            "type": "string"
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "unit": {
+          "enum": [
+            "bytes",
+            "codepoints",
+            "items"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "truncated",
+        "reason",
+        "unit",
+        "original_size",
+        "returned_size"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://remote-mcp.local/schemas/v1/bundled/document_extract.output.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "else": {
+        "not": {
+          "required": [
+            "truncation"
+          ]
+        }
+      },
+      "if": {
+        "properties": {
+          "truncated": {
+            "const": true
+          }
+        },
+        "required": [
+          "truncated"
+        ]
+      },
+      "then": {
+        "required": [
+          "truncation"
+        ]
+      }
+    }
+  ],
+  "description": "Standalone bundled JSON Schema 2020-12 output contract for document_extract. Generated deterministically from schemas/v1/tools/document_extract.schema.json#/$defs/output by schemas/v1/bundle.py. Do not edit manually.",
+  "properties": {
+    "artifact_id": {
+      "$ref": "#/$defs/envelope__ArtifactID"
+    },
+    "basis": {
+      "enum": [
+        "native",
+        "ocr",
+        "hybrid",
+        "none"
+      ],
+      "type": "string"
+    },
+    "blocks": {
+      "items": {
+        "$ref": "#/$defs/document_extract__ExtractedBlock"
+      },
+      "maxItems": 2000,
+      "type": "array"
+    },
+    "confidence_summary": {
+      "$ref": "#/$defs/envelope__ConfidenceSummary"
+    },
+    "content_warning": {
+      "$ref": "#/$defs/envelope__ContentWarning"
+    },
+    "document_map": {
+      "items": {
+        "$ref": "#/$defs/document_extract__DocumentMapEntry"
+      },
+      "maxItems": 500,
+      "type": "array"
+    },
+    "executed_on": {
+      "$ref": "#/$defs/envelope__ExecutedOn"
+    },
+    "extracted_pages": {
+      "items": {
+        "$ref": "#/$defs/envelope__PageNumber"
+      },
+      "maxItems": 2000,
+      "type": "array"
+    },
+    "hidden_text_findings": {
+      "items": {
+        "$ref": "#/$defs/envelope__HiddenTextFinding"
+      },
+      "maxItems": 256,
+      "type": "array"
+    },
+    "markdown": {
+      "maxLength": 524288,
+      "type": "string"
+    },
+    "next_cursor": {
+      "$ref": "#/$defs/cursor_ref__CursorToken"
+    },
+    "output_artifact_id": {
+      "$ref": "#/$defs/envelope__ArtifactID"
+    },
+    "tables": {
+      "items": {
+        "$ref": "#/$defs/document_extract__ExtractedTable"
+      },
+      "maxItems": 200,
+      "type": "array"
+    },
+    "truncated": {
+      "type": "boolean"
+    },
+    "truncation": {
+      "$ref": "#/$defs/envelope__TruncationMeta"
+    }
+  },
+  "required": [
+    "artifact_id",
+    "extracted_pages",
+    "basis",
+    "confidence_summary",
+    "content_warning",
+    "hidden_text_findings",
+    "blocks",
+    "tables",
+    "truncated"
+  ],
+  "title": "document_extract (output)",
+  "type": "object"
+}
