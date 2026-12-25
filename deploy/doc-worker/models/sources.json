@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "notes": "Hash-to-file binding for U2.1a: every filename here must appear in MANIFEST.sha256 with the sha256 fetch_models.py verifies before the file may be used. URLs are copied from the pinned_urls of the named ledger entry in deploy/doc-worker/ledger.json (U2.0a pins); tests enforce that binding. kind=model installs into the read-only models mount; kind=wheel/deb are verified bundle artifacts (wheel installed via uv.lock hash, debs installed in-image after sha256 check); kind=host-only (veraPDF) must never enter the worker image or models mount.",
+  "artifacts": [
+    {"filename": "lcnet100_h_e_bifpn_256_fp32.onnx", "ledger_id": "docaligner-lcnet100", "kind": "model", "arch": "any", "drive_file_id": "1IlbLPkCv-TdaBLOPh_4J97P1_KHYYJ7a"},
+    {"filename": "fastvit_t8_h_e_bifpn_256_fp32.onnx", "ledger_id": "docaligner-fastvit-t8", "kind": "model", "arch": "any", "drive_file_id": "1W88oOkHjMza6xXbDxrG8k_C-Tf2aYKJ4"},
+    {"filename": "PP-OCRv6_det_small.onnx", "ledger_id": "rapidocr-ppocrv6-small", "kind": "model", "arch": "any", "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/det/PP-OCRv6_det_small.onnx"},
+    {"filename": "PP-OCRv6_rec_small.onnx", "ledger_id": "rapidocr-ppocrv6-small", "kind": "model", "arch": "any", "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv6/rec/PP-OCRv6_rec_small.onnx"},
+    {"filename": "ch_ppocr_mobile_v2.0_cls_mobile.onnx", "ledger_id": "rapidocr-ppocrv4-cls", "kind": "model", "arch": "any", "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/onnx/PP-OCRv4/cls/ch_ppocr_mobile_v2.0_cls_mobile.onnx"},
+    {"filename": "rapidocr-3.10.1-py3-none-any.whl", "ledger_id": "rapidocr", "kind": "wheel", "arch": "any", "url": "https://files.pythonhosted.org/packages/95/6b/9867b4316ef83931a631470c9a79145a4f1206866085363b012b7bf58c75/rapidocr-3.10.1-py3-none-any.whl"},
+    {"filename": "tesseract-ocr_5.3.0-2_amd64.deb", "ledger_id": "tesseract", "kind": "deb", "arch": "amd64", "url": "https://deb.debian.org/debian/pool/main/t/tesseract/tesseract-ocr_5.3.0-2_amd64.deb"},
+    {"filename": "tesseract-ocr_5.3.0-2_arm64.deb", "ledger_id": "tesseract", "kind": "deb", "arch": "arm64", "url": "https://deb.debian.org/debian/pool/main/t/tesseract/tesseract-ocr_5.3.0-2_arm64.deb"},
+    {"filename": "libtesseract5_5.3.0-2_amd64.deb", "ledger_id": "tesseract", "kind": "deb", "arch": "amd64", "url": "https://deb.debian.org/debian/pool/main/t/tesseract/libtesseract5_5.3.0-2_amd64.deb"},
+    {"filename": "libtesseract5_5.3.0-2_arm64.deb", "ledger_id": "tesseract", "kind": "deb", "arch": "arm64", "url": "https://deb.debian.org/debian/pool/main/t/tesseract/libtesseract5_5.3.0-2_arm64.deb"},
+    {"filename": "tesseract-ocr-eng_4.1.0-2_all.deb", "ledger_id": "tesseract-traineddata", "kind": "deb", "arch": "all", "url": "https://deb.debian.org/debian/pool/main/t/tesseract-lang/tesseract-ocr-eng_4.1.0-2_all.deb"},
+    {"filename": "tesseract-ocr-jpn_4.1.0-2_all.deb", "ledger_id": "tesseract-traineddata", "kind": "deb", "arch": "all", "url": "https://deb.debian.org/debian/pool/main/t/tesseract-lang/tesseract-ocr-jpn_4.1.0-2_all.deb"},
+    {"filename": "tesseract-ocr-jpn-vert_4.1.0-2_all.deb", "ledger_id": "tesseract-traineddata", "kind": "deb", "arch": "all", "url": "https://deb.debian.org/debian/pool/main/t/tesseract-lang/tesseract-ocr-jpn-vert_4.1.0-2_all.deb"},
+    {"filename": "tesseract-ocr-chi-sim_4.1.0-2_all.deb", "ledger_id": "tesseract-traineddata", "kind": "deb", "arch": "all", "url": "https://deb.debian.org/debian/pool/main/t/tesseract-lang/tesseract-ocr-chi-sim_4.1.0-2_all.deb"},
+    {"filename": "tesseract-ocr-chi-tra_4.1.0-2_all.deb", "ledger_id": "tesseract-traineddata", "kind": "deb", "arch": "all", "url": "https://deb.debian.org/debian/pool/main/t/tesseract-lang/tesseract-ocr-chi-tra_4.1.0-2_all.deb"},
+    {"filename": "verapdf-greenfield-1.30.4-installer.zip", "ledger_id": "verapdf", "kind": "host-only", "arch": "any", "url": "https://software.verapdf.org/releases/1.30/verapdf-greenfield-1.30.4-installer.zip"},
+    {"filename": "veraPDF-validation-profiles-8be0c882c7915978482eb4beb0b49c113a30d6d6.tar.gz", "ledger_id": "verapdf-profiles", "kind": "host-only", "arch": "any", "url": "https://github.com/veraPDF/veraPDF-validation-profiles/archive/8be0c882c7915978482eb4beb0b49c113a30d6d6.tar.gz"}
+  ]
+}
