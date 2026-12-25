@@ -1,2 +1,7 @@
 # Machine-readable validation evidence.
 docs/validation/*.json linguist-generated
+benchmarks/fixtures/samples/*.png binary
+benchmarks/fixtures/samples/*.pdf binary
+benchmarks/fixtures/samples/*.zip binary
+benchmarks/fixtures/manifest.json linguist-generated
+benchmarks/uv.lock linguist-generated

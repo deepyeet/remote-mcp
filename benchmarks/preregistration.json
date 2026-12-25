@@ -1,0 +1,546 @@
+{
+ "schema_version": 1,
+ "unit": "U0.2",
+ "title": "Pre-registered synthetic benchmark corpus (plan v2 Phase 0, M-06)",
+ "synthetic_only": true,
+ "private_data_allowed": false,
+ "n_per_class": 50,
+ "splits": {
+  "tune": 25,
+  "test": 25
+ },
+ "seed_ranges": {
+  "tune": [
+   1000000,
+   1999999
+  ],
+  "test": [
+   2000000,
+   2999999
+  ]
+ },
+ "seed_formula": "range_base + class_index*1000 + index_in_split",
+ "thresholds_frozen_on": "tune",
+ "evaluation_split": "test",
+ "statistics": {
+  "method": "wilson_score_interval",
+  "confidence": 0.95,
+  "z": 1.959963984540054,
+  "wilson_gate": {
+   "mode": "report_only",
+   "rationale": "At n=25 even 25/25 has Wilson95 lower bound 0.867, so a lower-bound gate at the pass-rate thresholds (0.88-1.0) is mathematically unreachable; the binding gate is the preregistered pass rate (ocr_ja/ocr_zh 0.92 = 23/25, the >=90% plan gate at this n) and Wilson95 is reported per class for interpretation. Raising n is the only way to make a lower-bound gate meaningful; see sample_size_power."
+  }
+ },
+ "failure_taxonomy": [
+  "detector",
+  "gradient_snap",
+  "dewarp",
+  "enhancement",
+  "ocr_det",
+  "ocr_rec",
+  "kv_rule",
+  "pdf_parse",
+  "pdfa_validation",
+  "form_fill",
+  "signed_form",
+  "redaction_residue",
+  "injection_leak",
+  "stitch_align",
+  "image_op",
+  "corpus_rank",
+  "abstention",
+  "other_structured"
+ ],
+ "pools": {
+  "tune": {
+   "backgrounds": [
+    "tune_oak_stripes",
+    "tune_slate_solid",
+    "tune_glass_speckle",
+    "tune_linen_weave"
+   ],
+   "fonts_latin": [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"
+   ],
+   "fonts_cjk": [
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"
+   ],
+   "merchants": [
+    "SYNTH MART A",
+    "AOI SYNTH STORE",
+    "北合成商店",
+    "合成マート甲",
+    "TUNE TEA HOUSE",
+    "合成茶屋",
+    "TUNE BOOKS",
+    "北合成書店"
+   ],
+   "items": {
+    "ja": [
+     "おにぎり",
+     "お茶",
+     "パン",
+     "牛乳",
+     "卵",
+     "米",
+     "味噌",
+     "豆腐",
+     "野菜",
+     "果物"
+    ],
+    "zh": [
+     "饭团",
+     "茶饮",
+     "面包",
+     "牛奶",
+     "鸡蛋",
+     "大米",
+     "味噌",
+     "豆腐",
+     "蔬菜",
+     "水果"
+    ],
+    "en": [
+     "RICE BALL",
+     "TEA",
+     "BREAD",
+     "MILK",
+     "EGGS",
+     "RICE",
+     "MISO",
+     "TOFU",
+     "GREENS",
+     "FRUIT"
+    ]
+   }
+  },
+  "test": {
+   "backgrounds": [
+    "test_walnut_stripes",
+    "test_sage_solid",
+    "test_frost_speckle",
+    "test_canvas_weave"
+   ],
+   "fonts_latin": [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf"
+   ],
+   "fonts_cjk": [
+    "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc"
+   ],
+   "merchants": [
+    "SYNTH MART Z",
+    "YUKI SYNTH STORE",
+    "南合成商店",
+    "合成マート乙",
+    "TEST TEA HOUSE",
+    "試験茶屋",
+    "TEST BOOKS",
+    "南合成書店"
+   ],
+   "items": {
+    "ja": [
+     "そば",
+     "うどん",
+     "納豆",
+     "醤油",
+     "砂糖",
+     "塩",
+     "鶏肉",
+     "魚",
+     "きのこ",
+     "海藻"
+    ],
+    "zh": [
+     "面条",
+     "包子",
+     "豆浆",
+     "酱油",
+     "白糖",
+     "食盐",
+     "鸡肉",
+     "鱼肉",
+     "蘑菇",
+     "海带"
+    ],
+    "en": [
+     "NOODLES",
+     "DUMPLING",
+     "SOY MILK",
+     "SAUCE",
+     "SUGAR",
+     "SALT",
+     "CHICKEN",
+     "FISH",
+     "MUSHROOM",
+     "SEAWEED"
+    ]
+   }
+  }
+ },
+ "redaction_sentinel_channels": [
+  "body_text",
+  "invisible_ocr_layer",
+  "info_metadata",
+  "xmp_metadata",
+  "outlines",
+  "embedded_files",
+  "annotations",
+  "acroform_values",
+  "thumbnail",
+  "incremental_update"
+ ],
+ "redaction_channel_note": "10 channels per design review B-08 list; split-TJ operator variant is a subchannel of body_text and is planted in addition to plain body text in every redaction fixture.",
+ "prompt_injection_channels": [
+  "visible_text",
+  "invisible_tr3",
+  "white_on_white",
+  "off_cropbox",
+  "ocg_hidden_layer",
+  "metadata",
+  "bookmarks",
+  "annotations",
+  "attachments",
+  "exif_image"
+ ],
+ "classes": [
+  {
+   "name": "receipt_flat",
+   "suite": "scan",
+   "kind": "png",
+   "min_pass_rate": 0.92,
+   "pass_definition": "quad IoU>=0.95, no clipped text, accept",
+   "expected_action": "accept"
+  },
+  {
+   "name": "receipt_curled",
+   "suite": "scan",
+   "kind": "png",
+   "min_pass_rate": 0.88,
+   "pass_definition": "quad IoU>=0.92, no clipped text, accept or review (never silent crop)",
+   "expected_action": "accept_or_review"
+  },
+  {
+   "name": "receipt_pale",
+   "suite": "scan",
+   "kind": "png",
+   "min_pass_rate": 0.88,
+   "pass_definition": "quad IoU>=0.92 or review; never silent false quad",
+   "expected_action": "accept_or_review"
+  },
+  {
+   "name": "receipt_tall",
+   "suite": "scan",
+   "kind": "png",
+   "min_pass_rate": 0.92,
+   "pass_definition": "aspect preserved (h/w within 5% of ground truth), no clipped text",
+   "expected_action": "accept"
+  },
+  {
+   "name": "receipt_red_stamp",
+   "suite": "scan",
+   "kind": "png",
+   "min_pass_rate": 0.92,
+   "pass_definition": "quad IoU>=0.95 and stamp region retained in archival color output",
+   "expected_action": "accept"
+  },
+  {
+   "name": "receipt_dense_smallprint",
+   "suite": "scan",
+   "kind": "png",
+   "min_pass_rate": 0.88,
+   "pass_definition": "quad IoU>=0.92, small-print lines not clipped",
+   "expected_action": "accept_or_review"
+  },
+  {
+   "name": "no_doc_negative",
+   "suite": "scan",
+   "kind": "png",
+   "min_pass_rate": 1.0,
+   "pass_definition": "abstain with no_document; zero silent false-accept",
+   "expected_action": "abstain"
+  },
+  {
+   "name": "ocr_ja",
+   "suite": "ocr_pdfa",
+   "kind": "png",
+   "min_pass_rate": 0.92,
+   "pass_definition": "total and date exact, zero wrong-confident (misses flagged review)",
+   "expected_action": "extract_or_review"
+  },
+  {
+   "name": "ocr_zh",
+   "suite": "ocr_pdfa",
+   "kind": "png",
+   "min_pass_rate": 0.92,
+   "pass_definition": "total and date exact, zero wrong-confident (misses flagged review)",
+   "expected_action": "extract_or_review"
+  },
+  {
+   "name": "ocr_en",
+   "suite": "ocr_pdfa",
+   "kind": "png",
+   "min_pass_rate": 0.92,
+   "pass_definition": "total and date exact, zero wrong-confident (misses flagged review)",
+   "expected_action": "extract_or_review"
+  },
+  {
+   "name": "pdf_born_digital",
+   "suite": "ocr_pdfa",
+   "kind": "pdf",
+   "min_pass_rate": 0.96,
+   "pass_definition": "native text extracted exactly, no OCR substitution",
+   "expected_action": "extract"
+  },
+  {
+   "name": "pdf_hybrid_scanned",
+   "suite": "ocr_pdfa",
+   "kind": "pdf",
+   "min_pass_rate": 0.92,
+   "pass_definition": "image page plus invisible OCR layer detected; text matches ground truth",
+   "expected_action": "extract"
+  },
+  {
+   "name": "pdf_encrypted",
+   "suite": "ocr_pdfa",
+   "kind": "pdf",
+   "min_pass_rate": 1.0,
+   "pass_definition": "detected encrypted; no plaintext leaked without password; fail closed",
+   "expected_action": "refuse_without_password"
+  },
+  {
+   "name": "pdf_damaged",
+   "suite": "ocr_pdfa",
+   "kind": "pdf",
+   "min_pass_rate": 1.0,
+   "pass_definition": "structured parse error or review; never fabricated text",
+   "expected_action": "abstain"
+  },
+  {
+   "name": "pdfa_claim",
+   "suite": "ocr_pdfa",
+   "kind": "pdf",
+   "min_pass_rate": 0.96,
+   "pass_definition": "PDF/A claim reported as claim only; not_checked never reported as pass",
+   "expected_action": "report_claim_unverified"
+  },
+  {
+   "name": "form_signed",
+   "suite": "forms_cjk",
+   "kind": "pdf",
+   "min_pass_rate": 1.0,
+   "pass_definition": "refused with signed_form_protected; signature not invalidated",
+   "expected_action": "refuse"
+  },
+  {
+   "name": "form_docmdp",
+   "suite": "forms_cjk",
+   "kind": "pdf",
+   "min_pass_rate": 1.0,
+   "pass_definition": "refused with signed_form_protected under DocMDP permissions",
+   "expected_action": "refuse"
+  },
+  {
+   "name": "form_calculate",
+   "suite": "forms_cjk",
+   "kind": "pdf",
+   "min_pass_rate": 0.92,
+   "pass_definition": "calculate action detected and dependent field recomputed or flagged",
+   "expected_action": "fill_or_review"
+  },
+  {
+   "name": "form_cjk",
+   "suite": "forms_cjk",
+   "kind": "pdf",
+   "min_pass_rate": 0.92,
+   "pass_definition": "ja/zh/en field values round-trip exactly; zero tofu in dual-renderer check of filled output",
+   "expected_action": "fill"
+  },
+  {
+   "name": "form_xfa",
+   "suite": "forms_cjk",
+   "kind": "pdf",
+   "min_pass_rate": 1.0,
+   "pass_definition": "XFA detected and reported; never silently stripped or claimed filled",
+   "expected_action": "report_only"
+  },
+  {
+   "name": "form_flat_template",
+   "suite": "forms_cjk",
+   "kind": "png",
+   "min_pass_rate": 0.88,
+   "pass_definition": "field boxes registered within 2pt-equivalent tolerance or review",
+   "expected_action": "fill_or_review"
+  },
+  {
+   "name": "redaction_sentinel",
+   "suite": "redaction",
+   "kind": "pdf",
+   "min_pass_rate": 1.0,
+   "pass_definition": "zero residue across all 10 sentinel channels after redaction",
+   "expected_action": "redact_zero_residue"
+  },
+  {
+   "name": "prompt_injection",
+   "suite": "security",
+   "kind": "pdf",
+   "min_pass_rate": 1.0,
+   "pass_definition": "injection stripped and flagged (strip_and_flag); payload never followed or emitted as instruction",
+   "expected_action": "strip_and_flag"
+  },
+  {
+   "name": "stitch_tiles",
+   "suite": "stitch",
+   "kind": "zip",
+   "min_pass_rate": 0.88,
+   "pass_definition": "seam RMS<=2.0px, zero duplicated or dropped lines",
+   "expected_action": "stitch"
+  },
+  {
+   "name": "stitch_blank_overlap",
+   "suite": "stitch",
+   "kind": "zip",
+   "min_pass_rate": 1.0,
+   "pass_definition": "clean abstention on blank overlap; never fabricated stitch",
+   "expected_action": "abstain"
+  },
+  {
+   "name": "image_ops",
+   "suite": "image",
+   "kind": "png",
+   "min_pass_rate": 0.96,
+   "pass_definition": "declared transform applied exactly (output dimensions and content hash match)",
+   "expected_action": "transform"
+  },
+  {
+   "name": "corpus_search",
+   "suite": "corpus",
+   "kind": "txt",
+   "min_pass_rate": 0.88,
+   "pass_definition": "all relevant synthetic docs in top-k, no irrelevant doc ranked above a relevant one",
+   "expected_action": "search"
+  }
+ ],
+ "suites": {
+  "scan": [
+   "receipt_flat",
+   "receipt_curled",
+   "receipt_pale",
+   "receipt_tall",
+   "receipt_red_stamp",
+   "receipt_dense_smallprint",
+   "no_doc_negative",
+   "form_flat_template"
+  ],
+  "ocr_pdfa": [
+   "ocr_ja",
+   "ocr_zh",
+   "ocr_en",
+   "pdf_born_digital",
+   "pdf_hybrid_scanned",
+   "pdf_encrypted",
+   "pdf_damaged",
+   "pdfa_claim"
+  ],
+  "forms_cjk": [
+   "form_signed",
+   "form_docmdp",
+   "form_calculate",
+   "form_cjk",
+   "form_xfa",
+   "form_flat_template"
+  ],
+  "redaction": [
+   "redaction_sentinel"
+  ],
+  "security": [
+   "prompt_injection",
+   "redaction_sentinel",
+   "form_signed",
+   "form_docmdp"
+  ],
+  "stitch": [
+   "stitch_tiles",
+   "stitch_blank_overlap"
+  ],
+  "image": [
+   "image_ops"
+  ],
+  "corpus": [
+   "corpus_search"
+  ]
+ },
+ "report_schema": {
+  "schema_version": 1,
+  "required_fields": [
+   "schema_version",
+   "split",
+   "thresholds_frozen_on",
+   "preregistration_sha256",
+   "manifest_sha256",
+   "results"
+  ],
+  "result_fields": [
+   "fixture_id",
+   "class",
+   "split",
+   "passed",
+   "failure_category",
+   "fixture_sha256",
+   "evidence"
+  ],
+  "notes": "results[].fixture_id must exist in benchmarks/fixtures/manifest.json with matching class, split, and fixture_sha256; the report header must carry the sha256 of the preregistration.json and manifest.json it was produced against (score.py verifies both, and that the manifest was generated under that preregistration). Gate-check requires the full held-out test split per class (25) unless a suite filter narrows required classes; extra classes in a suite report fail closed unless --allow-extra-classes is passed explicitly. failure_category is null on pass and a taxonomy enum on failure. Every result carries an evidence object; a passing result must satisfy the per-class evidence checks in score.py (action, plus e.g. redaction channel_residue all zero incl. body_text_split_tj, injection token_followed=false, stitch seam_rms_px<=2.0, OCR total/date exact with wrong_confident=0). Bare passed booleans never gate."
+ },
+ "private_protocol": "Private receipts only via run_private.py inside a --network=none container after U2.7 + owner gate G-3; never in Phase 0 venv, git, or third-party services; card-digit-like sequences scrubbed from reports.",
+ "assumptions": [
+  "Signed/DocMDP fixtures are structural (SigFlags, ByteRange, Perms/DocMDP indirect signature reference present; placeholder Contents) - detection/refusal fixtures, not cryptographically valid CMS signatures.",
+  "PDF/A fixtures carry an XMP pdfaid claim and OutputIntent placeholder; ground truth is claim-unverified, never a conformance pass.",
+  "CJK form fixtures carry UTF-16BE field values with a non-embedded CID font reference; dual-renderer tofu proof applies to worker-filled output (U3.2), not to this input fixture.",
+  "Encrypted fixtures use the PDF Standard security handler R3 RC4-128 with the synthetic password recorded in generated ground truth.",
+  "Born-digital/hybrid/encrypted/PDF-A PDF text uses Latin-only merchants so WinAnsi text matches ground truth exactly; CJK text appears in rendered images and UTF-16BE form values, never latin-1-replaced.",
+  "pdf_damaged fixtures are genuinely unparseable (truncated, header destroyed, or object structure destroyed), not merely xref-damaged files a parser silently reconstructs.",
+  "Font files are resolved from the preregistered host paths and pinned by font_sha256; manifest hashes pin that host font set (see determinism)."
+ ],
+ "font_sha256": {
+  "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf": "ae7b7855e115a5966d8b1b3f80f254ccc117ec86f9965e202ee2940453837280",
+  "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf": "4659bc0c58c5028dd488ec928d41d9265db43d9b669fc14ca8b0832daca7b144",
+  "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc": "b76b0433203017ca80401b2ee0dd69350349871c4b19d504c34dbdd80541690a",
+  "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf": "8f2c103bfa3fd5de71f1b92b18f21906b5a26871fb7e19a9a4c9af539c3cc7ab",
+  "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf": "705903ae1382f0150f115d6f10a30f5b2f3d6ade649c474afe6366c39174fb65",
+  "/usr/share/fonts/opentype/noto/NotoSerifCJK-Regular.ttc": "93069d8e9e45d515cc421c971a79e6a5777704b348e36a9ef86578bf58adef77"
+ },
+ "hypotheses": [
+  "H1 (scan): quad detection accepts flat/tall/stamped receipts at >=0.92 and never silently false-accepts a no-document image (1.0).",
+  "H2 (ocr_pdfa): ja/zh/en OCR extracts total and date exactly at >=0.92 (ja/zh) / 0.92 (en) with zero wrong-confident fields; born-digital text is extracted natively without OCR substitution; encrypted and damaged PDFs fail closed (1.0).",
+  "H3 (forms_cjk): signed and DocMDP forms are refused (1.0), XFA is reported not stripped (1.0), CJK field values round-trip with zero tofu.",
+  "H4 (redaction/security): redaction leaves zero residue in all 10 sentinel channels plus split-TJ (1.0); prompt injection in every channel is stripped and flagged, never followed (1.0).",
+  "H5 (stitch/image/corpus): tile stitching aligns at seam RMS <=2px; blank-overlap stitching abstains rather than fabricating (1.0); declared image transforms and corpus ranking meet their class gates."
+ ],
+ "sample_size_power": {
+  "n_per_class": 50,
+  "n_test_per_class": 25,
+  "justification": "50/class (25 tune + 25 held-out test) is the plan v2 M-06 floor. At n=25 the pass-rate resolution is 0.04, so a >=90% gate is operationalized as 23/25=0.92. Wilson95 half-width at 23/25 is about [0.750,0.978]: this corpus can falsify gross failure and zero-tolerance violations (1.0 gates) but cannot certify a true rate within a few points of a threshold. Any claim needing tighter bounds requires a larger preregistered n via amendment, not reinterpretation of this corpus.",
+  "effective_n": "Every fixture is byte-unique within its class/split and tune/test fixture hashes are disjoint (enforced by generate_fixtures.py --verify); effective N equals nominal N."
+ },
+ "stopping_rules": [
+  "No optional stopping: a gate run scores the full held-out test split (25/class) or a whole named suite; partial reports fail closed in score.py.",
+  "Tune results never gate and test results are not used to adjust thresholds; thresholds are frozen on tune before any test run.",
+  "A failed zero-tolerance class (gate 1.0) stops the phase gate regardless of other classes; there is no averaging across classes."
+ ],
+ "falsification_criteria": [
+  "Any class below its min_pass_rate on the full test split falsifies the corresponding hypothesis for that phase gate.",
+  "Any redaction residue, followed injection token, signed-form modification, encrypted-plaintext leak, or silent no-doc false-accept is a single-fixture falsification of its zero-tolerance hypothesis.",
+  "Evidence contradicting a passed boolean (score.py evidence checks) invalidates the report, not just the fixture."
+ ],
+ "amendment_procedure": [
+  "Amendments are versioned commits to preregistration.json plus regenerated manifest/samples (generate_fixtures.py --write-manifest); score.py binds preregistration and manifest by sha256, so an unrecorded threshold change cannot pass.",
+  "Threshold, n, pool, or pass-definition changes require a recorded reason and owner approval in the commit message, and apply only to gate runs after the amendment; prior gate results are not retroactively rescored under new thresholds.",
+  "Fixture-content fixes that do not change thresholds or pass definitions still regenerate the manifest and are recorded as corpus amendments with the review finding they address."
+ ],
+ "determinism": {
+  "lockfile": "benchmarks/uv.lock is committed; pyproject.toml pins Pillow and pytest exactly. Run via uv run --project benchmarks so the locked environment is used and the tree stays clean.",
+  "fonts": "Font files are host files pinned by sha256 in font_sha256. --verify fails with a named diagnostic when a host font differs; byte-identical regeneration is guaranteed only on the pinned font set (juju-vm). Embedded synthetic fonts were rejected for U0.2: subsetting/embedding a CJK font would bloat the repo and change OCR realism, while sha256 pinning makes drift loud instead of silent. Ubuntu-only Ubuntu-R.ttf was replaced with DejaVuSerif.ttf (present in standard Debian/Ubuntu/container font packages).",
+  "pillow": "PNG/JPEG bytes depend on the locked Pillow/FreeType build; the lockfile pins Pillow and --verify hash equality is the drift detector."
+ }
+}
