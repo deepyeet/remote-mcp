@@ -37,22 +37,22 @@ class TestWaitKinds(T0aBase):
         self.assertIn("[juju-vm] wait unit remote-mcp.service: matched",
                       out)
         self.assertEqual(wait_args(fake), {
-            "unit": "remote-mcp.service", "timeout_ms": 30000})
+            "unit": "remote-mcp.service", "timeout_ms": 60000})
 
     def test_port_slices_capped_and_timeout_124(self):
-        # -t 45 => slices 30000 + ~15000, both <= 30000, then 124.
+        # -t 90 => slices 60000 + ~30000, both <= 60000, then 124.
         miss = fake_result({"matched": False, "kind": "port",
-                            "elapsed_ms": 30000})
+                            "elapsed_ms": 60000})
         code, out, err, fake = self.run_main(
-            ["vm", "wait", "port", "3130", "-t", "45"], [miss, miss])
+            ["vm", "wait", "port", "3130", "-t", "90"], [miss, miss])
         self.assertEqual(code, 124)
-        self.assertIn("timeout after 45s", err)
+        self.assertIn("timeout after 90s", err)
         slices = [wait_args(fake, i)["timeout_ms"]
                   for i in range(len(fake.calls))]
         self.assertEqual(len(slices), 2)
-        self.assertTrue(all(s <= 30000 for s in slices), slices)
-        self.assertEqual(slices[0], 30000)
-        self.assertTrue(14000 <= slices[1] <= 15000, slices)
+        self.assertTrue(all(s <= 60000 for s in slices), slices)
+        self.assertEqual(slices[0], 60000)
+        self.assertTrue(29000 <= slices[1] <= 30000, slices)
 
     def test_port_validation_no_client(self):
         for argv in (["vm", "wait", "port", "0"],
@@ -138,7 +138,7 @@ class TestWaitBridge(T0aBase):
             "s.0123abcd.jsonl")
         self.assertEqual(args["file_pattern"],
                          r'"event":"(done|error|timeout)"')
-        self.assertLessEqual(args["timeout_ms"], 30000)
+        self.assertLessEqual(args["timeout_ms"], 60000)
 
     def test_dead_worker_fails_fast_exit1_no_wait_slice(self):
         # PID-reuse case: agy_bridge status reports dead when the live

@@ -185,13 +185,18 @@ class TestGitBatch(T0aBase):
         payload = json.loads(fake.calls[0]["input"])
         self.assertEqual([c["name"] for c in payload],
                          ["device_info", "git_status"])
-        # fail-fast: first entry errors, second never sent
+        # fail-fast: ONE client.py batch with both calls +
+        # --fail-fast; daemon stops after the error entry
         err_batch = [{"name": "device_info", "error": "boom"}]
         code, out, _, fake = self.run_main(
             ["vm", "b", "--fail-fast"], [err_batch],
             stdin='[{"name":"device_info"},{"name":"git_status"}]')
         self.assertEqual(code, 1)
         self.assertEqual(len(fake.calls), 1)
+        self.assertIn("--fail-fast", fake.calls[0]["argv"])
+        payload = json.loads(fake.calls[0]["input"])
+        self.assertEqual([c["name"] for c in payload],
+                         ["device_info", "git_status"])
         self.assertIn("(ERR)", out)
 
 

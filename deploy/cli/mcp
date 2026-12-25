@@ -26,7 +26,7 @@
   vm patch [cwd] <<'MCP_EOF'            apply_patch
   vm image <remote-path> view_image; prints local /tmp path, never base64.
   vm wait unit|port|file|bridge ... [-t SEC] [-q]
-                          wait_for in <=30s slices; exit 0 matched,
+                          wait_for in <=60s slices; exit 0 matched,
                           124 timeout, 1 error/worker-died, 2 usage.
                           bridge needs --turn <8hex> (per-turn ledger).
   vm bridge usage [--json] [--fresh] | bridge status [name] [--turn ID]
@@ -169,6 +169,8 @@ def call(ctx, tool, args, timeout=None):
     args = dict(args)
     if tool in CWD_TOOLS and ctx.target.cwd and "cwd" not in args:
         args["cwd"] = ctx.target.cwd
+    if timeout is None:
+        timeout = mcp_lib.cli_call_timeout(tool, args)
     proc = _run_client(ctx, ["call-tool", "--name", tool,
                              "--arguments-stdin"], json.dumps(args),
                        timeout=timeout)
@@ -192,8 +194,11 @@ def call(ctx, tool, args, timeout=None):
     return (sc if isinstance(sc, dict) else {}), result.get("content") or []
 
 
-def batch_call(ctx, calls):
-    """One client.py batch (allowlist + schema validation preserved)."""
+def batch_call(ctx, calls, fail_fast=False):
+    """One client.py batch (allowlist + schema validation preserved).
+
+    fail_fast is enforced inside client.py/the daemon in one
+    sequential run -- never one subprocess per call."""
     prepared = []
     for item in calls:
         args = dict(item.get("arguments") or {})
@@ -201,8 +206,11 @@ def batch_call(ctx, calls):
                 and "cwd" not in args):
             args["cwd"] = ctx.target.cwd
         prepared.append({"name": item["name"], "arguments": args})
-    proc = _run_client(ctx, ["batch", "--calls-stdin"],
-                       json.dumps(prepared))
+    argv = ["batch", "--calls-stdin"]
+    if fail_fast:
+        argv.append("--fail-fast")
+    proc = _run_client(ctx, argv, json.dumps(prepared),
+                       timeout=mcp_lib.cli_batch_timeout(prepared))
     try:
         results = json.loads(proc.stdout)
     except ValueError:
@@ -432,7 +440,8 @@ def do_patch(ctx, rest):
 
 def do_tools(ctx):
     proc = subprocess.run([sys.executable, client_path(ctx.host),
-                           "list-tools"], capture_output=True, text=True)
+                           "list-tools"], capture_output=True, text=True,
+                          timeout=mcp_lib.cli_list_timeout())
     if proc.returncode:
         sys.stderr.write(proc.stderr)
         return proc.returncode
