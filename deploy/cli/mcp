@@ -2,50 +2,98 @@
 """Low-token remote-mcp CLI. `vm` is `mcp vm`; hosts: vm=juju-vm, pi=Pi.
 
   vm [@repo[/sub]] [--cwd DIR|@repo] [global flags] <subcmd> ...
-  Global flags: --cap N (opt-in output cap+spill for exec/git diff/batch), --raw,
-    --raw-ansi, -q, --timeout SEC, --no-stream (or MCP_STREAM=0), --allow-sleep,
-    --probe-other, -h/--help.
+  Global flags: --cap N (output cap+spill; batch text and generic
+    tool output default to 32768 chars (failed batch entries print
+    in full, the others share the cap; failed generic output is
+    whole), exec/git diff/batch --json only when --cap/MCP_MAX_CHARS
+    is set;
+    --cap 0 = no cap), --raw, --raw-ansi, -q, --timeout SEC,
+    --no-stream (or MCP_STREAM=0), --allow-sleep, --probe-other,
+    -h/--help.
     -C N is context lines for search/read only. Cwd precedence: @repo/--cwd >
     VM_CWD/PI_CWD > MCP_CWD > host default. No sticky cwd.
+  @repo divergence: a git_status check beside the first command
+    (cached 5 min per repo) warns on stderr when the @repo tree
+    is behind its upstream as of the last fetch -- no fetch is
+    done. Warm cache warns before the output; cold cache warns
+    after it (waiting at most 1s for the check), also for
+    writes, since a warning cannot stop a command already
+    given. Silent on a detached HEAD, a branch without
+    upstream, or when nobody has fetched. MCP_REPO_CHECK=0,
+    -q or --raw disables it.
   Full words lead; single letters are aliases (same token count for an
   AI, less overloaded): exec=x read=r search=s git=g batch=b edit=e
   write=w overwrite=wf append=wa patch=p image=img.
   vm exec cmd...         argv-safe; one quoted arg = shell string;
                           no args = stdin script. Exit code passthrough.
-                          Output prints as it arrives; a command running
-                          past the first wait prints a `vm attach` resume
+                          Output prints as it arrives; a command still
+                          running after 0.7s prints a `vm attach` resume
                           line. A lost connection never re-runs it.
-  vm attach <32-hex session> [--from N]
+  vm attach <32-hex session>|--request <32-hex id> [--from N]
                           output of a running or finished (30 min) command
                           from byte N, then its exit code.
-  vm read [-t N] [-n] [-C N] <path[:a-b|a-|-b|line]...>  content only.
-                          Exit 1 any error, 3 truncated.
+  vm read [-t N] [-n] [-C N] [--all] [--sha] <path[:a-b|a-|-b|line]...>
+                          content only; a directory lists name/ for
+                          dirs, first 200 entries (--all for the
+                          rest). --sha prints one [sha256 HEX PATH]
+                          line per file on stderr after the content
+                          in argument order (whole-file hash, ranges
+                          ok, --tail refused; no hash for
+                          >16 MiB/directory/error exits 1, as
+                          [no sha256 PATH: reason]). Content and
+                          hash are two passes over one open file:
+                          if it is rewritten in between they can
+                          disagree (atomic_edit still needs
+                          old_string to match).
+                          Exit 1 any error, 3 truncated/cut.
   vm search [-C N] [-i] [-F] [-g GLOB] [-x GLOB] [-H] [--deps] [-d N]
         [-n N] [-l] [-c] [--files] <pattern> [path]
                           RE2 search; exit 1 no matches, 3 truncated.
   vm code-search <words...> [-g GLOB] [-n N] [--lines N]
                           ranked code lookup in the cwd/@repo git
                           repository (code_search; opt-in per
-                          instance); --lines N truncates each hit
-                          body to N lines; exit 1 no hits.
+                          instance); bodies default to the 10-line
+                          window with the most query words, --lines N
+                          is the first N lines, --lines 0 all;
+                          exit 1 no hits.
   vm lsp status|diagnostics [--warnings]|definition|references|hover
          <path:line> <symbol>|symbols <path>|find <query>|
          rename <path:line> <old> <new> [--dry-run]
                           language-server tools (opt-in per instance);
+                          paths under the cwd print relative to it
+                          (else absolute), so they work as input
+                          again; -n up to 500;
                           diagnostics exit 1 errors, 3 incomplete.
-  vm git [status|log [N] [ref] [-f FILE]|diff [-S] [--stat] [ref]
+  vm git [status|log [N] [ref] [-f FILE]|diff [-S] [--stat]
+         [REF|A..B|A...B]
          [-- FILE]|show <ref> [--stat]|blame <file[:a-b]>]
-                          structured git (aliases: g s|l|d).
-  vm batch [--json] [--fail-fast]   via client.py (stdin DSL/JSON).
+                          structured git (aliases: g s|l|d); diff REF
+                          diffs REF against the working tree, a range
+                          diffs its two ends.
+  vm batch [--json] [--fail-fast]   via client.py (stdin DSL/JSON);
+                          text bodies are slim per tool and capped
+                          at 32768 by default (failed entries print
+                          in full, --cap 0 for all); --json has no
+                          default cap. A failed entry (exit!=0,
+                          error, ...) is marked ERR and listed at
+                          the end, but the batch exit code is 1
+                          only for a batch error / isError entry.
+                          Argument shapes: vm tools NAME.
   Concurrent vm commands may overlap (daemon lanes); their order is
   not guaranteed. Use one batch when order matters.
   vm edit path 'old' 'new' [n] | edit path [n] with OLD/NEW stdin markers
   vm write|overwrite path [mode] <<'MCP_EOF'   write create-only / overwrite
   vm append path <<'MCP_EOF'            append (blind retry duplicates)
   vm patch [cwd] <<'MCP_EOF'            apply_patch
-  vm atomic-edit [--dry-run] <<'MCP_EOF'  atomic_edit; stdin JSON
+  vm atomic-edit [--dry-run] <<'MCP_EOF'
+                          atomic_edit; stdin JSON
       {"files":[{path,expected_sha256,edits:[{old_string,new_string}]}]}
       or a bare files array. Hash-guarded, existing text files only.
+      Every file needs its expected_sha256 from when you read it
+      (vm read --sha PATH); a missing or malformed hash is
+      refused locally, exit 2, nothing sent. There is no flag
+      to fill it from current disk content: that would guard
+      only from send time, not from when you read the file.
   vm image <remote-path> view_image; prints local /tmp path, never base64.
   vm wait unit <name> [-t SEC] [-q]
   vm wait port <int> [-t SEC] [-q]     (bare port number, no host:)
@@ -61,20 +109,31 @@
   vm repos [list|sync [path...]|add <name> <path> [--env K=V]...
              [--env-script PATH]]
   vm tools               list tool names
-  vm <tool> [json|-]     any other remote-mcp tool; - reads JSON stdin
+  vm tools NAME... [--json]
+                          argument schema per tool (fields, * =
+                          required, nested shapes, example);
+                          --json prints the raw inputSchema
+  vm <tool> [json|-]     any other remote-mcp tool; - reads JSON stdin;
+                          output capped at 32768 by default (failed
+                          output prints whole); add --cap 0 before
+                          the tool for full output (e.g. piping to jq)
 Relative paths resolve on the remote host (default cwd /home/muse).
 Empty stdin for write/overwrite/append is refused.
   vm read|search '{json}' still calls the remote read/search tool. MCP_RAW=1 = --raw.
 """
 import difflib
 import json
+import math
 import os
 import re
 import secrets
 import shlex
+import signal
 import subprocess
 import sys
+import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -97,11 +156,22 @@ NEW_MARKS = ("@@@NEW@@@", ">>>NEW")
 KNOWN = {"x", "r", "s", "e", "w", "wf", "w!", "wa", "w+", "p", "tools",
          "img", "repos", "g", "b", "wait", "bridge", "atomic-edit",
          "attach", "code-search", "lsp"}
-# vm exec / vm attach. The first exec wait is short so a long command shows
-# its resume line early; later polls wait long and coalesce output.
-FIRST_WAIT_MS = 10000
-POLL_WAIT_MS = 30000
-COALESCE_MS = 2000
+# vm exec / vm attach. The first exec wait is short so a longer command shows
+# its resume line at once; a command that ends within it needs no poll.
+FIRST_WAIT_MS = 700
+# client.py lets only waits over 10s count as long, and always keeps one
+# daemon lane free of those. Polls must stay long. They hold a lane while the
+# command is silent, so they stay well under the server's 30s limit too.
+POLL_WAIT_MS = 15000
+# --raw prints one response, and a server without offsets loses what a lost
+# response carried: both wait as long as the server allows.
+LONGEST_WAIT_MS = 30000
+# With no answer to exec_command after this long, print its request_id.
+SLOW_ANSWER_SECONDS = 2
+# A command that prints nothing is reported after about 30s, 60s, 120s, 240s,
+# then every 300s: when the first poll past that time returns.
+FIRST_QUIET_NOTE_SECONDS = 30
+MAX_QUIET_NOTE_SECONDS = 300
 OUTPUT_BUDGET = 262144
 POLL_RETRY_DELAYS = (1, 2, 4, 8)
 LOOKUP_DELAYS = (1, 3, 6)
@@ -125,24 +195,54 @@ def normalize_cmd(cmd, rest):
     return ALIASES.get(cmd, cmd)
 SUBHELP = {
     "x": "exec cmd... (alias x) | x 'shell string' | x <<'EOF' script EOF\n"
-         "  --cap N caps displayed output (spill file keeps the rest);\n"
+         "  --cap N caps displayed output (spill file keeps the rest;\n"
+         "  --cap 0 = no cap, exec has no default cap);\n"
          "  output streams unless --cap, --no-stream or MCP_STREAM=0;\n"
+         "  still running after 0.7s: prints its attach line;\n"
          "  if the connection drops, resume with attach <session>;\n"
          "  sleep >60s / sleep-poll loops warn on stderr, never refuse.",
-    "r": "read [-t N|--tail N] [-n|--line-numbers] [-C N] <spec...>\n"
+    "r": "read [-t N|--tail N] [-n|--line-numbers] [-C N] [--all] "
+         "[--sha] <spec...>\n"
          "  spec: path, path:a-b, path:a-, path:-b, path:line (-C expands);\n"
-         "  back-compat: r path a-b. Multiple ranged specs use one batch.",
+         "  back-compat: r path a-b. Multiple ranged specs use one batch.\n"
+         "  A directory lists name/ for dirs, first 200 entries, exit 3\n"
+         "  when cut; --all shows the rest (no effect on files).\n"
+         "  --sha: one [sha256 HEX PATH] stderr line per file after the\n"
+         "  content, in argument order; the hash covers the whole file\n"
+         "  (ranges ok; --sha with --tail is refused, the server never\n"
+         "  hashes tail reads); no hash (>16 MiB, directory, error)\n"
+         "  prints [no sha256 PATH: reason] and exits 1. Content and\n"
+         "  hash are two passes over one open file: if it is rewritten\n"
+         "  in between they can disagree (atomic_edit still needs\n"
+         "  old_string to match).",
     "s": "search [-C N] [-i] [-F] [-g GLOB] [-x GLOB]... [-H] [--deps] "
          "[-d N] [-n N] [-l] [-c] [--files] <pattern> [path]",
     "attach": "attach <32-hex session> [--from N]  print a session's\n"
               "  retained and new output from byte offset N (default 0)\n"
               "  and exit with the\n"
-              "  command's exit code. Sessions expire 30 minutes after exit.",
-    "g": "git [status] | git log [N] [ref] [-f FILE] | git diff [-S|--staged] [--stat] "
-         "[ref] [-- FILE] | git show <ref> [--stat] | git blame <file[:a-b]>",
+              "  command's exit code. Sessions expire 30 minutes after exit.\n"
+              "  attach --request <32-hex id> [--from N]  the same, for an\n"
+              "  exec that was cut off before it printed its session.",
+    "g": "git [status] | git log [N] [ref] [-f FILE] | git diff "
+         "[-S|--staged] [--stat] [REF|A..B|A...B] [-- FILE] | "
+         "git show <ref> [--stat] | git blame <file[:a-b]>\n"
+         "  diff REF diffs REF against the working tree (not HEAD);\n"
+         "  diff A..B / A...B diffs the two ends; --staged with a\n"
+         "  range is an error.",
     "b": "batch [--json] [--fail-fast] < stdin\n"
          "  DSL: one `tool {json}` per line (# comments), or a JSON array\n"
          "  of {\"name\":...,\"arguments\":{...}}. Runs via client.py batch.\n"
+         "  Text bodies are slim per tool (read content, exec output,\n"
+         "  search path:line:text, git as in vm git, else JSON minus\n"
+         "  nulls) and capped at 32768 chars by default: failed\n"
+         "  entries (exit!=0, error, available:false, rollback, ...)\n"
+         "  print in full, are marked ERR and listed at the end; the\n"
+         "  others share what is left (at least 2000 chars each, cut\n"
+         "  head/tail, spill file holds everything). --cap N covers\n"
+         "  the whole text, --cap 0 for all, --json has no default\n"
+         "  cap. Exit code is 1 only for a batch error / isError\n"
+         "  entry, not for a failed entry such as exit!=0.\n"
+         "  Argument shapes: vm tools NAME (full schema + example).\n"
          "  Concurrent vm commands may overlap; order between separate\n"
          "  calls is not guaranteed -- use one batch when it matters.",
     "e": "edit path 'old' 'new' [n] | e path [n] with @@@OLD@@@/@@@NEW@@@ stdin",
@@ -152,12 +252,22 @@ SUBHELP = {
                    "{files:[{path,expected_sha256,edits:[{old_string,"
                    "new_string,expected_replacements?}]}]} or bare "
                    "files array; hash-guarded multi-file edit, "
-                   "existing text files only",
+                   "existing text files only.\n"
+                   "  Every file needs expected_sha256 from when you\n"
+                   "  read it: get it with vm read --sha PATH. A missing\n"
+                   "  or malformed hash (or malformed entry) is refused\n"
+                   "  locally, exit 2, naming each files[i] PATH;\n"
+                   "  nothing is sent. No flag fills the hash from\n"
+                   "  current disk content: that would guard only from\n"
+                   "  send time, not from when you read the file.",
     "code-search": "code-search <words...> [-g GLOB] [-n N] [--lines N]  ranked "
                    "multi-word lookup (code_search) in the git "
                    "repository at the cwd/@repo; words are ranked, "
-                   "not a pattern; --lines N truncates each hit body "
-                   "to N lines (marker shows the rest); exit 1 no hits",
+                   "not a pattern; bodies default to the 10-line "
+                   "window with the most distinct query words "
+                   "([+N lines a-b] marks the rest), --lines N is "
+                   "the first N lines, --lines 0 shows all; "
+                   "exit 1 no hits",
     "lsp": "lsp status\n"
            "  lsp diagnostics [--warnings|--info|--hint] [--lang LANG] "
            "[-n N] [paths...]\n"
@@ -167,12 +277,20 @@ SUBHELP = {
            "  lsp symbols <path> [--lang LANG] [-n N]\n"
            "  lsp find <query...> [--lang LANG] [-n N]\n"
            "  lsp rename <path:line> <old> <new> [--dry-run] [--col N] "
-           "[--lang LANG]",
+           "[--lang LANG]\n"
+           "  Paths under the cwd print relative to it, others\n"
+           "  absolute, so a printed path works as input again.\n"
+           "  -n up to 500; truncation says showing N of T.",
     "img": "image <remote-path> (alias img)  prints [host] /tmp/remote-mcp-*.ext "
            "(WxH, N bytes); -q prints path only",
     "repos": "repos list | repos sync [path...] | repos add <name> <path> "
              "[--env K=V]... [--env-script PATH]",
-    "tools": "tools  list remote tool names",
+    "tools": "tools  list remote tool names\n"
+             "  tools NAME... [--json]  argument schema per tool: one\n"
+             "  description sentence, each field (name, * = required,\n"
+             "  type, enum/range, description, nested shapes indented),\n"
+             "  then an example call. --json prints the raw\n"
+             "  inputSchema (one tool) or [{name, inputSchema}].",
     "wait": "wait unit <name> [-t SEC] | wait port <int> [-t SEC] |\n"
             "  wait file <path> <regex> [-t SEC] |\n"
             "  wait bridge <name> --turn <8hex> [-t SEC]\n"
@@ -240,6 +358,27 @@ def _run_client(ctx, argv, payload, timeout=None, what="client"):
             f"client timed out after {timeout}s; outcome unknown, "
             "not replayed -- check state before retrying") from None
     if ctx.raw or os.environ.get("MCP_RAW") == "1":
+        # Record whether a mutating exec is still running in the
+        # raw answer before exiting: RepoCheck.finish (not
+        # abandon) runs for SystemExit, and drops only a completed
+        # mutation, negative-caching a running one (REVIEW-F5 B3).
+        try:
+            payload = json.loads(proc.stdout)
+            results = payload if isinstance(payload, list) \
+                else [payload]
+            ctx._exec_unfinished = any(
+                isinstance(item, dict)
+                and isinstance(item.get("result"), dict)
+                and isinstance(
+                    item["result"].get("structuredContent"), dict)
+                and item["result"]["structuredContent"].get(
+                    "running") is True
+                or isinstance(item, dict)
+                and isinstance(item.get("structuredContent"), dict)
+                and item["structuredContent"].get("running") is True
+                for item in results)
+        except (ValueError, AttributeError):
+            ctx._exec_unfinished = True  # outcome unknown
         sys.stdout.write(proc.stdout)
         sys.stderr.write(proc.stderr)
         raise SystemExit(proc.returncode)
@@ -282,6 +421,818 @@ def _unknown_tool_msg(host, cmd, tools=None):
             f"`{host} --help` for subcommands")
 
 
+# --- tool schemas: vm tools NAME + teaching errors (F4a/F4b) ---------
+# The MCP SDK validates arguments before our handler runs, so a
+# schema hint has to come from the CLI: tools/list is fetched on
+# demand (vm tools NAME, or once after a validation failure) and
+# never on a successful call. The teaching lookup gets one 5s
+# deadline in total, across every nextCursor page (PLAN F4b/M3):
+# if it fails or is late, the original error prints alone.
+# Placement: call() only raises ArgumentError; the field list is
+# added in exactly two places -- the top-level handler in main()
+# and do_batch. A shortcut that catches ToolError and prints its
+# own message (git diff pre-T4) or an internal probe that swallows
+# it (list_processes polling, sibling-host enoent) is therefore
+# never annotated and never pays for a lookup.
+TEACH_TIMEOUT_SECONDS = 5
+_VALIDATION_PREFIXES = ('validating "arguments":',
+                        "invalid arguments:")
+
+
+class ArgumentError(ToolError):
+    """A server argument-validation failure, with the tool name
+    and ctx the top-level handler needs to teach from. A ToolError
+    subclass, so shortcuts catching ToolError keep working."""
+
+    def __init__(self, ctx, tool, text, sc=None):
+        super().__init__(text, sc)
+        self.ctx = ctx
+        self.tool = tool
+
+
+def _is_validation_error(text):
+    # Keep in sync with mcp_shortcuts.VALIDATION_PREFIXES (the
+    # shortcuts module cannot import this script).
+    return isinstance(text, str) and text.lstrip().startswith(
+        _VALIDATION_PREFIXES)
+
+
+def _list_tools(ctx, timeout=None):
+    """All tools from tools/list, following nextCursor. With a
+    timeout it is ONE deadline for the whole listing: each page
+    gets only the remaining budget, so N pages cannot multiply
+    the bound. Without one (vm tools), each page gets the usual
+    list timeout."""
+    tools = []
+    cursor = None
+    seen_cursors = set()
+    deadline = (time.monotonic() + timeout
+                if timeout is not None else None)
+    for _page in range(100):
+        argv = [sys.executable, client_path(ctx.host), "list-tools"]
+        if cursor:
+            argv += ["--cursor", cursor]
+        if deadline is not None:
+            page_timeout = deadline - time.monotonic()
+            if page_timeout <= 0:
+                raise ToolError(
+                    "client timed out listing tools; outcome "
+                    "unknown, not replayed")
+        else:
+            page_timeout = mcp_lib.cli_list_timeout()
+        try:
+            proc = subprocess.run(
+                argv, capture_output=True, text=True,
+                timeout=page_timeout)
+        except subprocess.TimeoutExpired:
+            raise ToolError(
+                "client timed out listing tools; outcome unknown, "
+                "not replayed") from None
+        if proc.returncode:
+            raise ToolError(proc.stderr.strip()
+                            or proc.stdout.strip()
+                            or f"list-tools failed (exit "
+                               f"{proc.returncode})")
+        try:
+            payload = json.loads(proc.stdout)
+        except ValueError:
+            raise ToolError("list-tools: unparseable client output") \
+                from None
+        page = payload.get("tools") if isinstance(payload, dict) \
+            else None
+        if not isinstance(page, list):
+            raise ToolError("list-tools: unexpected client output")
+        tools.extend(t for t in page
+                     if isinstance(t, dict)
+                     and isinstance(t.get("name"), str))
+        cursor = payload.get("nextCursor")
+        if not cursor:
+            return tools
+        if not isinstance(cursor, str):
+            raise ToolError("list-tools: nextCursor is not a string")
+        if cursor in seen_cursors:
+            raise ToolError("list-tools: repeated nextCursor")
+        seen_cursors.add(cursor)
+    raise ToolError("list-tools: too many pages")
+
+
+_SCHEMA_DEPTH_LIMIT = 24
+
+
+def _is_number(value):
+    return (isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value))
+
+
+def _is_count(value):
+    return (isinstance(value, int)
+            and not isinstance(value, bool) and value >= 0)
+
+
+def _schema_fields(schema):
+    """[(name, subschema, required)] for an object schema, required
+    fields first (in required order), then the rest alphabetically.
+    _ack is a server-internal field and is never shown. Malformed
+    pieces (required not a list, non-dict subschemas) are ignored,
+    never a crash: schemas come from the server, and rendering
+    one must not replace the error the user needed (F4/M3)."""
+    if not isinstance(schema, dict):
+        return []
+    props = schema.get("properties")
+    if not isinstance(props, dict):
+        return []
+    raw_required = schema.get("required")
+    required = []
+    if isinstance(raw_required, list):
+        for name in raw_required:
+            if (isinstance(name, str) and name in props
+                    and name not in required):
+                required.append(name)
+    ordered = required + sorted(set(props) - set(required))
+    return [(name, props[name] if isinstance(props[name], dict)
+             else {}, name in required)
+            for name in ordered if name != "_ack"]
+
+
+def _type_label(schema, summary=False, depth=0):
+    """Compact type for one field: string, integer 0..30000,
+    string (one of: a|b), string[1..32], map string->string, ...
+    Guarded: malformed bounds (minimum: "x") and deep nesting
+    degrade to a plainer label, never raise."""
+    if not isinstance(schema, dict) or not schema \
+            or depth > _SCHEMA_DEPTH_LIMIT:
+        return "any"
+    for key in ("anyOf", "oneOf"):
+        subs = schema.get(key)
+        if isinstance(subs, list) and subs:
+            return " | ".join(_type_label(s, summary, depth + 1)
+                              for s in subs
+                              if isinstance(s, dict)) or "any"
+    if isinstance(schema.get("allOf"), list) and schema["allOf"]:
+        first = schema["allOf"][0]
+        return _type_label(first, summary, depth + 1) \
+            if isinstance(first, dict) else "any"
+    enum = schema.get("enum")
+    if not isinstance(enum, list) or not enum:
+        enum = None
+    typ = schema.get("type")
+    if isinstance(typ, list):
+        label = "|".join(t for t in typ if isinstance(t, str)) \
+            or "any"
+    elif isinstance(typ, str):
+        label = typ
+    elif "properties" in schema:
+        label = "object"
+    elif "items" in schema:
+        label = "array"
+    elif enum:
+        label = "string"
+    else:
+        label = "any"
+    if label == "array":
+        items = schema.get("items")
+        inner = _type_label(items, summary, depth + 1) \
+            if isinstance(items, dict) else "any"
+        if summary:
+            return f"{inner}[]"
+        lo, hi = schema.get("minItems"), schema.get("maxItems")
+        lo = lo if _is_count(lo) else None
+        hi = hi if _is_count(hi) else None
+        if lo is None and hi is None:
+            return f"{inner}[]"
+        return (f"{inner}[{'' if lo is None else lo}.."
+                f"{'' if hi is None else hi}]")
+    if label == "object":
+        props = schema.get("properties")
+        addl = schema.get("additionalProperties")
+        if not (isinstance(props, dict) and props):
+            # A typed map (exec env): PLAN F4a spelling.
+            if isinstance(addl, dict) and addl:
+                return ("map string->"
+                        + _type_label(addl, summary, depth + 1))
+            if addl is True:
+                return "map string->any"
+        return "object"
+    notes = []
+    if enum:
+        try:
+            notes.append("one of: " + "|".join(
+                v if isinstance(v, str) else json.dumps(v)
+                for v in enum))
+        except (TypeError, ValueError):
+            pass
+    if label in ("integer", "number"):
+        lo = schema.get("minimum")
+        hi = schema.get("maximum")
+        excl_lo = schema.get("exclusiveMinimum")
+        excl_hi = schema.get("exclusiveMaximum")
+        lo = lo if _is_number(lo) else None
+        hi = hi if _is_number(hi) else None
+        if _is_number(excl_lo):
+            notes.append(f">{excl_lo:g}")
+        if _is_number(excl_hi):
+            notes.append(f"<{excl_hi:g}")
+        if lo is not None and hi is not None:
+            return f"{label} {lo:g}..{hi:g}" + (
+                f" ({'; '.join(notes)})" if notes else "")
+        if lo is not None:
+            notes.append(f">={lo:g}")
+        if hi is not None:
+            notes.append(f"<={hi:g}")
+    if label == "string":
+        if _is_count(schema.get("minLength")):
+            notes.append(f"min {schema['minLength']} chars")
+        if _is_count(schema.get("maxLength")):
+            notes.append(f"max {schema['maxLength']} chars")
+        if isinstance(schema.get("pattern"), str) \
+                and schema["pattern"]:
+            notes.append(f"pattern {schema['pattern']}")
+        if isinstance(schema.get("format"), str) \
+                and schema["format"]:
+            notes.append(f"format {schema['format']}")
+    if notes:
+        label += f" ({'; '.join(notes)})"
+    return label
+
+
+def _child_fields(schema, depth=0):
+    """Nested fields to render under a field: object properties, or
+    the properties of array items, map values, or the first anyOf
+    branch that has them (atomic_edit files[].edits[] is the shape
+    agents get wrong, REVIEW-PLAN M3). Depth-capped."""
+    if not isinstance(schema, dict) \
+            or depth > _SCHEMA_DEPTH_LIMIT:
+        return []
+    fields = _schema_fields(schema)
+    if fields:
+        return fields
+    items = schema.get("items")
+    if isinstance(items, dict):
+        return _child_fields(items, depth + 1)
+    addl = schema.get("additionalProperties")
+    if isinstance(addl, dict) and addl:
+        return _child_fields(addl, depth + 1)
+    for key in ("anyOf", "oneOf", "allOf"):
+        subs = schema.get(key)
+        if not isinstance(subs, list):
+            continue
+        for sub in subs:
+            if isinstance(sub, dict):
+                fields = _child_fields(sub, depth + 1)
+                if fields:
+                    return fields
+    return []
+
+
+def _field_lines(name, schema, required, depth=0):
+    indent = "  " * (depth + 1)
+    star = "*" if required else ""
+    line = f"{indent}{name}{star} {_type_label(schema)}"
+    desc = schema.get("description") if isinstance(schema, dict) \
+        else None
+    if isinstance(desc, str) and desc.strip():
+        line += " — " + " ".join(desc.split())
+    lines = [line]
+    children = _child_fields(schema, depth)
+    if depth >= _SCHEMA_DEPTH_LIMIT:
+        if children:
+            lines.append(indent + "  ... (nested schema truncated)")
+        return lines
+    for child_name, child_schema, child_required in children:
+        lines.extend(_field_lines(child_name, child_schema,
+                                  child_required, depth + 1))
+    return lines
+
+
+_FORMAT_EXAMPLES = {
+    "date-time": "2026-01-01T00:00:00Z",
+    "date": "2026-01-01",
+    "time": "00:00:00Z",
+    "email": "user@example.com",
+    "uri": "https://example.com/",
+    "url": "https://example.com/",
+    "uuid": "00000000-0000-4000-8000-000000000000",
+    "ipv4": "127.0.0.1",
+    "ipv6": "::1",
+    "hostname": "example.com",
+}
+_FORMAT_RES = {
+    "date-time": r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}",
+    "date": r"^\d{4}-\d{2}-\d{2}$",
+    "time": r"^\d{2}:\d{2}:\d{2}",
+    "email": r"^[^@\s]+@[^@\s]+\.[^@\s]+$",
+    "uri": r"^[a-zA-Z][a-zA-Z0-9+.-]*://\S+$",
+    "url": r"^[a-zA-Z][a-zA-Z0-9+.-]*://\S+$",
+    "uuid": (r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+             r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"),
+    "ipv4": r"^\d{1,3}(\.\d{1,3}){3}$",
+    "ipv6": r"^[0-9a-fA-F:]+$",
+    "hostname": r"^[a-zA-Z0-9.-]+$",
+}
+
+
+def _valid_against(value, schema, depth=0):
+    """Small JSON-Schema check used only to pick an example that
+    actually satisfies its own schema (required fields, types,
+    bounds, lengths, pattern, items, enum/const, combinators).
+    Unknown keywords are ignored; malformed schema pieces never
+    raise. This is not a general validator."""
+    if not isinstance(schema, dict) or not schema \
+            or depth > _SCHEMA_DEPTH_LIMIT:
+        return True
+    if "const" in schema and value != schema["const"]:
+        return False
+    enum = schema.get("enum")
+    if isinstance(enum, list) and enum and value not in enum:
+        return False
+    for key in ("anyOf", "oneOf", "allOf"):
+        subs = schema.get(key)
+        if not isinstance(subs, list) or not subs:
+            continue
+        hits = [_valid_against(value, sub, depth + 1)
+                for sub in subs if isinstance(sub, dict)]
+        if key == "anyOf" and hits and not any(hits):
+            return False
+        if key == "oneOf" and hits and sum(hits) != 1:
+            return False
+        if key == "allOf" and hits and not all(hits):
+            return False
+    if isinstance(schema.get("not"), dict) and _valid_against(
+            value, schema["not"], depth + 1):
+        return False
+    typ = schema.get("type")
+    types = typ if isinstance(typ, list) else [typ]
+    types = [t for t in types if isinstance(t, str)]
+
+    def type_ok(name):
+        if name == "string":
+            return isinstance(value, str)
+        if name == "integer":
+            return ((isinstance(value, int)
+                     and not isinstance(value, bool))
+                    or (isinstance(value, float)
+                        and value.is_integer()))
+        if name == "number":
+            return _is_number(value)
+        if name == "boolean":
+            return isinstance(value, bool)
+        if name == "object":
+            return isinstance(value, dict)
+        if name == "array":
+            return isinstance(value, list)
+        if name == "null":
+            return value is None
+        return True
+
+    if types and not any(type_ok(t) for t in types):
+        return False
+    if _is_number(value):
+        lo, hi = schema.get("minimum"), schema.get("maximum")
+        excl_lo = schema.get("exclusiveMinimum")
+        excl_hi = schema.get("exclusiveMaximum")
+        if _is_number(lo) and value < lo:
+            return False
+        if _is_number(hi) and value > hi:
+            return False
+        if _is_number(excl_lo) and value <= excl_lo:
+            return False
+        if _is_number(excl_hi) and value >= excl_hi:
+            return False
+        multiple = schema.get("multipleOf")
+        if _is_number(multiple) and multiple:
+            quotient = value / multiple
+            if abs(quotient - round(quotient)) > 1e-9:
+                return False
+    if isinstance(value, str):
+        if _is_count(schema.get("minLength")) \
+                and len(value) < schema["minLength"]:
+            return False
+        if _is_count(schema.get("maxLength")) \
+                and len(value) > schema["maxLength"]:
+            return False
+        pattern = schema.get("pattern")
+        if isinstance(pattern, str) and pattern:
+            try:
+                if not re.search(pattern, value):
+                    return False
+            except re.error:
+                pass
+        fmt = schema.get("format")
+        if isinstance(fmt, str) and fmt in _FORMAT_RES \
+                and not re.search(_FORMAT_RES[fmt], value):
+            return False
+    if isinstance(value, list):
+        if _is_count(schema.get("minItems")) \
+                and len(value) < schema["minItems"]:
+            return False
+        if _is_count(schema.get("maxItems")) \
+                and len(value) > schema["maxItems"]:
+            return False
+        if schema.get("uniqueItems") is True:
+            seen = [json.dumps(v, sort_keys=True, default=str)
+                    for v in value]
+            if len(set(seen)) != len(seen):
+                return False
+        items = schema.get("items")
+        if isinstance(items, dict):
+            if not all(_valid_against(v, items, depth + 1)
+                       for v in value):
+                return False
+        prefix = schema.get("prefixItems")
+        if isinstance(prefix, list):
+            for item_value, item_schema in zip(value, prefix):
+                if isinstance(item_schema, dict) and not \
+                        _valid_against(item_value, item_schema,
+                                       depth + 1):
+                    return False
+    if isinstance(value, dict):
+        if _is_count(schema.get("minProperties")) \
+                and len(value) < schema["minProperties"]:
+            return False
+        if _is_count(schema.get("maxProperties")) \
+                and len(value) > schema["maxProperties"]:
+            return False
+        props = schema.get("properties")
+        props = props if isinstance(props, dict) else {}
+        required = schema.get("required")
+        if isinstance(required, list):
+            for name in required:
+                if isinstance(name, str) and name != "_ack" \
+                        and name not in value:
+                    return False
+        addl = schema.get("additionalProperties")
+        names_schema = schema.get("propertyNames")
+        for name, item_value in value.items():
+            if isinstance(names_schema, dict) and not \
+                    _valid_against(name, names_schema, depth + 1):
+                return False
+            if name in props:
+                if isinstance(props[name], dict) and not \
+                        _valid_against(item_value, props[name],
+                                       depth + 1):
+                    return False
+            elif addl is False:
+                return False
+            elif isinstance(addl, dict) and not _valid_against(
+                    item_value, addl, depth + 1):
+                return False
+    return True
+
+
+def _pattern_example(pattern, min_len, max_len):
+    """A string matching pattern within the length bounds, from
+    a candidate set covering the common shapes (classes, hex,
+    digits, anchored literals); None if none fits."""
+    lengths = {1, 2, 3, 4, 8, 16, 32, 64}
+    if min_len:
+        lengths.add(min_len)
+    for found in re.findall(r"\{(\d+)", pattern):
+        lengths.add(int(found))
+    literal = pattern.strip("^$")
+    literal = re.sub(r"\\(.)", r"\1", literal)
+    candidates = [literal] if literal and not re.search(
+        r"[\[\]()*+?{}|]", literal) else []
+    for length in sorted(lengths):
+        if length < 1:
+            continue
+        templates = ["." * length, "a" * length, "A" * length,
+                     "0" * length, "_" * length,
+                     ("a0" * length)[:length],
+                     ("abcdef0123456789" * length)[:length],
+                     "A" + "a" * (length - 1),
+                     "a" + "0" * (length - 1),
+                     "a" + "a0_" * length]
+        candidates.extend(t[:length] for t in templates)
+    for candidate in candidates:
+        if min_len and len(candidate) < min_len:
+            candidate = candidate + candidate[-1:] * (
+                min_len - len(candidate))
+        if max_len is not None and len(candidate) > max_len:
+            continue
+        try:
+            if re.search(pattern, candidate):
+                return candidate
+        except re.error:
+            return None
+    return None
+
+
+def _string_example(schema):
+    min_len = schema.get("minLength")
+    min_len = min_len if _is_count(min_len) else 0
+    max_len = schema.get("maxLength")
+    max_len = max_len if _is_count(max_len) else None
+    fmt = schema.get("format")
+    if isinstance(fmt, str) and fmt in _FORMAT_EXAMPLES:
+        value = _FORMAT_EXAMPLES[fmt]
+        if len(value) < min_len:
+            # Pad the part that can grow without breaking format.
+            pad = min_len - len(value)
+            if fmt == "email":
+                value = "u" * (pad + 1) + value[1:]
+            elif fmt in ("uri", "url"):
+                value = value + "a" * pad
+            elif fmt == "hostname":
+                value = "a" * pad + value
+        if max_len is None or len(value) <= max_len:
+            pattern = schema.get("pattern")
+            if not isinstance(pattern, str) or not pattern \
+                    or _valid_against(value, schema):
+                return value
+    pattern = schema.get("pattern")
+    if isinstance(pattern, str) and pattern:
+        value = _pattern_example(pattern, min_len, max_len)
+        if value is not None:
+            return value
+    value = "..."
+    if len(value) < min_len:
+        value = "." * min_len
+    if max_len is not None and len(value) > max_len:
+        value = value[:max_len]
+    return value
+
+
+def _number_example(schema, integer):
+    lo, hi = schema.get("minimum"), schema.get("maximum")
+    excl_lo = schema.get("exclusiveMinimum")
+    excl_hi = schema.get("exclusiveMaximum")
+    lo = lo if _is_number(lo) else None
+    hi = hi if _is_number(hi) else None
+    excl_lo = excl_lo if _is_number(excl_lo) else None
+    excl_hi = excl_hi if _is_number(excl_hi) else None
+    if lo is not None:
+        value = lo
+    elif excl_lo is not None:
+        value = excl_lo + 1
+    else:
+        value = 1
+    if integer:
+        value = math.ceil(value)
+        if excl_lo is not None and value <= excl_lo:
+            value = math.floor(excl_lo) + 1
+        if hi is not None and value > hi:
+            value = math.floor(hi)
+        if excl_hi is not None and value >= excl_hi:
+            value = math.ceil(excl_hi) - 1
+    else:
+        if excl_lo is not None and value <= excl_lo:
+            value = math.nextafter(excl_lo, math.inf)
+        if hi is not None and value > hi:
+            value = hi
+        if excl_hi is not None and value >= excl_hi:
+            value = math.nextafter(excl_hi, -math.inf)
+    multiple = schema.get("multipleOf")
+    if _is_number(multiple) and multiple:
+        candidates = [math.ceil(value / multiple) * multiple,
+                      math.floor(value / multiple) * multiple]
+        for candidate in candidates:
+            if integer:
+                candidate = int(round(candidate))
+            if _valid_against(candidate, schema):
+                value = candidate
+                break
+    return int(value) if integer else value
+
+
+def _example_value(schema, depth=0):
+    """A placeholder that satisfies its own schema, built from
+    required fields only (plus minProperties), so the example is
+    never invalid for a missing field and never invents optional
+    ones (PLAN F4a/M3). Bounds, lengths, pattern, enum/const and
+    combinators are honoured via _valid_against; malformed or
+    deep schemas degrade instead of raising."""
+    if not isinstance(schema, dict) or not schema:
+        return "..."
+    if depth > _SCHEMA_DEPTH_LIMIT:
+        return "..."
+    if "const" in schema:
+        return schema["const"]
+    enum = schema.get("enum")
+    if isinstance(enum, list) and enum:
+        for value in enum:
+            if _valid_against(value, schema, depth):
+                return value
+        return enum[0]
+    for key in ("anyOf", "oneOf"):
+        subs = schema.get(key)
+        if isinstance(subs, list) and subs:
+            fallback = None
+            for sub in subs:
+                if not isinstance(sub, dict):
+                    continue
+                value = _example_value(sub, depth + 1)
+                if fallback is None:
+                    fallback = value
+                if _valid_against(value, schema, depth):
+                    return value
+            if fallback is not None:
+                return fallback
+    subs = schema.get("allOf")
+    if isinstance(subs, list) and subs:
+        merged = {}
+        fallback = None
+        for sub in subs:
+            if not isinstance(sub, dict):
+                continue
+            value = _example_value(sub, depth + 1)
+            if fallback is None:
+                fallback = value
+            if isinstance(value, dict):
+                merged.update(value)
+        if merged and _valid_against(merged, schema, depth):
+            return merged
+        if fallback is not None and _valid_against(
+                fallback, schema, depth):
+            return fallback
+        if merged:
+            return merged
+        if fallback is not None:
+            return fallback
+    typ = schema.get("type")
+    if isinstance(typ, list):
+        types = [t for t in typ if isinstance(t, str)]
+        ordered = [t for t in types if t != "null"] + \
+            [t for t in types if t == "null"]
+        for name in ordered:
+            value = _example_value({**schema, "type": name},
+                                   depth + 1)
+            if _valid_against(value, schema, depth):
+                return value
+        typ = ordered[0] if ordered else None
+    if typ == "array" or (typ is None and "items" in schema):
+        items = schema.get("items")
+        items = items if isinstance(items, dict) else {}
+        min_items = schema.get("minItems")
+        max_items = schema.get("maxItems")
+        count = min_items if _is_count(min_items) else 1
+        count = max(count, 1) if not _is_count(min_items) \
+            else count
+        if _is_count(max_items):
+            count = min(count, max_items)
+        # Guarded rendering: a huge minItems must not produce a
+        # huge example line.
+        count = min(count, 1000)
+        values = []
+        for index in range(count):
+            value = _example_value(items, depth + 1)
+            if schema.get("uniqueItems") is True and index:
+                candidates = []
+                if isinstance(value, bool):
+                    candidates = [not value]
+                elif isinstance(value, str):
+                    candidates = [value + str(index),
+                                  value[:-1] + str(index % 10)
+                                  if value else str(index)]
+                elif _is_number(value):
+                    candidates = [value + index, value - index]
+                for candidate in candidates:
+                    if candidate not in values and _valid_against(
+                            candidate, items, depth + 1):
+                        value = candidate
+                        break
+            values.append(value)
+        return values
+    if typ == "object" or (typ is None and (
+            "properties" in schema
+            or "additionalProperties" in schema)):
+        fields = _schema_fields(schema)
+        value = {name: _example_value(sub, depth + 1)
+                 for name, sub, req in fields if req}
+        min_props = schema.get("minProperties")
+        min_props = min_props if _is_count(min_props) else 0
+        max_props = schema.get("maxProperties")
+        max_props = max_props if _is_count(max_props) else None
+        for name, sub, req in fields:
+            if len(value) >= min_props:
+                break
+            if not req and name not in value:
+                value[name] = _example_value(sub, depth + 1)
+        addl = schema.get("additionalProperties")
+        want_map = (not fields and isinstance(addl, dict)
+                    and bool(addl))
+        if want_map and not value and max_props != 0:
+            min_props = max(min_props, 1)
+        names_schema = schema.get("propertyNames")
+        index = 0
+        while len(value) < min_props and (
+                max_props is None or len(value) < max_props):
+            if isinstance(addl, dict) and addl:
+                item_schema = addl
+            elif addl is True:
+                item_schema = {}
+            else:
+                break
+            if isinstance(names_schema, dict):
+                key = _example_value(names_schema, depth + 1)
+                if not isinstance(key, str):
+                    key = "..."
+            else:
+                key = "..." if index == 0 else f"...{index + 1}"
+            if key in value:
+                key = f"{key}{index + 1}"
+                if key in value:
+                    break
+            value[key] = _example_value(item_schema, depth + 1)
+            index += 1
+        return value
+    if typ in ("integer", "number"):
+        return _number_example(schema, typ == "integer")
+    if typ == "boolean":
+        return False
+    if typ == "null":
+        return None
+    if typ == "string" or typ is None:
+        return _string_example(schema)
+    return "..."
+
+
+_ABBREVIATIONS = {"e.g", "i.e", "etc", "vs", "approx", "fig",
+                  "no", "mr", "mrs", "ms", "dr", "st"}
+
+
+def _first_sentence(text):
+    text = " ".join(str(text or "").split())
+    for match in re.finditer(r"[.!?]\s+(?=[A-Z0-9\"'])", text):
+        head = text[:match.start()]
+        last_word = head.rsplit(" ", 1)[-1].strip("(\"'").lower()
+        if last_word in _ABBREVIATIONS:
+            continue
+        return head + text[match.start()]
+    return text
+
+
+def _tool_schema_text(ctx, tool, allowed=None):
+    name = tool["name"]
+    schema = tool.get("inputSchema")
+    schema = schema if isinstance(schema, dict) else {}
+    sentence = _first_sentence(tool.get("description"))
+    lines = [f"{name}: {sentence}" if sentence else f"{name}:"]
+    if allowed is not None and name not in allowed:
+        lines.append("  (not allowed by this connector)")
+    try:
+        fields = _schema_fields(schema)
+        if fields:
+            for field_name, field_schema, required in fields:
+                lines.extend(_field_lines(field_name, field_schema,
+                                          required))
+        else:
+            lines.append("  (no arguments)")
+        example = _example_value(schema)
+        lines.append(f"  example: {ctx.host} {name} "
+                     f"'{json.dumps(example, ensure_ascii=False)}'")
+    except Exception:
+        # Guarded rendering: a malformed/deep server schema gets
+        # a pointer to the raw form, never a traceback.
+        lines.append(f"  (schema could not be rendered; "
+                     f"use {ctx.host} tools {name} --json)")
+    return "\n".join(lines)
+
+
+def _expected_line(ctx, name, schema):
+    fields = _schema_fields(schema)
+    if fields:
+        shown = ", ".join(
+            f"{field_name}{'*' if required else ''} "
+            f"{_type_label(field_schema, summary=True)}"
+            for field_name, field_schema, required in fields)
+    else:
+        shown = "(no arguments)"
+    return (f"expected: {shown} "
+            f"(full schema: {ctx.host} tools {name})")
+
+
+def teach_lines(ctx, names):
+    """{tool: expected-line} for validation failures, from ONE
+    tools/list lookup per invocation under one 5s deadline
+    (cached on ctx; a failed lookup is cached too and teaches
+    nothing). Never raises: any lookup or rendering failure
+    teaches nothing, so the original error prints alone."""
+    cache = getattr(ctx, "_tool_schemas", None)
+    if cache is None:
+        try:
+            cache = {t["name"]: t for t in _list_tools(
+                ctx, timeout=TEACH_TIMEOUT_SECONDS)}
+        except Exception:
+            cache = {}
+        try:
+            ctx._tool_schemas = cache
+        except Exception:
+            pass
+    out = {}
+    for name in names:
+        try:
+            tool = cache.get(name)
+            if tool is not None:
+                schema = tool.get("inputSchema")
+                out[name] = _expected_line(
+                    ctx, name,
+                    schema if isinstance(schema, dict) else {})
+        except Exception:
+            continue
+    return out
+
+
 def _maybe_local_cwd_hint(ctx):
     hint = mcp_lib.local_path_hint(ctx.target.cwd or "")
     if hint and not getattr(ctx, "_local_hint_shown", False):
@@ -289,11 +1240,412 @@ def _maybe_local_cwd_hint(ctx):
         print(f"[{ctx.label}] hint: {hint}", file=sys.stderr)
 
 
+# --- @repo divergence warning (F5) -----------------------------------
+# One git_status beside the first real tool call per @repo, cached
+# 300s (60s after a failure) in mcp_lib's repo-state.json, keyed by
+# host + registry path so @repo and @repo/sub share it. Warm cache
+# warns before the command's output; cold cache warns after it,
+# waiting at most 1.0s at the end -- the first search in a stale
+# tree is the one that misleads, so never-wait was rejected, and a
+# warning printed before a write would not stop the write either.
+# Invariants: never change the exit code, stdout, or the arguments
+# sent; a crash anywhere in the check is swallowed.
+# REVIEW-PLAN B1: the check thread drains both pipes via
+# communicate() -- a dirty-tree reply larger than the pipe buffer
+# cannot deadlock it -- and a late/failed check is negative-cached
+# for 60s, so a slow repo pays the 1s wait once a minute, not per
+# call.
+# REVIEW-PLAN B2: git_status is one short-lane call per repo per
+# TTL, which is what that lane is for; server-side it runs with
+# GIT_OPTIONAL_LOCKS=0 (repofiles.GitEnv), so it neither writes
+# the index nor contends for index.lock with the user's own git
+# command (pinned by internal/host git_hardening tests).
+# REVIEW-F5 B1: the in-process lock is never held across cache IO
+# or subprocess work, so finish/abandon cannot block behind a slow
+# save in the check thread; cache load/save cost is bounded in
+# mcp_lib. B2: a per-key claim file makes parallel cold calls
+# spawn exactly one check (non-claimers neither spawn nor wait),
+# and the check child is a Popen handle that finish/abandon
+# terminate instead of orphaning into the daemon lane queue.
+# B3: entries are stamped at observation start and saves are
+# monotonic, drops are tombstones, observe settles the beside
+# check, and a git mutation drops (or, while still running,
+# negative-caches) the entry however it was invoked -- vm x,
+# batch or generic exec_command, -q/--raw/MCP_REPO_CHECK=0 too.
+REPO_CHECK_SKIP = frozenset(
+    {"repos", "tools", "wait", "bridge", "attach", "img"})
+REPO_CHECK_WAIT_SECONDS = 1.0
+REPO_CHECK_TIMEOUT_SECONDS = 10
+_GIT_MUTATION_RE = re.compile(
+    r"\bgit\b.*\b(pull|fetch|merge|rebase|reset|checkout|switch|"
+    r"commit|push|branch|worktree)\b", re.DOTALL)
+
+
+class RepoCheck:
+    """Divergence check for one CLI invocation. Created in main,
+    started lazily by call()/batch_call() at the first real tool
+    call (so usage errors and local-only commands pay nothing and
+    spawn nothing), finished in main after the command. Mutation
+    invalidation runs even when the warning itself is disabled."""
+
+    def __init__(self, ctx, cmd):
+        self.ctx = ctx
+        self.cmd = cmd
+        target = ctx.target
+        self.repo_path = getattr(target, "repo_path", None) \
+            or target.cwd
+        self.key = (mcp_lib.repo_state_key(ctx.host, self.repo_path)
+                    if self.repo_path else None)
+        self.enabled = bool(
+            target.repo and self.repo_path
+            and cmd not in REPO_CHECK_SKIP
+            and not ctx.raw and not ctx.quiet
+            and os.environ.get("MCP_REPO_CHECK") != "0"
+            and os.environ.get("MCP_RAW") != "1")
+        self.started = False
+        self.refresh_only = False
+        self.git_status_attempted = False
+        self.refreshed = False
+        self.fresh = None
+        self.entry = None
+        self.thread = None
+        self.settled = False
+        self.invalidated = False
+        self._warned = False
+        self._lock = threading.Lock()
+        self._generation = 0
+        self._claim_token = None
+        self._suppressed = False
+        self._proc = None
+        self._check_started_at = None
+        self._refresh_started_at = None
+        self._mutation_seen = False
+        self._mutation_running = False
+
+    def _warning(self, entry):
+        if not entry or entry.get("failed") or entry.get("dropped"):
+            return None
+        def clean(value):
+            if not isinstance(value, str):
+                return None
+            text = "".join(ch for ch in value
+                           if ord(ch) >= 32 and ord(ch) != 127)
+            return text[:120] or None
+        branch = clean(entry.get("branch"))
+        upstream = clean(entry.get("upstream"))
+        try:
+            ahead = int(entry.get("ahead") or 0)
+            behind = int(entry.get("behind") or 0)
+        except (TypeError, ValueError):
+            return None
+        if behind <= 0 or not branch or not upstream:
+            return None
+        return (f"[{HOST_LABEL[self.ctx.host]}] warning: "
+                f"@{self.ctx.target.repo} ({branch}) is {behind} "
+                f"behind, {ahead} ahead of {upstream} as of the "
+                f"last fetch; results may be stale. Other trees: "
+                f"{self.ctx.host} repos list")
+
+    def _print_warning(self, entry):
+        text = self._warning(entry)
+        if text and not self._warned:
+            self._warned = True
+            try:
+                print(text, file=sys.stderr, flush=True)
+            except Exception:
+                pass
+
+    # -- lock discipline: fields only, never IO under the lock --
+
+    def _settle(self, invalidate=False):
+        with self._lock:
+            self.settled = True
+            if invalidate:
+                self.invalidated = True
+            self._generation += 1
+
+    def _terminate_proc(self):
+        with self._lock:
+            proc = self._proc
+        if proc is not None:
+            try:
+                proc.terminate()
+            except Exception:
+                pass
+
+    def _release_claim(self):
+        with self._lock:
+            token, self._claim_token = self._claim_token, None
+        if token:
+            mcp_lib.release_repo_check(self.key, token)
+
+    def _save(self, entry):
+        try:
+            mcp_lib.save_repo_state_entry(self.key, entry)
+        except Exception:
+            pass
+
+    def _negative_cache(self, stamp):
+        """Settle, stop the check child, negative-cache from the
+        observation stamp, release the claim. IO is outside the
+        lock and bounded by mcp_lib's cache caps."""
+        self._settle(invalidate=True)
+        self._terminate_proc()
+        if self.key:
+            self._save(mcp_lib.failed_repo_state(now=stamp))
+        self._release_claim()
+
+    def _drop_for_mutation(self):
+        self._settle(invalidate=True)
+        self._terminate_proc()
+        if self.key:
+            try:
+                mcp_lib.drop_repo_state_entry(self.key)
+            except Exception:
+                pass
+        self._release_claim()
+
+    def note_exec(self, text, running=None):
+        """Record an exec/write_stdin text for mutation
+        invalidation, however it was invoked (vm x, batch,
+        generic). running=True means the mutating command was
+        still running in the answer the user got."""
+        if not text or not isinstance(text, str):
+            return
+        if _GIT_MUTATION_RE.search(text):
+            with self._lock:
+                self._mutation_seen = True
+                if running:
+                    self._mutation_running = True
+
+    def _mutation(self):
+        with self._lock:
+            seen, running = self._mutation_seen, self._mutation_running
+        if not seen:
+            text = getattr(self.ctx, "_exec_text", None)
+            seen = bool(text and _GIT_MUTATION_RE.search(text))
+        if seen and getattr(self.ctx, "_exec_unfinished", False):
+            running = True
+        return seen, running
+
+    def before_call(self, tool=None, git_status_refresh=False):
+        """First tool call of the command: warn from a fresh cache,
+        else claim and start the beside-check. A git_status call
+        that describes this repo refreshes the cache itself (one
+        call in total, no duplicate warning over its own counts).
+        A parallel cold call that loses the claim neither spawns
+        a check nor waits for one."""
+        if not self.enabled or self.started:
+            return
+        self.started = True
+        proc = None
+        try:
+            if tool == "git_status" and git_status_refresh:
+                self.refresh_only = True
+                self.git_status_attempted = True
+                self._refresh_started_at = time.time()
+                return
+            self.fresh = mcp_lib.cached_repo_state(self.key)
+            if self.fresh is not None:
+                self._print_warning(self.fresh)
+                return
+            token = mcp_lib.claim_repo_check(self.key)
+            if token is None:
+                self._suppressed = True
+                return
+            with self._lock:
+                self._claim_token = token
+            self._check_started_at = time.time()
+            # Spawn synchronously so finish/abandon always hold a
+            # child handle to terminate; the thread only drains.
+            proc = subprocess.Popen(
+                [sys.executable, client_path(self.ctx.host),
+                 "call-tool", "--name", "git_status",
+                 "--arguments-stdin"],
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE, text=True)
+            with self._lock:
+                self._proc = proc
+            self.thread = threading.Thread(
+                target=self._run, args=(proc,), daemon=True,
+                name="repo-check")
+            self.thread.start()
+        except Exception:
+            # finish() negative-caches a check that never ran and
+            # releases the claim.
+            if self._check_started_at is None:
+                self._check_started_at = time.time()
+            if proc is not None:
+                try:
+                    proc.terminate()
+                except Exception:
+                    pass
+
+    def _run(self, proc):
+        with self._lock:
+            token = self._claim_token
+        entry = None
+        try:
+            stdout, _stderr = proc.communicate(
+                input=json.dumps({"cwd": self.repo_path}),
+                timeout=REPO_CHECK_TIMEOUT_SECONDS)
+            if proc.returncode == 0 and stdout.strip():
+                result = json.loads(stdout)
+                if isinstance(result, dict) \
+                        and not result.get("isError"):
+                    entry = mcp_lib.repo_state_entry(
+                        result.get("structuredContent"),
+                        now=self._check_started_at)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+                proc.communicate(timeout=2)
+            except Exception:
+                pass
+            entry = None
+        except Exception:
+            entry = None
+        if entry is None:
+            entry = mcp_lib.failed_repo_state(
+                now=self._check_started_at or time.time())
+        with self._lock:
+            self.entry = entry
+            may_save = not self.settled and not self.invalidated
+        if may_save:
+            # Save and claim release outside the lock (B1): a slow
+            # save here cannot block finish/abandon, which read
+            # the recorded entry and return inside the bound. The
+            # monotonic guard stops this save landing over a
+            # tombstone/refresh that raced it.
+            self._save(entry)
+            if token:
+                mcp_lib.release_repo_check(self.key, token)
+
+    def observe_git_status(self, sc):
+        """Refresh the cache from the user's own git status answer.
+        No warning: that command prints the counts itself. Settles
+        the beside-check so its older answer cannot overwrite this
+        refresh (B3)."""
+        if not self.enabled:
+            return
+        try:
+            entry = mcp_lib.repo_state_entry(sc)
+            if entry is None:
+                return
+            with self._lock:
+                if self.invalidated:
+                    return
+                self.settled = True
+                self._generation += 1
+                self.refreshed = True
+                self.entry = entry
+            self._save(entry)
+            self._release_claim()
+        except Exception:
+            pass
+
+    def abandon(self):
+        """Interrupt/SystemExit: never wait for the check, never
+        orphan its child. A mutation that may still be running
+        negative-caches instead of dropping, so the next call
+        cannot cache pre-mutation counts for a whole TTL."""
+        try:
+            seen, _running = self._mutation()
+            if seen and self.key:
+                self._negative_cache(time.time())
+                return
+            self._settle(invalidate=True)
+            self._terminate_proc()
+            self._release_claim()
+        except Exception:
+            pass
+
+    def finish(self):
+        try:
+            self._finish()
+        except Exception:
+            pass
+
+    def _finish(self):
+        seen, running = self._mutation()
+        if seen and self.key:
+            # No cold warning after a pull: its counts predate it.
+            # A warm warning already printed before the command.
+            # Still running: negative-cache, not drop (B3). This
+            # runs even when the warning is disabled (-q/--raw/
+            # MCP_REPO_CHECK=0), or the stale entry would survive.
+            if running:
+                self._negative_cache(time.time())
+            else:
+                self._drop_for_mutation()
+            return
+        if not self.enabled or not self.started:
+            return
+        if self.refreshed:
+            self._release_claim()
+            return
+        if self.refresh_only:
+            # git status itself failed/was unusable: negative-cache
+            # unless a fresh entry already covers the next calls.
+            if self.git_status_attempted \
+                    and mcp_lib.cached_repo_state(self.key) is None:
+                self._save(mcp_lib.failed_repo_state(
+                    now=self._refresh_started_at or time.time()))
+            self._release_claim()
+            return
+        if self.fresh is not None:
+            return  # warned (or negative-cache suppression) at start
+        if self._suppressed:
+            return  # another process holds the one check
+        if self.thread is not None and self.thread.is_alive():
+            self.thread.join(REPO_CHECK_WAIT_SECONDS)
+        with self._lock:
+            entry = self.entry
+        if entry is not None:
+            # Recorded even if the thread is still saving it:
+            # warn now, do not wait for the save (B1).
+            self._print_warning(entry)
+            self._release_claim()
+            return
+        # Late, crashed, or never ran: settle, terminate the
+        # child so it cannot queue in the daemon (B2), and
+        # negative-cache from the check's start stamp so an older
+        # failure cannot overwrite a fresher warning (B3).
+        self._negative_cache(self._check_started_at or time.time())
+
+
+def _repo_check(ctx):
+    check = getattr(ctx, "_repo_check", None)
+    # copy.copy(ctx) for a sibling-host hint shares the attribute;
+    # only the original ctx's calls drive the check.
+    return check if check is not None and check.ctx is ctx else None
+
+
 def call(ctx, tool, args, timeout=None):
-    """Return (structuredContent, content); ToolError on isError."""
+    """Return (structuredContent, content); ToolError on isError.
+    An argument-validation failure raises ArgumentError (a
+    ToolError with the tool name); call() itself never annotates
+    and never looks up tools/list. Only the top-level handler in
+    main() and do_batch add the expected-fields line, so a
+    shortcut that catches ToolError and prints its own message,
+    or an internal probe that swallows it, pays no lookup and
+    gets no annotation (PLAN F4b)."""
     args = dict(args)
+    check = _repo_check(ctx)
+    # A git_status describing this @repo refreshes the F5 cache
+    # from its own answer; one aimed elsewhere does not, and the
+    # beside-check still runs for the @repo tree.
+    git_status_refresh = (
+        tool == "git_status" and "path" not in args
+        and args.get("cwd") in (None, ctx.target.cwd,
+                                check.repo_path if check else None))
+    if check is not None:
+        check.before_call(tool, git_status_refresh)
     if tool in CWD_TOOLS and ctx.target.cwd and "cwd" not in args:
         args["cwd"] = ctx.target.cwd
+    if check is not None and tool in ("exec_command", "write_stdin") \
+            and not getattr(ctx, "_exec_streaming", False):
+        check.note_exec(args.get("cmd") or args.get("input"))
     if timeout is None:
         timeout = mcp_lib.cli_call_timeout(tool, args)
     try:
@@ -319,11 +1671,27 @@ def call(ctx, tool, args, timeout=None):
         texts = [c.get("text", "") for c in result.get("content", [])
                  if isinstance(c, dict) and c.get("type") == "text"]
         _maybe_local_cwd_hint(ctx)
-        raise ToolError("\n".join(t for t in texts if t)
-                        or f"{tool} error",
+        text = "\n".join(t for t in texts if t) or f"{tool} error"
+        if _is_validation_error(text):
+            raise ArgumentError(
+                ctx, tool, text, result.get("structuredContent"))
+        raise ToolError(text,
                         result.get("structuredContent"))
     sc = result.get("structuredContent")
-    return (sc if isinstance(sc, dict) else {}), result.get("content") or []
+    sc = sc if isinstance(sc, dict) else {}
+    if check is not None and tool in ("exec_command", "write_stdin") \
+            and not getattr(ctx, "_exec_streaming", False):
+        # Generic exec_command/write_stdin: a git mutation here
+        # invalidates the divergence cache like vm x does, and a
+        # still-running answer negative-caches instead of dropping
+        # (REVIEW-F5 B3). vm x sets _exec_streaming and notes its
+        # own text: its first-wait running flag is not the final
+        # state, and its polls carry no command text.
+        check.note_exec(args.get("cmd") or args.get("input"),
+                        running=sc.get("running") is True)
+    if check is not None and git_status_refresh:
+        check.observe_git_status(sc)
+    return sc, result.get("content") or []
 
 
 def batch_call(ctx, calls, fail_fast=False):
@@ -331,6 +1699,9 @@ def batch_call(ctx, calls, fail_fast=False):
 
     fail_fast is enforced inside client.py/the daemon in one
     sequential run -- never one subprocess per call."""
+    check = _repo_check(ctx)
+    if check is not None:
+        check.before_call()
     prepared = []
     for item in calls:
         args = dict(item.get("arguments") or {})
@@ -338,6 +1709,12 @@ def batch_call(ctx, calls, fail_fast=False):
                 and "cwd" not in args):
             args["cwd"] = ctx.target.cwd
         prepared.append({"name": item["name"], "arguments": args})
+    if check is not None:
+        for item in calls:
+            if item["name"] in ("exec_command", "write_stdin"):
+                arguments = item.get("arguments") or {}
+                check.note_exec(arguments.get("cmd")
+                                or arguments.get("input"))
     argv = ["batch", "--calls-stdin"]
     if fail_fast:
         argv.append("--fail-fast")
@@ -355,6 +1732,21 @@ def batch_call(ctx, calls, fail_fast=False):
                         or "batch: unparseable client output")
     if not isinstance(results, list):
         raise ToolError("batch: unexpected client output")
+    if check is not None:
+        for item, entry in zip(calls, results):
+            if item["name"] not in ("exec_command", "write_stdin") \
+                    or not isinstance(entry, dict) \
+                    or "error" in entry:
+                continue
+            result = entry.get("result") or {}
+            if not isinstance(result, dict) or result.get("isError"):
+                continue
+            sc = result.get("structuredContent") or {}
+            arguments = item.get("arguments") or {}
+            check.note_exec(
+                arguments.get("cmd") or arguments.get("input"),
+                running=isinstance(sc, dict)
+                and sc.get("running") is True)
     return results
 
 
@@ -386,11 +1778,19 @@ def do_exec(ctx, rest):
         argv, cmd = ["bash", "-c", script], script
     if not cmd.strip():
         die("x: no command (args or stdin)")
+    # F5: a git pull/fetch/... here invalidates the divergence
+    # cache in RepoCheck.finish (original text, before any
+    # env_script wrapping), even with -q/--raw/MCP_REPO_CHECK=0.
+    ctx._exec_text = cmd
+    ctx._exec_streaming = True
+    check = _repo_check(ctx)
+    if check is not None:
+        check.note_exec(cmd)
     if mcp_shortcuts is not None:
         mcp_shortcuts.sleep_warn(ctx, cmd)
     if ctx.target.env_script:
         cmd = mcp_lib.wrap_env_script(ctx.target.env_script, argv)
-    args = {"cmd": cmd, "yield_time_ms": POLL_WAIT_MS,
+    args = {"cmd": cmd, "yield_time_ms": LONGEST_WAIT_MS,
             "max_output_bytes": OUTPUT_BUDGET}
     if not ctx.raw_ansi:
         args["clean_ansi"] = True
@@ -402,8 +1802,7 @@ def do_exec(ctx, rest):
     # --raw prints the single raw response, so it keeps the plain call.
     if not (ctx.raw or os.environ.get("MCP_RAW") == "1"):
         args["request_id"] = secrets.token_hex(16)
-        if capper is None and not ctx.no_stream:
-            args["yield_time_ms"] = FIRST_WAIT_MS
+        args["yield_time_ms"] = FIRST_WAIT_MS
     try:
         try:
             sc = start_exec(ctx, args)
@@ -412,21 +1811,22 @@ def do_exec(ctx, rest):
                 raise
             found = find_lost_exec(ctx, args["request_id"], err)
             if found is None:
+                ctx._exec_unfinished = True  # may still be running
                 return 1
             pos = Position(found["session_id"], 0)
             if found.get("running"):
                 resume_line(ctx, pos.session_id)
             return read_to_end(ctx, pos, capper)
-    except KeyboardInterrupt:
-        note = (f" (request_id {args['request_id']})"
-                if "request_id" in args else "")
+    except KeyboardInterrupt as err:
+        ctx._interrupted = True
+        check = (f"attach --request {args['request_id']}"
+                 if "request_id" in args else "list_processes")
         print("[interrupted before the server answered; the command may be "
-              f"running: check {ctx.host} list_processes{note}]",
-              file=sys.stderr)
-        return 130
+              f"running: check {ctx.host} {check}]", file=sys.stderr)
+        return interrupt_status(err)
     if "next_offset" not in sc:  # server without output offsets
         return drain_without_offsets(ctx, sc, capper)
-    pos = Position(sc["session_id"], sc["next_offset"])
+    pos = Position(sc["session_id"], sc["offset"])
     if sc.get("running"):
         resume_line(ctx, pos.session_id)
     return read_to_end(ctx, pos, capper, sc)
@@ -444,11 +1844,68 @@ def new_capper(ctx):
             else None)
 
 
+class Terminated(KeyboardInterrupt):
+    """SIGTERM: stop like Ctrl-C, so the resume line still prints."""
+
+
+def raise_terminated(signum, frame):
+    raise Terminated
+
+
+def interrupt_status(err):
+    return 143 if isinstance(err, Terminated) else 130
+
+
 def resume_line(ctx, session_id, offset=None):
     start = "" if offset is None else f" --from {offset}"
-    print(f"[session {session_id} running; resume: "
-          f"{ctx.host} attach {session_id}{start}]", file=sys.stderr,
-          flush=True)
+    print(f"[running; resume: {ctx.host} attach {session_id}{start}]",
+          file=sys.stderr, flush=True)
+
+
+@contextmanager
+def slow_answer_note(ctx, request_id):
+    """Until the server answers there is no session id to resume with, so if
+    that takes long, print the request_id: attach --request accepts it."""
+    timer = threading.Timer(SLOW_ANSWER_SECONDS, lambda: print(
+        f"[no answer yet; if this gets cut off: {ctx.host} attach "
+        f"--request {request_id}]", file=sys.stderr, flush=True))
+    timer.daemon = True
+    timer.start()
+    try:
+        yield
+    finally:
+        timer.cancel()
+        timer.join()
+
+
+class QuietNotes:
+    """Says that a command is still running when it has printed nothing for
+    a while."""
+
+    def __init__(self, ctx):
+        self.ctx = ctx
+        self.reset()
+
+    def reset(self):
+        self.since = time.monotonic()
+        self.due = FIRST_QUIET_NOTE_SECONDS
+
+    def tick(self):
+        quiet = time.monotonic() - self.since
+        if quiet < self.due:
+            return
+        if not self.ctx.quiet:
+            print(f"[still running; nothing printed for {quiet:.0f}s]",
+                  file=sys.stderr, flush=True)
+        self.due = quiet + min(quiet, MAX_QUIET_NOTE_SECONDS)
+
+
+def coalesce_ms(elapsed):
+    """How long a poll gathers output after the first new byte. Early output
+    shows quickly; a long build does not cost a call for every line."""
+    if elapsed < 10:
+        return 250
+    return 1000 if elapsed < 60 else 2000
 
 
 def print_output(sc, capper):
@@ -460,6 +1917,15 @@ def print_output(sc, capper):
         sys.stdout.flush()
 
 
+def show_result(sc, pos, capper):
+    """Print one result, then move pos past it. In that order, an interrupt
+    in between makes the resume line repeat output, never skip it."""
+    print_output(sc, capper)
+    if sc.get("dropped_bytes"):
+        print(f"[dropped_bytes={sc['dropped_bytes']}]", file=sys.stderr)
+    pos.offset = sc.get("next_offset", pos.offset)
+
+
 def exit_status(sc):
     code = sc.get("exit_code") or 0
     if code:
@@ -468,12 +1934,15 @@ def exit_status(sc):
 
 
 def start_exec(ctx, args):
-    try:
+    if "request_id" not in args:
         return call(ctx, "exec_command", args)[0]
+    try:
+        with slow_answer_note(ctx, args["request_id"]):
+            return call(ctx, "exec_command", args)[0]
     except TransportError:
         raise
     except ToolError as err:
-        if REQUEST_TABLE_FULL not in err.text or "request_id" not in args:
+        if REQUEST_TABLE_FULL not in err.text:
             raise
         # The server refused the call, so nothing ran.
         del args["request_id"]
@@ -484,14 +1953,21 @@ def start_exec(ctx, args):
 
 def find_lost_exec(ctx, request_id, err):
     """The first exec_command got no answer. It may have run, so it is
-    never sent again: look for the session it would have created.
-    Returns that list_processes entry, or None after explaining."""
+    never sent again: look for the session it would have created."""
+    print(f"[exec: no answer from {HOST_LABEL[ctx.host]} ({err.text}); "
+          "looking the command up, not sending it again]", file=sys.stderr,
+          flush=True)
+    return find_request(ctx, request_id, LOOKUP_DELAYS)
+
+
+def find_request(ctx, request_id, delays):
+    """The list_processes entry of the command sent with request_id, or None
+    after explaining. Tries once after each delay."""
     host = HOST_LABEL[ctx.host]
-    print(f"[exec: no answer from {host} ({err.text}); looking the command "
-          "up, not sending it again]", file=sys.stderr, flush=True)
     answered, started = False, None
-    for delay in LOOKUP_DELAYS:
-        time.sleep(delay)
+    for delay in delays:
+        if delay:
+            time.sleep(delay)
         try:
             sc, _ = call(ctx, "list_processes", {})
         except ToolError:
@@ -527,12 +2003,13 @@ def follow(ctx, pos, capper):
     """Print output from pos until the command has exited and nothing is
     left. Returns the last result, or None after explaining why not."""
     wire_cap = mcp_shortcuts.WIRE_CAP if mcp_shortcuts else 0
+    started, notes = time.monotonic(), QuietNotes(ctx)
     while True:
         poll = {"session_id": pos.session_id, "since_offset": pos.offset,
                 "yield_time_ms": POLL_WAIT_MS,
                 "max_output_bytes": OUTPUT_BUDGET}
         if capper is None and not ctx.no_stream:
-            poll["coalesce_ms"] = COALESCE_MS
+            poll["coalesce_ms"] = coalesce_ms(time.monotonic() - started)
         else:
             poll["wait_for_exit"] = True
         if not ctx.raw_ansi:
@@ -553,32 +2030,40 @@ def follow(ctx, pos, capper):
                   f"{HOST_LABEL[ctx.host]}: it expired (30 minutes after "
                   "exit) or the server restarted", file=sys.stderr)
             return None
-        print_output(sc, capper)
-        if sc.get("dropped_bytes"):
-            print(f"[dropped_bytes={sc['dropped_bytes']}]", file=sys.stderr)
-        pos.offset = sc.get("next_offset", pos.offset)
+        show_result(sc, pos, capper)
         if not sc.get("running") and not sc.get("has_more_output"):
             return sc
+        if capper is None and sc.get("output"):
+            notes.reset()
+        else:
+            notes.tick()
 
 
 def read_to_end(ctx, pos, capper, first=None):
     """Print the first result, if any, then follow the session. Returns the
     exit status. Ctrl-C leaves the remote command running."""
+    start = pos.offset  # where the capped display below begins
     try:
         if first is not None:
-            print_output(first, capper)
-            if first.get("dropped_bytes"):
-                print(f"[dropped_bytes={first['dropped_bytes']}]",
-                      file=sys.stderr)
+            show_result(first, pos, capper)
         if (first is None or first.get("running")
                 or first.get("has_more_output")):
             first = follow(ctx, pos, capper)
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as err:
+        ctx._interrupted = True
         resume_line(ctx, pos.session_id, pos.offset)
-        return 130
+        return interrupt_status(err)
     finally:
         if capper is not None:
-            capper.finish()
+            try:
+                capper.finish()
+            except KeyboardInterrupt:
+                # A second interrupt cut the capped display short, and
+                # pos may already be past bytes it never showed.
+                resume_line(ctx, pos.session_id, start)
+                raise
+    if first is None:
+        ctx._exec_unfinished = True  # may still be running
     return 1 if first is None else exit_status(first)
 
 
@@ -586,89 +2071,90 @@ def drain_without_offsets(ctx, sc, capper):
     """The loop for a server that reports no next_offset: each read removes
     what it returns, so nothing can be retried."""
     wire_cap = mcp_shortcuts.WIRE_CAP if mcp_shortcuts else 0
-    while True:
-        print_output(sc, capper)
-        if sc.get("dropped_bytes") or sc.get("dropped_bytes_total"):
-            print(f"[dropped_bytes={sc.get('dropped_bytes_total')}]",
-                  file=sys.stderr)
-        if not sc.get("running") and not sc.get("has_more_output"):
-            break
-        poll = {"session_id": sc["session_id"], "yield_time_ms": POLL_WAIT_MS,
-                "wait_for_exit": True, "max_output_bytes": OUTPUT_BUDGET}
-        if not ctx.raw_ansi:
-            poll["clean_ansi"] = True
-        if capper is not None and capper.total > wire_cap:
-            poll["output_mode"] = "tail"
-            capper.note_tail_switch()
-        sc, _ = call(ctx, "write_stdin", poll)
-    if capper is not None:
-        capper.finish()
+    try:
+        while True:
+            print_output(sc, capper)
+            if sc.get("dropped_bytes") or sc.get("dropped_bytes_total"):
+                print(f"[dropped_bytes={sc.get('dropped_bytes_total')}]",
+                      file=sys.stderr)
+            if not sc.get("running") and not sc.get("has_more_output"):
+                break
+            poll = {"session_id": sc["session_id"],
+                    "yield_time_ms": LONGEST_WAIT_MS,
+                    "wait_for_exit": True,
+                    "max_output_bytes": OUTPUT_BUDGET}
+            if not ctx.raw_ansi:
+                poll["clean_ansi"] = True
+            if capper is not None and capper.total > wire_cap:
+                poll["output_mode"] = "tail"
+                capper.note_tail_switch()
+            sc, _ = call(ctx, "write_stdin", poll)
+    except BaseException:
+        ctx._exec_unfinished = True  # may still be running
+        raise
+    finally:
+        # Like read_to_end: buffered capped output still prints
+        # when a poll fails, and finish() cannot mask that error
+        # with a spill failure of its own (B1).
+        if capper is not None:
+            capper.finish()
     return exit_status(sc)
 
 
 def do_attach(ctx, rest):
-    session_id, offset = None, 0
+    usage = "attach: <32-hex session>|--request <32-hex id> [--from N]"
+    session_id, request_id, offset = None, None, 0
     tokens = iter(rest)
     for tok in tokens:
-        if tok == "--from" or tok.startswith("--from="):
-            value = tok[7:] if "=" in tok else next(tokens, None)
-            offset = _int_flag("--from", value, minimum=0)
+        flag, eq, value = tok.partition("=")
+        if flag in ("--from", "--request"):
+            value = value if eq else next(tokens, None)
+            if flag == "--from":
+                offset = _int_flag("--from", value, minimum=0)
+            else:
+                request_id = value or die(usage)
         elif session_id is None and not tok.startswith("-"):
             session_id = tok
         else:
-            die("attach: <32-hex session> [--from N]")
-    if session_id is None:
-        die("attach: <32-hex session> [--from N]")
-    if not re.fullmatch(r"[0-9a-fA-F]{32}", session_id):
-        die(f"attach: malformed session id {session_id!r}: expected "
-            "32 hex chars (the id from the exec resume line); this "
+            die(usage)
+    if (session_id is None) == (request_id is None):
+        die(usage)
+    what, given = (("session", session_id) if request_id is None
+                   else ("request", request_id))
+    if not re.fullmatch(r"[0-9a-fA-F]{32}", given):
+        die(f"attach: malformed {what} id {given!r}: expected "
+            "32 hex chars (the id exec printed); this "
             "is a format error, not an expired/unknown session")
+    if request_id is not None:
+        found = find_request(ctx, request_id.lower(), (0, 1, 3))
+        if found is None:
+            return 1
+        session_id = found["session_id"]
+        if found.get("running"):
+            resume_line(ctx, session_id)
     return read_to_end(ctx, Position(session_id, offset), new_capper(ctx))
 
 
-
 def render_read_entries(ctx, entries, start=1, line_numbers=False,
-                        headers=None):
-    status = 0
-    for idx, e in enumerate(entries):
-        if headers is not None:
-            print(f"== {headers[idx]}")
-        elif len(entries) > 1:
-            print(f"== {e.get('path')}")
-        if e.get("error"):
-            print(f"{e.get('path')}: {e['error']}", file=sys.stderr)
-            maybe_hint(ctx, e.get("path") or "", e["error"])
-            status = 1
-            continue
-        if "content" in e:
-            content = e["content"]
-            if line_numbers:
-                first = e.get("start_line")
-                if first is None:
-                    first = start
-                lines = content.split("\n")
-                if lines and lines[-1] == "":
-                    lines.pop()
-                for off, line in enumerate(lines):
-                    if first is None:
-                        print(line)
-                    else:
-                        print(f"{first + off}\t{line}")
-            else:
-                sys.stdout.write(content)
-                if content and not content.endswith("\n"):
-                    print()
-        elif isinstance(e.get("entries"), list):
-            for sub in e["entries"]:
-                print(sub.get("path") or sub.get("name")
-                      or json.dumps(sub, ensure_ascii=False))
-        else:
-            slim_scalars(e)
-        if e.get("truncated"):
-            print(f"[truncated size={e.get('size')}]", file=sys.stderr)
-            status = status or 3
+                        headers=None, show_all=False, show_sha=False,
+                        sha_paths=None):
+    # Shared format with batch read (mcp_shortcuts.read_entries_text):
+    # content only, == path headers for several entries, directory
+    # listings cut at 200 unless --all. Errors/truncation go to
+    # stderr here; status is 1 on any error, else 3 on truncation
+    # or a cut listing, else 0. --sha adds one [sha256 ...] /
+    # [no sha256 ...] stderr line per requested file, in argument
+    # order, after the content; a missing hash is status 1.
+    text, status, stderr_text, errors = \
+        mcp_shortcuts.read_entries_text(
+            entries, start=start, line_numbers=line_numbers,
+            headers=headers, show_all=show_all, show_sha=show_sha,
+            sha_paths=sha_paths)
+    sys.stdout.write(text)
+    sys.stderr.write(stderr_text)
+    for path, error in errors:
+        maybe_hint(ctx, path, error)
     return status
-
 
 
 def parse_count(s):
@@ -771,6 +2257,83 @@ def do_patch(ctx, rest):
     return 0
 
 
+def _atomic_edit_problems(ctx, files):
+    """Local validation for atomic-edit, before anything is sent
+    (PLAN F4d, section 11 B4): every entry must name a path, carry
+    a usable expected_sha256 from when the caller read the file,
+    and carry well-formed edits. There is deliberately no way to
+    fill the hash from current disk content -- that would guard
+    only from send time, not from when the file was read, and
+    printing the filled hash would document the hole, not close
+    it. Returns one named problem per defect."""
+    if not files:
+        return ["files: must be a non-empty array of "
+                "{path, expected_sha256, edits}"]
+    problems = []
+    for idx, entry in enumerate(files):
+        where = f"files[{idx}]"
+        if not isinstance(entry, dict):
+            problems.append(
+                f"{where}: entry must be an object with path, "
+                "expected_sha256 and edits; "
+                "expected_sha256 missing")
+            continue
+        path = entry.get("path")
+        path_ok = isinstance(path, str) and bool(path)
+        label = f"{where} {path}" if path_ok else where
+        if not path_ok:
+            problems.append(
+                f"{where}: path missing or not a non-empty "
+                "string; expected_sha256 cannot be checked "
+                "without it")
+        remedy = (f"; get it with: {ctx.host} read --sha {path}"
+                  if path_ok else "")
+        sha = entry.get("expected_sha256")
+        if sha is None or sha == "":
+            problems.append(
+                f"{label}: expected_sha256 missing{remedy}")
+        elif not isinstance(sha, str) or not re.fullmatch(
+                r"[0-9a-fA-F]{64}", sha):
+            problems.append(
+                f"{label}: expected_sha256 must be 64 "
+                f"hexadecimal characters{remedy}")
+        edits = entry.get("edits")
+        if not isinstance(edits, list) or not edits:
+            problems.append(
+                f"{label}: edits must be a non-empty array")
+            continue
+        for edit_idx, edit in enumerate(edits):
+            edit_where = f"{label} edits[{edit_idx}]"
+            if not isinstance(edit, dict):
+                problems.append(
+                    f"{edit_where}: entry must be an object "
+                    "with old_string and new_string")
+                continue
+            old = edit.get("old_string")
+            new = edit.get("new_string")
+            if not isinstance(old, str) or not old:
+                problems.append(
+                    f"{edit_where}: old_string must be a "
+                    "non-empty string")
+            if not isinstance(new, str):
+                problems.append(
+                    f"{edit_where}: new_string must be a string")
+            if (isinstance(old, str) and "\x00" in old) or \
+                    (isinstance(new, str) and "\x00" in new):
+                problems.append(
+                    f"{edit_where}: old_string/new_string must "
+                    "not contain NUL; atomic_edit is text only")
+            expected = edit.get("expected_replacements")
+            if expected is not None and (
+                    isinstance(expected, bool)
+                    or not isinstance(expected, int)
+                    or not 1 <= expected <= 10000):
+                problems.append(
+                    f"{edit_where}: expected_replacements must "
+                    "be an integer between 1 and 10000")
+    return problems
+
+
 def do_atomic_edit(ctx, rest):
     dry_run = False
     for tok in rest:
@@ -794,6 +2357,11 @@ def do_atomic_edit(ctx, rest):
             "bare files array")
     if dry_run:
         args["dry_run"] = True
+    problems = _atomic_edit_problems(ctx, args["files"])
+    if problems:
+        # CliError: exit 2, each defective file named, and the
+        # atomic_edit call is never sent (PLAN F4d).
+        die("atomic-edit: nothing sent\n" + "\n".join(problems))
     sc, _ = call(ctx, "atomic_edit", args)
     for f in sc.get("files", []):
         print(f"{f.get('status')} {f.get('path')} "
@@ -808,6 +2376,24 @@ def do_atomic_edit(ctx, rest):
     return 0
 
 
+CODE_SEARCH_BODY_LINES = 10
+
+
+def _code_search_window(body, query_words):
+    """Start index of the 10-line window holding the most distinct
+    query words (case-insensitive substring, so rollback matches
+    rollbackCommitted); ties go to the earliest window."""
+    width = CODE_SEARCH_BODY_LINES
+    lowered = [line.lower() for line in body]
+    best_start, best_score = 0, -1
+    for start in range(len(body) - width + 1):
+        window = "\n".join(lowered[start:start + width])
+        score = sum(1 for word in query_words if word in window)
+        if score > best_score:
+            best_start, best_score = start, score
+    return best_start
+
+
 def do_code_search(ctx, rest):
     words = []
     args = {}
@@ -820,7 +2406,8 @@ def do_code_search(ctx, rest):
                 rest[i + 1] if i + 1 < len(rest) else None)
             if value is None:
                 die("code-search: --lines needs a value")
-            lines = _int_flag("code-search --lines", value)
+            # --lines 0 shows all; --lines N is the first N lines.
+            lines = _int_flag("code-search --lines", value, minimum=0)
             i += 1 if "=" in tok else 2
         elif tok in ("-g", "--glob", "-n"):
             if i + 1 >= len(rest):
@@ -851,20 +2438,48 @@ def do_code_search(ctx, rest):
     if sc.get("truncated"):
         print("code-search: index truncated (repository over the "
               "file cap); results may be incomplete", file=sys.stderr)
+    query_words = list(dict.fromkeys(
+        re.findall(r"[a-z0-9_]+", args["query"].lower())))
+    any_cut = False
     for hit in results:
         head = f"{hit.get('path')}:{hit.get('start_line')}-{hit.get('end_line')}"
         if hit.get("symbol"):
             head += f" {hit['symbol']}"
         print(head)
         if hit.get("snippet"):
-            snippet = hit["snippet"]
-            if lines is not None:
-                body = snippet.splitlines()
-                if len(body) > lines:
-                    snippet = "\n".join(body[:lines]) + (
-                        f"\n[... {len(body) - lines} more lines; "
-                        f"--lines {len(body)} to show all]")
-            print(snippet)
+            body = hit["snippet"].splitlines()
+            if lines is None:
+                # Default: the 10-line window with the most distinct
+                # query words, [+N lines a-b] where lines are left
+                # out so the omitted range can be read directly.
+                if len(body) > CODE_SEARCH_BODY_LINES:
+                    any_cut = True
+                    start = _code_search_window(body, query_words)
+                    end = start + CODE_SEARCH_BODY_LINES
+                    first = hit.get("start_line")
+
+                    def mark(count, offset):
+                        if isinstance(first, int):
+                            return (f"[+{count} lines, "
+                                    f"{first + offset}-"
+                                    f"{first + offset + count - 1}]")
+                        return f"[+{count} lines]"
+
+                    if start:
+                        print(mark(start, 0))
+                    print("\n".join(body[start:end]))
+                    if end < len(body):
+                        print(mark(len(body) - end, end))
+                else:
+                    print(hit["snippet"])
+            elif lines == 0:
+                print(hit["snippet"])
+            elif len(body) > lines:
+                print("\n".join(body[:lines]) + (
+                    f"\n[... {len(body) - lines} more lines; "
+                    f"--lines {len(body)} to show all]"))
+            else:
+                print(hit["snippet"])
         print()
     if not results:
         where = ctx.target.cwd or mcp_lib.HOST_HOME
@@ -874,6 +2489,9 @@ def do_code_search(ctx, rest):
         if sc.get("hint"):
             print(f"code-search: {sc['hint']}", file=sys.stderr)
         return 1
+    if any_cut:
+        print(f"bodies cut to {CODE_SEARCH_BODY_LINES} lines; "
+              "--lines 0 shows all")
     return 0
 
 
@@ -890,6 +2508,35 @@ def _parse_path_line(spec, usage):
         if path and line >= 1:
             return path, line, None
     die(f"{usage}: expected <path:line> (got {spec!r})")
+
+
+def _lsp_path(ctx, path):
+    """Printed LSP path that works as input again (F4e): strip the
+    cwd/ prefix when the cwd is known and the path is under it;
+    otherwise leave the path as the server sent it (absolute, or
+    already relative). With no known cwd there is nothing safe to
+    strip against, so absolute paths stay absolute."""
+    cwd = ctx.target.cwd
+    if not cwd or not isinstance(path, str):
+        return path
+    base = cwd.rstrip("/") or "/"
+    if path == base:
+        return "."
+    prefix = base if base == "/" else base + "/"
+    if path.startswith(prefix):
+        return path[len(prefix):] or "."
+    return path
+
+
+def _lsp_truncated(sub, shown, total):
+    """Truncation notice with the remedy (F4e): how many of how
+    many, and that -n goes up to 500 (the server cap)."""
+    if isinstance(total, int):
+        print(f"lsp {sub}: showing {shown} of {total}; "
+              "-n up to 500", file=sys.stderr)
+    else:
+        print(f"lsp {sub}: truncated (total {total})",
+              file=sys.stderr)
 
 
 def do_lsp(ctx, rest):
@@ -967,7 +2614,8 @@ def do_lsp(ctx, rest):
         for d in diags:
             tag = " [new]" if d.get("new") else ""
             code_s = f" [{d['code']}]" if d.get("code") else ""
-            print(f"{d.get('path')}:{d.get('line')}:{d.get('column')} "
+            print(f"{_lsp_path(ctx, d.get('path'))}:"
+                  f"{d.get('line')}:{d.get('column')} "
                   f"{d.get('severity')}{tag}{code_s}: {d.get('message')}")
             if d.get("text"):
                 print(f"  {d['text']}")
@@ -1055,11 +2703,11 @@ def do_lsp(ctx, rest):
         for loc in locs:
             out_tag = " [outside_repo]" if loc.get("outside_repo") else ""
             text = f"  {loc['text']}" if loc.get("text") else ""
-            print(f"{loc.get('path')}:{loc.get('line')}:{loc.get('column')}"
+            print(f"{_lsp_path(ctx, loc.get('path'))}:"
+                  f"{loc.get('line')}:{loc.get('column')}"
                   f"{out_tag}{text}")
         if sc.get("truncated"):
-            print(f"lsp {sub}: truncated (total {sc.get('total')})",
-                  file=sys.stderr)
+            _lsp_truncated(sub, len(locs), sc.get("total"))
         return 0
 
     if sub == "symbols":
@@ -1090,10 +2738,11 @@ def do_lsp(ctx, rest):
         for sym in sc.get("symbols") or []:
             indent = "  " * int(sym.get("depth") or 0)
             print(f"{indent}{sym.get('kind')} {sym.get('name')} "
-                  f"{sym.get('path')}:{sym.get('line')}:{sym.get('column')}")
+                  f"{_lsp_path(ctx, sym.get('path'))}:"
+                  f"{sym.get('line')}:{sym.get('column')}")
         if sc.get("truncated"):
-            print(f"lsp symbols: truncated (total {sc.get('total')})",
-                  file=sys.stderr)
+            _lsp_truncated("symbols", len(sc.get("symbols") or []),
+                           sc.get("total"))
         return 0
 
     if sub == "find":
@@ -1128,11 +2777,12 @@ def do_lsp(ctx, rest):
             cont = f" ({sym['container']})" if sym.get("container") else ""
             out_tag = " [outside_repo]" if sym.get("outside_repo") else ""
             print(f"{sym.get('kind')} {sym.get('name')}{cont} "
-                  f"{sym.get('path')}:{sym.get('line')}:{sym.get('column')}"
+                  f"{_lsp_path(ctx, sym.get('path'))}:"
+                  f"{sym.get('line')}:{sym.get('column')}"
                   f"{out_tag}")
         if sc.get("truncated"):
-            print(f"lsp find: truncated (total {sc.get('total')})",
-                  file=sys.stderr)
+            _lsp_truncated("find", len(sc.get("symbols") or []),
+                           sc.get("total"))
         return 0
 
     if sub == "rename":
@@ -1170,7 +2820,7 @@ def do_lsp(ctx, rest):
         args["new_name"] = pos[2]
         sc, _ = call(ctx, "lsp_rename", args)
         for f in sc.get("files") or []:
-            print(f"{f.get('status')} {f.get('path')} "
+            print(f"{f.get('status')} {_lsp_path(ctx, f.get('path'))} "
                   f"sha256={f.get('sha256')} "
                   f"replacements={f.get('replacements')}")
             if f.get("diff"):
@@ -1183,7 +2833,8 @@ def do_lsp(ctx, rest):
                   "the language server did not edit (e.g. build tags, "
                   "comments, strings):", file=sys.stderr)
             for m in unrenamed:
-                print(f"  {m.get('path')}:{m.get('line')} "
+                print(f"  {_lsp_path(ctx, m.get('path'))}:"
+                      f"{m.get('line')} "
                       f"({m.get('count')}x)", file=sys.stderr)
         return 0
 
@@ -1191,21 +2842,64 @@ def do_lsp(ctx, rest):
         "references|hover|symbols|find|rename)")
 
 
-def do_tools(ctx):
-    try:
-        proc = subprocess.run([sys.executable, client_path(ctx.host),
-                               "list-tools"], capture_output=True,
-                              text=True,
-                              timeout=mcp_lib.cli_list_timeout())
-    except subprocess.TimeoutExpired:
-        raise ToolError(
-            "client timed out listing tools; outcome unknown, "
-            "not replayed") from None
-    if proc.returncode:
-        sys.stderr.write(proc.stderr)
-        return proc.returncode
-    tools = json.loads(proc.stdout).get("tools", [])
-    print(" ".join(t["name"] for t in tools))
+def do_tools(ctx, rest=()):
+    names = []
+    as_json = False
+    for tok in rest:
+        if tok == "--json":
+            as_json = True
+        elif tok.startswith("-"):
+            die(f"tools: unknown flag {tok!r} "
+                "(tools [NAME...] [--json])")
+        else:
+            names.append(tok)
+    if as_json and not names:
+        die("tools: --json needs a tool NAME (tools NAME --json)")
+    tools = _list_tools(ctx)
+    if not names:
+        print(" ".join(t["name"] for t in tools))
+        return 0
+    by_name = {t["name"]: t for t in tools}
+    # Unambiguous subcommand spellings resolve to their tool, so
+    # `vm tools exec` and `vm tools atomic-edit` work as guessed.
+    aliases = {"exec": "exec_command", "edit": "edit_block",
+               "write": "write_file", "overwrite": "write_file",
+               "append": "write_file", "patch": "apply_patch",
+               "image": "view_image",
+               "code-search": "code_search",
+               "atomic-edit": "atomic_edit"}
+    names = [aliases.get(n, n) if aliases.get(n, n) in by_name
+             else n for n in names]
+    unknown = [n for n in names if n not in by_name]
+    if unknown:
+        # Closest matches per unknown name; nothing is printed for
+        # the known ones, so a typo never looks like a schema.
+        parts = []
+        for name in unknown:
+            close = difflib.get_close_matches(
+                name, sorted(by_name), n=3, cutoff=0.6)
+            part = f"unknown tool {name!r}"
+            if close:
+                part += f"; closest: {', '.join(close)}"
+            parts.append(part)
+        die("; ".join(parts)
+            + f"; run `{ctx.host} tools` for tool names")
+    if as_json:
+        if len(names) == 1:
+            schema = by_name[names[0]].get("inputSchema")
+            print(json.dumps(schema if isinstance(schema, dict)
+                             else {}, ensure_ascii=False))
+        else:
+            print(json.dumps(
+                [{"name": n,
+                  "inputSchema": by_name[n].get("inputSchema")
+                  if isinstance(by_name[n].get("inputSchema"), dict)
+                  else {}} for n in names],
+                ensure_ascii=False))
+        return 0
+    allowed = _allowed_tools(ctx.host)
+    print("\n\n".join(_tool_schema_text(ctx, by_name[n], allowed)
+                      for n in names))
     return 0
 
 
@@ -1358,7 +3052,7 @@ def parse_global(argv):
             if tok == "--cwd":
                 cwd_arg = val
             elif tok == "--cap":
-                opts["cap"] = _int_flag("--cap", val)
+                opts["cap"] = _int_flag("--cap", val, minimum=0)
             else:
                 opts["timeout"] = _int_flag("--timeout", val)
             i += 2
@@ -1368,7 +3062,7 @@ def parse_global(argv):
             i += 1
             continue
         if tok.startswith("--cap="):
-            opts["cap"] = _int_flag("--cap", tok[6:])
+            opts["cap"] = _int_flag("--cap", tok[6:], minimum=0)
             i += 1
             continue
         if tok in ("--raw", "--raw-ansi", "-q", "--quiet",
@@ -1391,7 +3085,8 @@ def parse_global(argv):
     cmd, rest = argv[i], argv[i + 1:]
     if opts["cap"] is None and os.environ.get("MCP_MAX_CHARS"):
         opts["cap"] = _int_flag("MCP_MAX_CHARS",
-                                os.environ["MCP_MAX_CHARS"])
+                                os.environ["MCP_MAX_CHARS"],
+                                minimum=0)
     if os.environ.get("MCP_ALLOW_SLEEP") == "1":
         opts["allow_sleep"] = True
     if os.environ.get("MCP_STREAM") == "0":
@@ -1400,6 +3095,26 @@ def parse_global(argv):
 
 
 def main(argv):
+    """Top-level handler. One of the two places teaching errors
+    are annotated (the other is do_batch): an ArgumentError that
+    reaches here gets the expected-fields line from one bounded
+    tools/list lookup; a failed/late lookup or a rendering
+    failure leaves the original error alone. The __main__ block
+    only prints. Shortcuts/probes that catch ToolError below
+    this point are never annotated (PLAN F4b)."""
+    try:
+        return _main(argv)
+    except ArgumentError as err:
+        try:
+            taught = teach_lines(err.ctx, [err.tool]).get(err.tool)
+        except Exception:
+            taught = None
+        if taught:
+            err.text += "\n" + taught
+        raise
+
+
+def _main(argv):
     host, at_repo, cwd_arg, opts, cmd, rest = parse_global(argv)
     cmd = normalize_cmd(cmd, rest)
     if cmd in KNOWN and (
@@ -1411,6 +3126,29 @@ def main(argv):
     data = mcp_lib.load_repos()
     target = mcp_lib.resolve_target(host, at_repo, cwd_arg, data)
     ctx = Ctx(target=target, data=data, **opts)
+    check = RepoCheck(ctx, cmd)
+    ctx._repo_check = check
+    try:
+        code = _dispatch(ctx, cmd, rest, host)
+    except (CliError, ToolError, SystemExit):
+        # SystemExit is the --raw client exit: the command ran to
+        # the answer it printed, so finish (mutation drop /
+        # negative-cache by running state), do not abandon.
+        check.finish()
+        raise
+    except BaseException:
+        check.abandon()
+        raise
+    # An interrupt caught inside exec/attach returns 130/143
+    # normally; do not add the cold-check wait to that exit.
+    if getattr(ctx, "_interrupted", False):
+        check.abandon()
+    else:
+        check.finish()
+    return code
+
+
+def _dispatch(ctx, cmd, rest, host):
     if cmd == "x":
         return do_exec(ctx, rest)
     if cmd == "attach":
@@ -1425,7 +3163,8 @@ def main(argv):
     if cmd == "g":
         return mcp_shortcuts.do_git(ctx, rest, call)
     if cmd == "b":
-        return mcp_shortcuts.do_batch(ctx, rest, batch_call)
+        return mcp_shortcuts.do_batch(ctx, rest, batch_call,
+                                      teach_lines)
     if cmd in ("wait", "bridge") and mcp_wait is None:
         die(f"{cmd}: mcp_wait.py not installed beside mcp")
     if cmd == "wait":
@@ -1451,9 +3190,7 @@ def main(argv):
     if cmd == "repos":
         return do_repos(ctx, rest)
     if cmd == "tools":
-        if rest:
-            die("tools: no args")
-        return do_tools(ctx)
+        return do_tools(ctx, rest)
     tools = _allowed_tools(host)
     if tools is not None and cmd not in tools:
         die(_unknown_tool_msg(host, cmd, tools))
@@ -1467,20 +3204,69 @@ def main(argv):
     if not isinstance(args, dict):
         die(f"{cmd}: JSON argument must be an object")
     sc, content = call(ctx, cmd, args)
+    parts = []
     if sc:
-        print(json.dumps(sc, ensure_ascii=False))
+        parts.append(json.dumps(sc, ensure_ascii=False) + "\n")
     for item in content:
         if isinstance(item, dict) and item.get("type") == "text":
             if item.get("text") and item["text"] != "tool completed":
-                print(item["text"])
+                parts.append(item["text"] + "\n")
         else:
-            print(json.dumps(item, ensure_ascii=False))
+            parts.append(json.dumps(item, ensure_ascii=False) + "\n")
+    text = "".join(parts)
+    if mcp_shortcuts is not None:
+        # Default 32768 cap for generic tool output only here and
+        # in batch text; a failed result prints whole (F3d),
+        # --cap 0 disables it, --raw never reaches this point.
+        exempt = (mcp_shortcuts.entry_failed(sc)
+                  or mcp_shortcuts.entry_failed(content))
+        mcp_shortcuts.cap_text(ctx, text, use_default=not ctx.raw,
+                               exempt=exempt)
+    else:
+        sys.stdout.write(text)
     return 0
 
 
+class _OrderedStderr:
+    """stderr that flushes stdout before every write, so a notice
+    (truncated, capped, still running) lands after the data it
+    describes when both go to the same pipe/file (2>&1). stdout to
+    a pipe is block-buffered; stderr is not, so without this the
+    notice prints first. Thread prints go through sys.stderr too."""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def write(self, text):
+        if text:
+            try:
+                sys.stdout.flush()
+            except (BrokenPipeError, OSError):
+                pass
+        return self._stream.write(text)
+
+    def writelines(self, lines):
+        for line in lines:
+            self.write(line)
+
+    def flush(self):
+        try:
+            sys.stdout.flush()
+        except (BrokenPipeError, OSError):
+            pass
+        self._stream.flush()
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
 if __name__ == "__main__":
+    sys.stderr = _OrderedStderr(sys.stderr)
+    signal.signal(signal.SIGTERM, raise_terminated)
     try:
         raise SystemExit(main(sys.argv[1:]))
+    except KeyboardInterrupt as err:
+        raise SystemExit(interrupt_status(err))
     except CliError as err:
         print(f"mcp: {err}", file=sys.stderr)
         raise SystemExit(2)

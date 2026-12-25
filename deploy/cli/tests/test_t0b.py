@@ -161,13 +161,17 @@ class TestGitBatch(T0aBase):
                                 "end_line": 9})
 
     def test_git_diff_ref_teaching_message_pre_t4(self):
+        # The real old-server wording (decodeArgs layer); the SDK
+        # additional-properties wording is covered in test_f4.
         err_result = fake_result(
             {}, [{"type": "text",
-                  "text": "unknown field ref"}], is_error=True)
+                  "text": "invalid arguments: json: unknown "
+                          "field \"ref\""}], is_error=True)
         code, out, err, fake = self.run_main(
             ["vm", "g", "d", "HEAD~1"], [err_result])
         self.assertEqual(code, 1)
         self.assertIn("no ref field yet (pre-T4)", err)
+        self.assertEqual(len(fake.calls), 1)
 
     def test_batch_dsl_and_json_and_fail_fast(self):
         batch = [
@@ -232,9 +236,14 @@ class TestCapSleepEnoent(T0aBase):
         code, out, _, _ = self.run_main(
             ["vm", "--cap", "120", "x", "emit"], [fake_result(sc)])
         self.assertEqual(code, 0)
-        self.assertIn("output capped at 120 chars", out)
-        after_marker = out.split("output capped at 120 chars", 1)[1]
-        self.assertIn("ZZZZZZZZ", after_marker)
+        lines = out.splitlines()
+        # Head, omitted marker, tail, pointer as the LAST line (F3b).
+        self.assertEqual(lines[0], "head")
+        self.assertRegex(lines[1], r"^\[\.\.\. \d+ chars omitted \.\.\.\]$")
+        self.assertIn("ZZZZZZZZ", lines[2])
+        self.assertIn("output capped at 120 chars", lines[-1])
+        self.assertIn("full output (506 chars):", lines[-1])
+        self.assertTrue(lines[-1].endswith(".log"))
 
     def test_cap_under_limit_no_spill(self):
         sc = {"output": "hi\n", "running": False, "exit_code": 0}
