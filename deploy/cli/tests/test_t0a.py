@@ -174,6 +174,38 @@ class TestResolve(T0aBase):
                               capture_output=True, text=True)
         self.assertEqual(proc.stdout.strip(), "hello a b")
 
+    def test_at_repo_and_cwd_conflict_rejected(self):
+        self.seed_repo()
+        code, _, err, fake = self.run_main(
+            ["vm", "@remote-mcp", "--cwd", "/tmp", "x", "pwd"])
+        self.assertEqual(code, 2)
+        self.assertIn("both given", err)
+        self.assertEqual(fake.calls, [])
+
+    def test_save_repos_refuses_symlink(self):
+        target = os.path.join(self.tmp.name, "other.json")
+        with open(target, "w") as fh:
+            fh.write("{}\n")
+        os.symlink(target, mcp_lib.repos_path())
+        with self.assertRaises(mcp_lib.CliError):
+            mcp_lib.save_repos({"schema_version": 1, "hosts": {}})
+
+    def test_repos_sync_skips_files_and_hidden(self):
+        sc = {"entries": [
+            {"path": "/home/muse/workspace/dev/repos",
+             "entries": [
+                 {"name": "real-repo", "directory": True},
+                 {"name": "README.md", "directory": False},
+                 {"name": ".hidden", "directory": True},
+             ]}]}
+        code, out, _, _ = self.run_main(
+            ["vm", "repos", "sync"], [fake_result(sc)])
+        self.assertEqual(code, 0)
+        repos = mcp_lib.load_repos()["hosts"]["vm"]["repos"]
+        self.assertIn("real-repo", repos)
+        self.assertNotIn("README.md", repos)
+        self.assertNotIn(".hidden", repos)
+
     def test_env_script_applied_to_exec_only(self):
         self.seed_repo(env_script="~/toolchains/env.sh",
                        env={"GOTMPDIR": "/tmp/go"})
@@ -239,7 +271,10 @@ class TestRepos(T0aBase):
 class TestCliSurface(T0aBase):
     def test_help_variants_no_client(self):
         for argv in (["--help"], ["vm", "--help"], ["vm", "r", "--help"],
-                     ["vm", "-h"], ["vm", "g", "--help"]):
+                     ["vm", "-h"], ["vm", "g", "--help"],
+                     ["vm", "wait", "unit", "--help"],
+                     ["vm", "g", "d", "--help"],
+                     ["vm", "bridge", "run", "--help"]):
             code, out, err, fake = self.run_main(argv)
             self.assertEqual(code, 0, argv)
             self.assertTrue(out.strip(), argv)
@@ -325,6 +360,22 @@ class TestInstaller(T0aBase):
         os.symlink("/etc/hostname", os.path.join(real, "vm2"))
         with self.assertRaises(SystemExit):
             mod.main(["--mode", "opt-in", "--dest", real])
+
+    def test_dry_run_shows_unified_diff_and_rejects_unsafe_deskgw(self):
+        dest = os.path.join(self.tmp.name, "diffbin")
+        os.makedirs(dest)
+        with open(os.path.join(dest, "desk"), "w") as fh:
+            fh.write("#!/bin/sh\necho old\n")
+        mod = self.installer()
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(mod.main(
+                ["--mode", "opt-in", "--dry-run", "--dest", dest]), 0)
+        self.assertIn("--- ", out.getvalue())
+        self.assertIn("-echo old", out.getvalue())
+        with self.assertRaises(SystemExit):
+            mod.main(["--mode", "opt-in", "--dest", dest,
+                      "--deskgw-py", 'foo";id;#'])
 
     def test_readonly_dest_fails_cleanly(self):
         dest = os.path.join(self.tmp.name, "ro")

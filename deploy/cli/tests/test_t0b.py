@@ -110,6 +110,16 @@ class TestRead(T0aBase):
         self.assertEqual(json.loads(fake.calls[0]["input"])["tail_lines"],
                          5)
 
+    def test_read_tail_with_line_numbers_and_bad_ints_exit2(self):
+        for argv in (["vm", "r", "-n", "-t", "5", "a.log"],
+                     ["vm", "r", "--tail=abc", "a.log"],
+                     ["vm", "r", "-C", "-2", "a.go:5"],
+                     ["vm", "s", "-C", "-1", "pat"],
+                     ["vm", "s", "-d", "0", "pat"]):
+            code, _, _, fake = self.run_main(argv)
+            self.assertEqual(code, 2, argv)
+            self.assertEqual(fake.calls, [], argv)
+
 
 class TestGitBatch(T0aBase):
     def test_git_status_log_diff_show_blame(self):
@@ -211,6 +221,16 @@ class TestCapSleepEnoent(T0aBase):
             self.assertEqual(fh.read(), body)
         self.assertIn(path, out)
 
+    def test_cap_long_final_line_keeps_tail_nonempty(self):
+        body = "head\n" + ("Z" * 500) + "\n"
+        sc = {"output": body, "running": False, "exit_code": 0}
+        code, out, _, _ = self.run_main(
+            ["vm", "--cap", "120", "x", "emit"], [fake_result(sc)])
+        self.assertEqual(code, 0)
+        self.assertIn("output capped at 120 chars", out)
+        after_marker = out.split("output capped at 120 chars", 1)[1]
+        self.assertIn("ZZZZZZZZ", after_marker)
+
     def test_cap_under_limit_no_spill(self):
         sc = {"output": "hi\n", "running": False, "exit_code": 0}
         code, out, _, _ = self.run_main(
@@ -265,9 +285,13 @@ class TestCapSleepEnoent(T0aBase):
             [fake_result(sc)])
         self.assertIn("warning: sleep", err)
 
-    def test_enoent_hint_no_cold_daemon(self):
+    def test_enoent_hint_no_cold_daemon_even_on_stale_socket(self):
         sock_dir = os.path.join(self.tmp.name, "socks")
         os.makedirs(sock_dir)
+        # Stale socket file on disk (no listener): must NOT call client.py.
+        stale = os.path.join(sock_dir, ".pi-muse-mcp.sock")
+        with open(stale, "w") as fh:
+            fh.write("")
         with mock.patch.dict(os.environ,
                              {"MCP_CLI_SOCK_DIR": sock_dir}):
             sc = {"entries": [{"path": "missing.txt",
@@ -276,7 +300,7 @@ class TestCapSleepEnoent(T0aBase):
                 ["vm", "--probe-other", "r", "missing.txt"],
                 [fake_result(sc)])
             self.assertEqual(code, 1)
-            # Only the original read; no sibling probe spawned.
+            # Only the original read; stale socket never spawns client.py.
             self.assertEqual(len(fake.calls), 1)
 
     def test_enoent_hint_local_and_sibling_repo(self):

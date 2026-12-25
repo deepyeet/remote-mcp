@@ -130,6 +130,32 @@ class TestMirrorAudit(T2Base):
         self.assertEqual(entry["unique_commits"],
                          [git(mirror, "rev-parse", "HEAD")])
 
+    def test_detached_head_unique_commit_blocked(self):
+        mirror = self.mirror()
+        git(mirror, "checkout", "-q", "--detach", "HEAD")
+        commit_more(mirror, "detached unique\n", "detached")
+        entry = mirror_audit.audit_mirror(
+            mirror, {"mirror": self.canonical})
+        self.assertEqual(entry["classification"], "BLOCKED_UNIQUE_DATA")
+        self.assertEqual(entry["unique_count"], 1)
+
+    def test_failed_git_status_never_clean(self):
+        mirror = self.mirror()
+        orig = mirror_audit.git
+        def fake_git(repo, *args, **kw):
+            if args and args[0] == "status":
+                return (128, "", "fatal: corrupt index")
+            return orig(repo, *args, **kw)
+        mirror_audit.git = fake_git
+        try:
+            entry = mirror_audit.audit_mirror(
+                mirror, {"mirror": self.canonical})
+        finally:
+            mirror_audit.git = orig
+        self.assertEqual(entry["classification"], "BLOCKED_UNIQUE_DATA")
+        self.assertTrue(any("git status failed" in r
+                            for r in entry["reasons"]))
+
     def test_not_a_repo_and_missing_blocked(self):
         plain = os.path.join(self.tmp.name, "plain")
         os.makedirs(plain)
@@ -204,6 +230,13 @@ class TestBundleAudit(T2Base):
             bundle, {"other": self.canonical})
         self.assertEqual(entry["classification"], "BLOCKED_UNIQUE_DATA")
         self.assertTrue(entry["refs_missing_from_canonical"])
+
+    def test_unmapped_bundle_is_blocked_never_clean(self):
+        bundle = self.make_bundle(self.canonical, "unmapped.bundle")
+        entry = mirror_audit.audit_bundle(bundle, {})
+        self.assertEqual(entry["classification"], "BLOCKED_UNIQUE_DATA")
+        self.assertTrue(any("no canonical repo mapped" in r
+                            for r in entry["reasons"]))
 
     def test_corrupt_and_missing_bundle_blocked_corrupt(self):
         corrupt = os.path.join(self.tmp.name, "corrupt.bundle")

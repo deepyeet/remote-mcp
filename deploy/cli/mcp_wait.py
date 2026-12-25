@@ -90,8 +90,7 @@ def _parse_wait_args(kind, rest):
             i += 1
         else:
             die(f"wait {kind}: unknown flag {tok!r}")
-    return pos, (timeout or DEFAULT_TIMEOUT), _slice_ms(slice_flag), \
-        turn, quiet
+    return pos, timeout, _slice_ms(slice_flag), turn, quiet
 
 
 def _validate_bridge(name, turn):
@@ -164,6 +163,22 @@ def _wait_loop(ctx, call, kind, target, base_args, timeout, slice_ms,
         sc, _ = call(ctx, "wait_for", args)
         sliced_ms += args["timeout_ms"]
         if sc.get("matched"):
+            if bridge is not None:
+                event = None
+                raw_line = sc.get("line")
+                if isinstance(raw_line, str) and raw_line.strip():
+                    try:
+                        event = json.loads(raw_line).get("event")
+                    except ValueError:
+                        event = None
+                if event == "error":
+                    print(f"[{ctx.label}] wait {kind} {target}: error",
+                          file=sys.stderr)
+                    return 1
+                if event == "timeout":
+                    print(f"[{ctx.label}] wait {kind} {target}: timeout",
+                          file=sys.stderr)
+                    return 124
             if not quiet:
                 print(f"[{ctx.label}] wait {kind} {target}: matched "
                       f"({sc.get('elapsed_ms')}ms slice)")
@@ -180,14 +195,21 @@ def _wait_loop(ctx, call, kind, target, base_args, timeout, slice_ms,
 
 
 def _bridge_verdict(ctx, call, name, turn, quiet):
-    """0 terminal, 1 dead/unknown, None still running."""
+    """0 done, 124 timeout, 1 error/dead/unknown, None still running."""
     status = bridge_status(ctx, call, name, turn)
     state = status.get("state")
-    if state in ("done", "error", "timeout"):
+    if state == "done":
         if not quiet:
-            print(f"[{ctx.label}] wait bridge {name} turn {turn}: "
-                  f"{state}")
+            print(f"[{ctx.label}] wait bridge {name} turn {turn}: done")
         return 0
+    if state == "timeout":
+        print(f"[{ctx.label}] wait bridge {name} turn {turn}: timeout",
+              file=sys.stderr)
+        return 124
+    if state == "error":
+        print(f"[{ctx.label}] wait bridge {name} turn {turn}: error",
+              file=sys.stderr)
+        return 1
     if state != "running":
         print(f"[{ctx.label}] wait bridge {name} turn {turn}: worker "
               f"{state} (pid {status.get('pid')}); not waiting",
@@ -203,6 +225,8 @@ def do_wait(ctx, rest, call):
     if kind not in ("unit", "port", "file", "bridge"):
         die(f"wait: unknown kind {kind!r} (unit|port|file|bridge)")
     pos, timeout, slice_ms, turn, quiet = _parse_wait_args(kind, rest)
+    timeout = timeout if timeout is not None else (
+        ctx.timeout or DEFAULT_TIMEOUT)
     quiet = quiet or ctx.quiet
     if kind == "unit":
         if len(pos) != 1 or turn:
@@ -350,8 +374,9 @@ def _bridge_run(ctx, rest, call):
             mcp_lib.expand_remote(cwd), "--prompt-file", remote_temp]
     if model:
         argv += ["--model", model]
-    if timeout:
-        argv += ["--timeout", str(timeout)]
+    eff_timeout = timeout or ctx.timeout
+    if eff_timeout:
+        argv += ["--timeout", str(eff_timeout)]
     if bg:
         argv.append("--bg")
     try:
