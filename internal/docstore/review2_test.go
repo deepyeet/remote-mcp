@@ -178,8 +178,8 @@ func TestExportGuardCloseBackupRefcount(t *testing.T) {
 	// Guard refcount: two owners, one release leaves the guard held.
 	hash, _ := hashOfArtifactID(src.ArtifactID)
 	s.mu.Lock()
-	s.guardCommitLocked(job1, []string{hash})
-	s.guardCommitLocked(job2, []string{hash})
+	s.guardCommitLocked(job1, "", []string{hash})
+	s.guardCommitLocked(job2, "", []string{hash})
 	s.unguardCommitLocked(job1, []string{hash})
 	stillHeld := s.isCommittingArtifactLocked(hash) && s.committingByOtherLocked(hash, job1)
 	s.unguardCommitLocked(job2, []string{hash})

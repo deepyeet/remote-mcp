@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/tools/document_render.schema.json",
+  "title": "document_render Tool Schema",
+  "description": "Tool contract for document_render (sync, read/full, R=T D=F I=T O=F). Caps DPI <= 300 (default 150), max_images <= 4, and total_image_bytes <= 2516582 (2.4 MiB raw) so base64 MCP messages remain under 4 MiB. Consumers MUST extract InputSchema from #/$defs/input and OutputSchema from #/$defs/output.",
+  "$defs": {
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source"],
+      "properties": {
+        "source": { "$ref": "../envelope.schema.json#/$defs/SourceRef" },
+        "pages": { "$ref": "../envelope.schema.json#/$defs/PageRange" },
+        "ref": { "$ref": "../cursor_ref.schema.json#/$defs/HitRefToken" },
+        "region": { "$ref": "../envelope.schema.json#/$defs/PdfRect" },
+        "dpi": {
+          "type": "integer",
+          "minimum": 72,
+          "maximum": 300,
+          "default": 150
+        },
+        "contact_sheet": {
+          "type": "boolean",
+          "default": false
+        },
+        "max_images": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4,
+          "default": 4
+        },
+        "password_ref": { "$ref": "../envelope.schema.json#/$defs/PasswordRef" },
+        "_ack": { "$ref": "../envelope.schema.json#/$defs/AckFlag" }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "artifact_id",
+        "rendered_count",
+        "total_image_bytes",
+        "render_artifact_ids"
+      ],
+      "properties": {
+        "artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "rendered_count": { "type": "integer", "minimum": 0, "maximum": 4 },
+        "total_image_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2516582,
+          "description": "Total raw bytes across inline MCP ImageContent blocks, capped at 2.4 MiB (2516582 bytes)."
+        },
+        "render_artifact_ids": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+          "maxItems": 4
+        },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      }
+    }
+  }
+}

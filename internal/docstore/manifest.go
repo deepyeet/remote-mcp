@@ -453,6 +453,11 @@ func (s *Store) scanManifests() error {
 			// as provenance. Incoherent manifests are quarantined.
 			if !ok || s.validateManifestJobCoherenceLocked(job, m) != nil {
 				s.quarantine(f.rel, "manifest")
+			} else if fi, err := s.fsys.Root.Lstat(f.rel); err == nil {
+				if s.manifestBytes == nil {
+					s.manifestBytes = map[string]int64{}
+				}
+				s.manifestBytes[jobID] = fi.Size()
 			}
 		}
 	}
@@ -563,6 +568,7 @@ func (s *Store) writeManifestLocked(m *Manifest) error {
 		if err := s.fsys.syncDirOp("manifest", "artifacts/manifests"); err != nil {
 			return s.fsys.markAmbiguous("manifest", manifestRel(cp.JobID), err)
 		}
+		s.recordManifestBytesLocked(cp.JobID, int64(len(raw)))
 		return nil
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -580,12 +586,39 @@ func (s *Store) writeManifestLocked(m *Manifest) error {
 			return fmt.Errorf("%w: manifest already exists with different content", ErrExists)
 		}
 	}
+	s.recordManifestBytesLocked(cp.JobID, int64(len(raw)))
 	return nil
+}
+
+// recordManifestBytesLocked accounts a persisted manifest toward
+// docstore quota (manifest quota minor, round 3).
+func (s *Store) recordManifestBytesLocked(jobID string, size int64) {
+	if s.manifestBytes == nil {
+		s.manifestBytes = map[string]int64{}
+	}
+	s.manifestBytes[jobID] = size
+	s.reconcileQuotaLocked()
 }
 
 func mustJSON(v any) []byte {
 	raw, _ := json.Marshal(v)
 	return raw
+}
+
+// ManifestEncodedSize returns the exact byte size writeManifestLocked
+// will persist for m (clone + normalize + marshal), so quota
+// estimates reserve the real manifest size instead of an
+// approximation that normalize/review-fill can grow past
+// (manifest estimate, round 4). Callers that fill Outputs/
+// ReviewItems in Complete must populate them first, as
+// buildManifest does.
+func ManifestEncodedSize(m *Manifest) int64 {
+	if m == nil {
+		return 0
+	}
+	cp := m.clone()
+	cp.normalize()
+	return int64(len(mustJSON(cp)))
 }
 
 // validateManifestCrossLocked checks manifest refs against the job
@@ -684,6 +717,15 @@ func (s *Store) WriteManifest(m *Manifest) error {
 	}
 	if err := s.validateManifestCrossLocked(job.PrincipalHash, cp, nil); err != nil {
 		return err
+	}
+	// A backfilled manifest is new docstore disk: admit it against
+	// quota unless an identical one is already accounted.
+	if _, accounted := s.manifestBytes[cp.JobID]; !accounted {
+		if _, err := s.fsys.Root.Lstat(manifestRel(cp.JobID)); err != nil {
+			if err := s.admitLocked(job.PrincipalHash, int64(len(mustJSON(cp))), 0); err != nil {
+				return err
+			}
+		}
 	}
 	return s.writeManifestLocked(cp)
 }

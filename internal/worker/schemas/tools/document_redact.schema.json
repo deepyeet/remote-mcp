@@ -1,0 +1,256 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/tools/document_redact.schema.json",
+  "title": "document_redact Tool Schema",
+  "description": "Tool contract for document_redact (async, v1.1, full, R=F D=F I=F O=F). ENFORCEMENT GATE (NOT ADVISORY): schema and runtime validation fail closed on both Go and Python sides. Retry-safe ONLY when idempotency_key is supplied. True fresh-PDF rebuild redaction (never black-box overlay) failing closed with redaction_residue on any residue across 11 sentinel channels. mode='apply' requires preview_artifact_id unless explicit_bboxes_only=true (in which case all targets must have kind='bbox'). preview_binding_hash binds source_artifact_id, scope, dpi, re_ocr, and mandatory non-empty normalized targets; equivalent raw forms normalize identically while altered or missing targets fail verification. Consumers MUST extract InputSchema from #/$defs/input and OutputSchema from #/$defs/output.",
+  "$defs": {
+    "PiiCategory": {
+      "type": "string",
+      "enum": ["card_number", "ssn", "phone", "email", "bank_account", "my_number", "passport", "address", "dob", "all"]
+    },
+    "TargetText": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "query"],
+      "properties": {
+        "kind": { "type": "string", "const": "text" },
+        "query": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "case_sensitive": { "type": "boolean", "default": false },
+        "whole_word": { "type": "boolean", "default": false },
+        "pages": { "$ref": "../envelope.schema.json#/$defs/PageRange" },
+        "expand_pt": { "type": "number", "minimum": 0, "maximum": 36, "default": 3 }
+      }
+    },
+    "TargetRegex": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "pattern"],
+      "properties": {
+        "kind": { "type": "string", "const": "regex" },
+        "pattern": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Linear-time RE2 regex pattern (<= 256 chars)."
+        },
+        "case_sensitive": { "type": "boolean", "default": true },
+        "pages": { "$ref": "../envelope.schema.json#/$defs/PageRange" },
+        "expand_pt": { "type": "number", "minimum": 0, "maximum": 36, "default": 3 }
+      }
+    },
+    "TargetPii": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "categories"],
+      "properties": {
+        "kind": { "type": "string", "const": "pii" },
+        "categories": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/PiiCategory" },
+          "minItems": 1,
+          "maxItems": 10,
+          "uniqueItems": true
+        },
+        "pages": { "$ref": "../envelope.schema.json#/$defs/PageRange" },
+        "expand_pt": { "type": "number", "minimum": 0, "maximum": 36, "default": 3 }
+      }
+    },
+    "TargetBbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "page", "rect"],
+      "properties": {
+        "kind": { "type": "string", "const": "bbox" },
+        "page": { "$ref": "../envelope.schema.json#/$defs/PageNumber" },
+        "rect": { "$ref": "../envelope.schema.json#/$defs/PdfRect" },
+        "expand_pt": { "type": "number", "minimum": 0, "maximum": 36, "default": 3 }
+      },
+      "description": "Explicit PDF-point bounding box in visible post-/Rotate CropBox top-left coordinates."
+    },
+    "TargetField": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "field_names"],
+      "properties": {
+        "kind": { "type": "string", "const": "field" },
+        "field_names": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 256 },
+          "minItems": 1,
+          "maxItems": 200,
+          "uniqueItems": true
+        },
+        "pages": { "$ref": "../envelope.schema.json#/$defs/PageRange" },
+        "expand_pt": { "type": "number", "minimum": 0, "maximum": 36, "default": 3 }
+      }
+    },
+    "RedactTarget": {
+      "oneOf": [
+        { "$ref": "#/$defs/TargetText" },
+        { "$ref": "#/$defs/TargetRegex" },
+        { "$ref": "#/$defs/TargetPii" },
+        { "$ref": "#/$defs/TargetBbox" },
+        { "$ref": "#/$defs/TargetField" }
+      ],
+      "description": "Discriminated redaction target union (5 kinds: text, regex, pii, bbox, field)."
+    },
+    "VerificationReport": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "channels_checked",
+        "residue_count",
+        "detector_rerun_hits",
+        "mask_uniform",
+        "outside_ssim_min"
+      ],
+      "properties": {
+        "channels_checked": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "body_text",
+              "split_tj",
+              "ocr_layer",
+              "info_dict",
+              "xmp_metadata",
+              "outlines",
+              "embedded_files",
+              "annotations",
+              "acroform_values",
+              "thumbnails",
+              "incremental_history"
+            ]
+          },
+          "maxItems": 16
+        },
+        "residue_count": { "type": "integer", "minimum": 0 },
+        "detector_rerun_hits": { "type": "integer", "minimum": 0 },
+        "mask_uniform": { "type": "boolean" },
+        "outside_ssim_min": { "type": "number", "minimum": 0, "maximum": 1 },
+        "affected_pages": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/PageNumber" },
+          "maxItems": 2000
+        }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "mode", "targets"],
+      "properties": {
+        "source": { "$ref": "../envelope.schema.json#/$defs/SourceRef" },
+        "mode": { "type": "string", "enum": ["preview", "apply"] },
+        "targets": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/RedactTarget" },
+          "minItems": 1,
+          "maxItems": 200
+        },
+        "preview_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "preview_binding_hash": {
+          "$ref": "../envelope.schema.json#/$defs/SHA256Hex",
+          "description": "REQUIRED on mode='apply' unless explicit_bboxes_only=true. Canonical SHA-256 preview binding digest returned by mode='preview' and stored on the preview ArtifactGrantRecord keyed by preview_artifact_id. Server MUST look up stored binding by preview_artifact_id and verify both hash and exact normalized target match (never trusting client hash alone)."
+        },
+        "explicit_bboxes_only": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, permits mode='apply' without preview_artifact_id ONLY if every target has kind='bbox'."
+        },
+        "scope": {
+          "type": "string",
+          "enum": ["affected_pages", "all_pages"],
+          "default": "affected_pages"
+        },
+        "dpi": {
+          "type": "integer",
+          "minimum": 150,
+          "maximum": 600,
+          "default": 300
+        },
+        "re_ocr": { "type": "boolean", "default": true },
+        "password_ref": { "$ref": "../envelope.schema.json#/$defs/PasswordRef" },
+        "idempotency_key": { "$ref": "../envelope.schema.json#/$defs/IdempotencyKey" },
+        "wait_ms": { "$ref": "../envelope.schema.json#/$defs/WaitMs" },
+        "_ack": { "$ref": "../envelope.schema.json#/$defs/AckFlag" }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "mode": { "const": "apply" } },
+            "required": ["mode"],
+            "not": {
+              "properties": { "explicit_bboxes_only": { "const": true } },
+              "required": ["explicit_bboxes_only"]
+            }
+          },
+          "then": { "required": ["preview_artifact_id", "preview_binding_hash"] }
+        },
+        {
+          "if": {
+            "properties": { "explicit_bboxes_only": { "const": true } },
+            "required": ["explicit_bboxes_only"]
+          },
+          "then": {
+            "properties": {
+              "targets": {
+                "items": {
+                  "properties": { "kind": { "const": "bbox" } },
+                  "required": ["kind"]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "CompletedOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job_id",
+        "state",
+        "mode",
+        "redacted_regions",
+        "verification_passed",
+        "verification_report"
+      ],
+      "properties": {
+        "job_id": { "$ref": "../envelope.schema.json#/$defs/JobID" },
+        "state": { "type": "string", "const": "completed" },
+        "mode": { "type": "string", "enum": ["preview", "apply"] },
+        "output_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "preview_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "preview_binding_hash": { "$ref": "../envelope.schema.json#/$defs/SHA256Hex" },
+        "preview_deleted": { "type": "boolean" },
+        "redacted_regions": { "type": "integer", "minimum": 0 },
+        "verification_passed": { "type": "boolean" },
+        "verification_report": { "$ref": "#/$defs/VerificationReport" },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "mode": { "const": "apply" } }, "required": ["mode"] },
+          "then": {
+            "required": ["output_artifact_id"],
+            "properties": { "verification_passed": { "const": true } }
+          }
+        },
+        {
+          "if": { "properties": { "mode": { "const": "preview" } }, "required": ["mode"] },
+          "then": { "required": ["preview_artifact_id", "preview_binding_hash"] }
+        }
+      ]
+    },
+    "output": {
+      "oneOf": [
+        { "$ref": "../envelope.schema.json#/$defs/AsyncPendingOutput" },
+        { "$ref": "#/$defs/CompletedOutput" },
+        { "$ref": "../envelope.schema.json#/$defs/AsyncFailedOutput" },
+        { "$ref": "../envelope.schema.json#/$defs/AsyncCancelledOutput" }
+      ]
+    }
+  }
+}

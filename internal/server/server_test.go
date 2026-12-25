@@ -24,6 +24,18 @@ import (
 
 const testToken = "test-token-test-token-test-token-0123456789"
 
+// tempDir0700 returns a t.TempDir() tightened to 0700 so tests exercising
+// checkParentSafety / OpenAudit / LoadConfig pass reliably under umask 0002
+// without weakening production parent-directory checks.
+func tempDir0700(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func writeConfig(t *testing.T, perm os.FileMode, mutate func(map[string]any)) string {
 	t.Helper()
 	sum := sha256.Sum256([]byte(testToken))
@@ -135,18 +147,70 @@ func TestAuth(t *testing.T) {
 }
 
 func TestSummarizeArgsRedacts(t *testing.T) {
-	out := SummarizeArgs(json.RawMessage(`{"cmd":"ls -la","env":{"SECRET":"hunter2"},"content":"file body","path":"/tmp/x"}`))
+	out := SummarizeArgs(json.RawMessage(`{"cmd":"ls -la","env":{"SECRET":"hunter2"},"content":"file body","path":"/tmp/x","mode":"bad secret mode","values":{"password":"FORM_VAL_SENTINEL"}}`))
 	blob, _ := json.Marshal(out)
-	if strings.Contains(string(blob), "hunter2") || strings.Contains(string(blob), "file body") {
-		t.Fatalf("audit summary leaked values: %s", blob)
+	for _, sentinel := range []string{"hunter2", "file body", "bad secret mode", "FORM_VAL_SENTINEL"} {
+		if strings.Contains(string(blob), sentinel) {
+			t.Fatalf("audit summary leaked %q: %s", sentinel, blob)
+		}
 	}
 	if out["cmd"] != "ls -la" {
 		t.Fatalf("cmd not kept: %v", out)
 	}
 }
 
+func TestSummarizeDocumentArgsCA2(t *testing.T) {
+	raw := json.RawMessage(`{
+		"source": "/home/muse/secret/invoice.pdf",
+		"export_path": "/home/muse/export/out.pdf",
+		"password_ref": "pw_secret_ref",
+		"action": "delete",
+		"mode": "INVALID SECRET/PATH",
+		"profile": "balanced",
+		"recipe": "receipt_archive",
+		"dry_run": true,
+		"limit": 25,
+		"artifact_id": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+		"job_id": "job_0123456789abcdef0123456789abcdef",
+		"values": {"password": "CA2_SENTINEL_VALUE_1", "api_key": "CA2_SENTINEL_VALUE_2"},
+		"records": [{"password": "CA2_SENTINEL_RECORD_3", "ssn": "123-45-6789"}],
+		"overrides": {"field_overrides": {"password": "CA2_SENTINEL_OVERRIDE_4"}},
+		"field_overrides": {"secret_field": "CA2_SENTINEL_OVERRIDE_5"},
+		"query": "CA2_SENTINEL_QUERY_6"
+	}`)
+	out := SummarizeDocumentArgs(raw)
+	blob, _ := json.Marshal(out)
+	s := string(blob)
+	for _, forbidden := range []string{
+		"/home/muse", "invoice.pdf", "out.pdf", "pw_secret_ref",
+		"INVALID SECRET", "CA2_SENTINEL_VALUE_1", "CA2_SENTINEL_VALUE_2",
+		"CA2_SENTINEL_RECORD_3", "123-45-6789", "CA2_SENTINEL_OVERRIDE_4",
+		"CA2_SENTINEL_OVERRIDE_5", "CA2_SENTINEL_QUERY_6", "secret_field",
+	} {
+		if strings.Contains(s, forbidden) {
+			t.Fatalf("SummarizeDocumentArgs leaked %q: %s", forbidden, s)
+		}
+	}
+	if out["action"] != "delete" || out["profile"] != "balanced" || out["job_id"] != "job_0123456789abcdef0123456789abcdef" || out["recipe"] != "receipt_archive" {
+		t.Fatalf("valid doc enums not kept: %v", out)
+	}
+	if out["dry_run"] != true || out["limit"] != int64(25) {
+		t.Fatalf("valid doc bool/int not kept: %v", out)
+	}
+	if !strings.HasPrefix(fmt.Sprint(out["values"]), "<redacted 2 entries,") {
+		t.Fatalf("values summary missing entry count: %v", out["values"])
+	}
+	if !strings.HasPrefix(fmt.Sprint(out["records"]), "<redacted 1 items,") {
+		t.Fatalf("records summary missing item count: %v", out["records"])
+	}
+	if SanitizeAuditErrorCode("worker_unavailable") != "worker_unavailable" ||
+		SanitizeAuditErrorCode("raw error /home/muse/secret") != "validation_failed" {
+		t.Fatal("SanitizeAuditErrorCode failed")
+	}
+}
+
 func TestAuditWritesJSONL0600(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	path := filepath.Join(tempDir0700(t), "audit.jsonl")
 	a, err := OpenAudit(path)
 	if err != nil {
 		t.Fatal(err)
@@ -395,7 +459,7 @@ func TestDocumentPackConfigFailClosed(t *testing.T) {
 	}
 	// Password refs file: 0600 regular file only.
 	pack = validPack(t)
-	pwFile := filepath.Join(t.TempDir(), "doc-passwords.json")
+	pwFile := filepath.Join(tempDir0700(t), "doc-passwords.json")
 	if err := os.WriteFile(pwFile, []byte("{}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -550,8 +614,8 @@ func TestConfigExampleLoads(t *testing.T) {
 	// modes. Point audit_log at a temp file, like the token.
 	data = []byte(strings.Replace(string(data),
 		"/home/muse/.local/state/remote-mcp/audit.jsonl",
-		filepath.Join(t.TempDir(), "audit.jsonl"), 1))
-	path := filepath.Join(t.TempDir(), "config.json")
+		filepath.Join(tempDir0700(t), "audit.jsonl"), 1))
+	path := filepath.Join(tempDir0700(t), "config.json")
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -1287,7 +1351,7 @@ func TestDocumentPackHomeFromEffectiveAccount(t *testing.T) {
 	if err != nil {
 		t.Skipf("effective home unavailable: %v", err)
 	}
-	fakeHome := t.TempDir()
+	fakeHome := tempDir0700(t)
 	t.Setenv("HOME", fakeHome)
 	// Root under the spoofed HOME/.ssh is fine: it is not the
 	// effective account's credential directory.
@@ -1309,7 +1373,7 @@ func TestDocumentPackHomeFromEffectiveAccount(t *testing.T) {
 	}
 	// Password file in ~/.config/remote-mcp loads; aliasing the
 	// config file or putting the socket in ~/.config does not.
-	home := t.TempDir()
+	home := tempDir0700(t)
 	configDir := filepath.Join(home, ".config", "remote-mcp")
 	if err := os.MkdirAll(configDir, 0o700); err != nil {
 		t.Fatal(err)
@@ -1775,7 +1839,7 @@ func TestSessionBinderGETDoesNotRefresh(t *testing.T) {
 // owned by the effective account (like root-owned /tmp above the
 // temp dir) is the exception.
 func TestCheckParentSafetyChainToRoot(t *testing.T) {
-	base := t.TempDir()
+	base := tempDir0700(t)
 	shared := filepath.Join(base, "shared")
 	inner := filepath.Join(shared, "inner")
 	if err := os.MkdirAll(inner, 0o700); err != nil {
@@ -1942,7 +2006,7 @@ func TestAuditLogPathValidation(t *testing.T) {
 	})); err == nil {
 		t.Fatal("relative audit_log accepted")
 	}
-	dir := t.TempDir()
+	dir := tempDir0700(t)
 	target := filepath.Join(dir, "target.jsonl")
 	if err := os.WriteFile(target, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -1984,7 +2048,7 @@ func TestAuditLogPathValidation(t *testing.T) {
 		t.Fatal("audit_log aliasing config accepted")
 	}
 	// Audit inside tsnet state rejects; beside it loads.
-	stateDir := t.TempDir()
+	stateDir := tempDir0700(t)
 	if _, err := LoadConfigForInstance(writeConfig(t, 0o600, func(c map[string]any) {
 		c["audit_log"] = filepath.Join(stateDir, "tsnet", "audit.jsonl")
 	}), stateDir); err == nil {
@@ -2008,7 +2072,7 @@ func TestAuditLogPathValidation(t *testing.T) {
 	if _, err := OpenAudit(hard); err == nil {
 		t.Fatal("OpenAudit accepted hard-linked audit log")
 	}
-	open := filepath.Join(t.TempDir(), "audit.jsonl")
+	open := filepath.Join(tempDir0700(t), "audit.jsonl")
 	if err := os.WriteFile(open, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}

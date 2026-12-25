@@ -24,6 +24,7 @@ import (
 
 	"github.com/deepyeet/remote-mcp/internal/protocol"
 	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -98,6 +99,15 @@ func New(opts Options) *mcp.Server {
 	}
 	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			// B1: the SDK's "unknown tool %q" error echoes the caller's
+			// name verbatim; refuse unregistered names generically first.
+			if method == "tools/call" {
+				if params, ok := req.GetParams().(*mcp.CallToolParamsRaw); ok && params != nil {
+					if _, known := order[params.Name]; !known {
+						return nil, &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: "unknown tool requested"}
+					}
+				}
+			}
 			result, err := next(ctx, method, req)
 			if err == nil && method == "tools/list" {
 				if list, ok := result.(*mcp.ListToolsResult); ok {

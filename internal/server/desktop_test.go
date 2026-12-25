@@ -135,8 +135,11 @@ func TestDesktopProxyAuthAndAudit(t *testing.T) {
 		func(c map[string]any) { c["desktop_socket"] = "relative.sock" })); err == nil {
 		t.Fatal("relative desktop_socket accepted")
 	}
-	auditPath := filepath.Join(t.TempDir(), "audit.jsonl")
-	audit, _ := OpenAudit(auditPath)
+	auditPath := filepath.Join(tempDir0700(t), "audit.jsonl")
+	audit, err := OpenAudit(auditPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	sock := unixUpstream(t, http.HandlerFunc(
 		func(w http.ResponseWriter, r *http.Request) {
 			io.ReadAll(r.Body)
