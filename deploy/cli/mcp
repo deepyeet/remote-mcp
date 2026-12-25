@@ -657,6 +657,7 @@ def follow(ctx, pos, capper):
 def read_to_end(ctx, pos, capper, first=None):
     """Print the first result, if any, then follow the session. Returns the
     exit status. Ctrl-C leaves the remote command running."""
+    start = pos.offset  # where the capped display below begins
     try:
         if first is not None:
             show_result(first, pos, capper)
@@ -668,7 +669,13 @@ def read_to_end(ctx, pos, capper, first=None):
         return interrupt_status(err)
     finally:
         if capper is not None:
-            capper.finish()
+            try:
+                capper.finish()
+            except KeyboardInterrupt:
+                # A second interrupt cut the capped display short, and
+                # pos may already be past bytes it never showed.
+                resume_line(ctx, pos.session_id, start)
+                raise
     return 1 if first is None else exit_status(first)
 
 
