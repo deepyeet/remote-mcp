@@ -1674,6 +1674,59 @@ func (p *Pack) checkPasswordRefs(pre *preflightResult) *protocol.StructuredError
 	return nil
 }
 
+// verifyResumeParent enforces the U2.6 review-resume invariant
+// preflight (the worker re-verifies against the parent manifest):
+// resume_from_job must name a completed document_pipeline job owned
+// by the principal, with the same recipe and the same ordered
+// unique input artifact ids (parent hash match). Index-keyed
+// overrides depend on input order, so order is part of the match;
+// duplicate inputs collapse to first-seen order because the job
+// manifest cannot repeat an (artifact, role) ref. Failures are
+// generic: no cross-principal oracle.
+func (p *Pack) verifyResumeParent(principal, tool string, dry map[string]any, resume string) *protocol.StructuredError {
+	generic := &protocol.StructuredError{
+		ErrorCode:  "validation_failed",
+		Error:      "resume_from_job does not name a completed document_pipeline job with the same recipe and inputs",
+		Hint:       "Resume from the completed job that produced the review items, with identical inputs in the same order.",
+		NextAction: "list_jobs",
+	}
+	if tool != "document_pipeline" {
+		return generic
+	}
+	parent, err := p.store.GetJob(principal, resume)
+	if err != nil || parent.Tool != "document_pipeline" || parent.State != "completed" {
+		return generic
+	}
+	recipe, _ := dry["recipe"].(string)
+	if recipe == "" || parent.Recipe != recipe {
+		return generic
+	}
+	manifest, err := p.store.ReadManifest(principal, resume)
+	if err != nil || manifest.Tool != "document_pipeline" || manifest.Recipe != recipe {
+		return generic
+	}
+	seen := map[string]bool{}
+	var current []string
+	for _, id := range stringListArg(dry["inputs"]) {
+		if id == "" {
+			return generic
+		}
+		if !seen[id] {
+			seen[id] = true
+			current = append(current, id)
+		}
+	}
+	if len(current) != len(manifest.Inputs) {
+		return generic
+	}
+	for i, ref := range manifest.Inputs {
+		if ref.ArtifactID != current[i] {
+			return generic
+		}
+	}
+	return nil
+}
+
 // preflight performs every check that can reject a request BEFORE any source
 // is ingested or any secret is collected (M2): config policy on all nested
 // steps, artifact ACLs, export path and destination, worker-args
@@ -1735,8 +1788,8 @@ func (p *Pack) preflight(ctx context.Context, principal, tool string, args map[s
 		return nil, se
 	}
 	if resume, ok := dry["resume_from_job"].(string); ok && resume != "" {
-		if _, err := p.store.GetJob(principal, resume); err != nil {
-			return nil, &protocol.StructuredError{ErrorCode: "validation_failed", Error: "job not found", NextAction: "list_jobs"}
+		if se := p.verifyResumeParent(principal, tool, dry, resume); se != nil {
+			return nil, se
 		}
 	}
 	out := &preflightResult{args: dry, exportRootIdx: -1, refIDs: refIDs, resolvedMap: resolvedMap}
@@ -2437,6 +2490,7 @@ func (p *Pack) handleAsyncSubmit(ctx context.Context, principal, tool string, ar
 			exportedRelPath:    exportedRelPath,
 			consumePreviewID:   consumePreviewID,
 			consumePreviewHash: consumePreviewHash,
+			resumeFromJob:      resumeFromJobArg(workerArgs),
 			san:                san,
 			secretScope:        scope,
 			quota:              subRes.Reservation,
@@ -2536,6 +2590,29 @@ func (p *Pack) formatAsyncToolOutput(j *docstore.Job) ([]byte, error) {
 	}
 }
 
+// stringListArg normalizes a JSON []any or a rebuilt []string arg.
+func stringListArg(raw any) []string {
+	switch list := raw.(type) {
+	case []string:
+		return list
+	case []any:
+		out := make([]string, 0, len(list))
+		for _, entry := range list {
+			id, _ := entry.(string)
+			out = append(out, id)
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+// resumeFromJobArg extracts the review-resume parent job id.
+func resumeFromJobArg(args map[string]any) string {
+	resume, _ := args["resume_from_job"].(string)
+	return resume
+}
+
 type asyncDispatch struct {
 	jobID              string
 	principal          string
@@ -2549,6 +2626,7 @@ type asyncDispatch struct {
 	exportedRelPath    string
 	consumePreviewID   string
 	consumePreviewHash string
+	resumeFromJob      string     // document_pipeline review-resume lineage
 	san                *Sanitizer // read-only once the job is launched
 	secretScope        string
 	quota              *docstore.QuotaReservation
@@ -3130,9 +3208,25 @@ func (p *Pack) buildManifest(d asyncDispatch, blobs []docstore.ProducedBlob, sta
 	if finishedAt.Before(startedAt) {
 		finishedAt = startedAt
 	}
-	inputs := make([]docstore.ManifestArtifactRef, 0, len(d.inputRefs))
+	// Pipeline manifest inputs are exactly the ordered unique
+	// recipe inputs (parent hash match for review-resume), not every
+	// referenced artifact (quad-override keys, preview ids).
+	manifestInputRefs := d.inputRefs
+	if d.tool == "document_pipeline" {
+		if raw := stringListArg(d.workerArgs["inputs"]); len(raw) > 0 {
+			seen := map[string]bool{}
+			manifestInputRefs = nil
+			for _, id := range raw {
+				if id != "" && !seen[id] {
+					seen[id] = true
+					manifestInputRefs = append(manifestInputRefs, id)
+				}
+			}
+		}
+	}
+	inputs := make([]docstore.ManifestArtifactRef, 0, len(manifestInputRefs))
 	var inputIDs []string
-	for _, aid := range d.inputRefs {
+	for _, aid := range manifestInputRefs {
 		sum, err := p.store.Info(d.principal, aid)
 		if err != nil {
 			continue
@@ -3199,6 +3293,7 @@ func (p *Pack) buildManifest(d asyncDispatch, blobs []docstore.ProducedBlob, sta
 		JobID:             d.jobID,
 		Tool:              d.tool,
 		Recipe:            d.recipe,
+		ResumedFromJobID:  d.resumeFromJob,
 		WorkerImageDigest: d.imageDigest,
 		ExecutedOn:        p.executedOn(),
 		Inputs:            inputs,
