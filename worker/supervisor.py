@@ -131,6 +131,12 @@ class OpContext:
     # (corpus ingest/search) must fail closed on empty/malformed
     # rather than falling back to a shared index.
     principal_hash: str = ""
+    # Host-supplied current grant set for corpus reconcile
+    # (U3.4 B1). None = host supplied none (blob fallback);
+    # a list (possibly empty) is authoritative unless
+    # truncated at the frame cap.
+    corpus_grants: list[str] | None = None
+    corpus_grants_truncated: bool = False
 
     def progress(self, done: int, total: int, stage: str) -> None:
         self._progress(int(done), int(total), str(stage)[:64])
@@ -909,6 +915,9 @@ class Supervisor:
             "cache_dir": str(self.cfg.cache_dir),
             "deadline_ms": frame["deadline_ms"],
             "principal_hash": frame.get("principal_hash") or "",
+            "corpus_grants": frame.get("corpus_grants"),
+            "corpus_grants_truncated": bool(
+                frame.get("corpus_grants_truncated")),
         }
         child_req_payload = json.dumps(child_req).encode("utf-8") + b"\n"
         if len(child_req_payload) > MAX_CHILD_REQUEST_BYTES:
@@ -1507,6 +1516,13 @@ def _child_main() -> int:
         cache_dir=Path(req["cache_dir"]),
         deadline_ms=int(req["deadline_ms"]),
         principal_hash=str(req.get("principal_hash") or ""),
+        corpus_grants=(
+            list(req["corpus_grants"])
+            if isinstance(req.get("corpus_grants"), list)
+            else None
+        ),
+        corpus_grants_truncated=bool(
+            req.get("corpus_grants_truncated")),
         _progress=lambda done, total, stage: emit(
             {"kind": "progress", "done": done, "total": total, "stage": stage}
         ),

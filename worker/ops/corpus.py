@@ -41,13 +41,20 @@ Cursors are snapshot-bound: ingest continuation and search
 pagination both carry the snapshot id + params hash, and any
 intervening corpus change fails the next page with ``cursor_stale``.
 
-Purge path: artifact deletion (artifact_manage delete / gc) is
-host-side and cannot reach this index, so every ingest first
-reconciles the index against the docstore: a document whose blob
-no longer exists is purged (text, findings and FTS rows removed,
-generation bumped) instead of staying searchable forever. The
-reconcile is skipped entirely when the blob tree is absent, so a
-mis-mounted store can never purge the whole corpus. A page whose
+Purge path: artifact deletion / grant revocation / TTL expiry
+is host-side and cannot reach this index, so every ingest AND
+every corpus search first reconciles the index: the Go host
+supplies the principal's current grant set in the request frame
+(``corpus_grants``), and an indexed document outside that set
+is purged even when its blob still exists for another
+principal; a document whose blob no longer exists is purged
+too (text, findings and FTS rows removed, one generation bump
+per batch) instead of staying searchable forever. When the
+host supplied no grant set (or it was truncated at the frame
+cap) the reconcile falls back to blob existence only, and that
+fallback is skipped entirely when the blob tree is absent, so
+a mis-mounted store can never purge the whole corpus. A page
+whose
 visible text exceeds the per-page index cap is indexed truncated
 and the document counts partial (``size_limit``) rather than
 claiming exact coverage for text search cannot reach.
@@ -248,10 +255,23 @@ def _record_or_raise(index: Any, **kwargs: Any) -> bool:
     try:
         return index.upsert_document(**kwargs)
     except Exception as exc:
-        code = getattr(exc, "error_code", None)
-        if isinstance(code, str) and code:
-            raise OpError(code, str(exc)) from exc
-        raise
+        raise _as_op_error(exc) from exc
+
+
+def _as_op_error(exc: Exception) -> Exception:
+    """Index/storage failure -> OpError, busy stays retryable."""
+    code = getattr(exc, "error_code", None)
+    if isinstance(code, str) and code:
+        return OpError(
+            code, str(exc),
+            retry_after_ms=getattr(exc, "retry_after_ms", None))
+    text = str(exc).lower()
+    if "locked" in text or "busy" in text:
+        return OpError(
+            "queue_full",
+            "corpus index is busy; retry shortly",
+            retry_after_ms=1000)
+    return exc
 
 
 # --- per-document extraction -----------------------------------------
@@ -363,25 +383,68 @@ def _extract_native(
         }
 
 
+def _file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _place_verified(src: Path, dest: Path, digest: str) -> bool:
+    """Place ``src`` at content-addressed ``dest``, identity-checked.
+
+    Store identity guard: an existing entry is reused only when
+    it is a regular non-symlink file whose bytes hash to the
+    digest in its name; a mismatched/symlinked entry is replaced
+    atomically (tmp + rename) from the verified source, never
+    trusted. Returns False when the source itself does not hash
+    to ``digest``.
+    """
+    if src.is_symlink() or not src.is_file():
+        return False
+    if _file_sha256(src) != digest:
+        return False
+    for parent in (dest.parent.parent, dest.parent):
+        if parent.is_symlink():
+            return False
+        parent.mkdir(parents=True, exist_ok=True)
+    if dest.is_file() and not dest.is_symlink() and (
+        _file_sha256(dest) == digest
+    ):
+        return True
+    tmp = dest.with_name(dest.name + ".tmp")
+    if tmp.is_symlink():
+        tmp.unlink()
+    shutil.copyfile(src, tmp)
+    if _file_sha256(tmp) != digest:
+        tmp.unlink(missing_ok=True)
+        return False
+    tmp.replace(dest)
+    return True
+
+
 def _ocr_pages(
     ctx: Any, source: str, deadline: Any
-) -> list[dict[str, Any]] | None:
-    """OCR one artifact via document_ocr; return text pages or None.
+) -> tuple[list[dict[str, Any]], bool] | None:
+    """OCR one artifact; return (text pages, text_truncated).
 
-    The source is copied (hash-verified) into a private store under
-    the job tmp dir so the OCR op resolves it exactly like a
-    pipeline step; its output PDF is read back through the same
-    visible-text extraction, basis ``ocr``.
+    The source is copied (hash-verified) into a private store
+    under the job tmp dir so the OCR op resolves it exactly
+    like a pipeline step; its output PDF is read back through
+    the same visible-text extraction, basis ``ocr``. The
+    truncation flag rides along: OCR pages over the per-page
+    index cap are partial exactly like native pages, and
+    dropping the flag claimed exact coverage for text search
+    cannot reach.
     """
     core = _core()
     blob = core.resolve_source(ctx, source)
     store = Path(ctx.tmp_dir) / "corpus-ocr" / "store"
     digest = source[len("sha256:"):]
-    dest_dir = store / "sha256" / digest[:2]
-    dest_dir.mkdir(parents=True, exist_ok=True)
-    dest = dest_dir / digest
-    if not dest.is_file():
-        shutil.copyfile(blob.path, dest)
+    dest = store / "sha256" / digest[:2] / digest
+    if not _place_verified(Path(blob.path), dest, digest):
+        return None
     job_id = _job_id(ctx)
     staging = (
         Path(ctx.tmp_dir) / "corpus-ocr" / "steps" / digest[:12]
@@ -433,11 +496,9 @@ def _ocr_pages(
         if entry.get("sha256") != out_digest:
             continue
         src = staging / rel
-        if src.is_symlink() or not src.is_file():
+        out_dest = store / "sha256" / out_digest[:2] / out_digest
+        if not _place_verified(src, out_dest, out_digest):
             return None
-        out_dir = store / "sha256" / out_digest[:2]
-        out_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(src, out_dir / out_digest)
         placed = True
     if not placed:
         return None
@@ -452,7 +513,9 @@ def _ocr_pages(
         entry = dict(entry)
         entry["basis"] = "ocr"
         pages.append(entry)
-    return pages or None
+    if not pages:
+        return None
+    return pages, bool(extracted.get("text_truncated"))
 
 
 _SKIP_BY_CODE = {
@@ -471,27 +534,57 @@ _SKIP_BY_CODE = {
 
 
 def _purge_deleted(ctx: Any, index: Any) -> int:
-    """Purge indexed documents whose artifact blob is gone.
+    """Purge indexed documents the principal may no longer read.
 
-    artifact_manage delete/gc unlinks blobs host-side; without
-    this reconcile the deleted document's full text stayed
-    searchable in the principal's corpus forever (the downgrade
-    guard even refused to overwrite it on re-ingest). Runs on
-    ingest, the corpus write path. Skipped when the blob tree is
-    absent so a mis-mounted artifacts dir cannot purge everything;
-    a blob that still exists for any principal keeps its entry.
+    Grant-aware: when the host supplied the principal's current
+    grant set (``ctx.corpus_grants``, untruncated), an indexed
+    document outside the set is purged even if its blob still
+    exists for another principal -- blob existence is not a
+    grant. Independently, a document whose blob is gone (or
+    replaced by a symlink, incl. a symlinked shard dir) is
+    purged. Without a usable grant set the blob check is the
+    fallback, skipped when the blob tree is absent so a
+    mis-mounted artifacts dir cannot purge everything. The
+    batch purges in one transaction/checkpoint.
     """
+    grants = getattr(ctx, "corpus_grants", None)
+    grant_set = None
+    if grants is not None and not getattr(
+        ctx, "corpus_grants_truncated", False
+    ):
+        grant_list = list(grants)
+        grant_set = {
+            g for g in grant_list
+            if isinstance(g, str)
+            and re.fullmatch(r"sha256:[0-9a-f]{64}", g)
+        }
+        if len(grant_set) != len(grant_list):
+            grant_set = None  # malformed host set: blob fallback
     artifacts_dir = Path(ctx.artifacts_dir)
-    if not (artifacts_dir / "sha256").is_dir():
+    blob_tree = (artifacts_dir / "sha256").is_dir() and not (
+        artifacts_dir / "sha256").is_symlink()
+    if grant_set is None and not blob_tree:
         return 0
-    purged = 0
+    doomed = []
     for artifact_id in index.document_ids():
-        digest = artifact_id[len("sha256:"):]
-        blob = artifacts_dir / "sha256" / digest[:2] / digest
-        if blob.is_symlink() or not blob.is_file():
-            if index.delete_document(artifact_id):
-                purged += 1
-    return purged
+        if grant_set is not None and artifact_id not in grant_set:
+            doomed.append(artifact_id)
+            continue
+        if blob_tree:
+            digest = artifact_id[len("sha256:"):]
+            shard = artifacts_dir / "sha256" / digest[:2]
+            blob = shard / digest
+            if (
+                shard.is_symlink() or blob.is_symlink()
+                or not blob.is_file()
+            ):
+                doomed.append(artifact_id)
+    if not doomed:
+        return 0
+    try:
+        return index.delete_documents(doomed)
+    except Exception as exc:
+        raise _as_op_error(exc) from exc
 
 
 def run(ctx: Any) -> dict[str, Any]:
@@ -557,7 +650,11 @@ def run(ctx: Any) -> dict[str, Any]:
         reasons[reason] = reasons.get(reason, 0) + count
         skipped += count
 
-    with fts.CorpusIndex(Path(ctx.cache_dir), principal) as index:
+    try:
+        index_ctx = fts.CorpusIndex(Path(ctx.cache_dir), principal)
+    except Exception as exc:
+        raise _as_op_error(exc) from exc
+    with index_ctx as index:
         # Purge deleted artifacts before cursor validation: a
         # purge bumps the generation, so a pre-purge cursor is
         # correctly stale rather than paging a changed corpus.
@@ -637,8 +734,11 @@ def run(ctx: Any) -> dict[str, Any]:
             skip_reason = None
             if len(pages) < discovered:
                 if ocr_as_needed:
-                    ocr_pages = _ocr_pages(ctx, source, deadline)
-                    if ocr_pages:
+                    ocr_result = _ocr_pages(ctx, source, deadline)
+                    if ocr_result:
+                        ocr_pages, ocr_truncated = ocr_result
+                        if ocr_truncated:
+                            extracted["text_truncated"] = True
                         by_page = {p["page"]: p for p in pages}
                         for entry in ocr_pages:
                             by_page.setdefault(entry["page"], entry)
@@ -680,10 +780,7 @@ def run(ctx: Any) -> dict[str, Any]:
                 )
             except Exception as exc:
                 if getattr(exc, "error_code", None) != "resource_limit":
-                    code = getattr(exc, "error_code", None)
-                    if isinstance(code, str) and code:
-                        raise OpError(code, str(exc)) from exc
-                    raise
+                    raise _as_op_error(exc) from exc
                 # Cap path: record the dropped document size_limit
                 # with its discovered pages so exact coverage keeps
                 # it in the denominator. The zero-indexed record
@@ -765,15 +862,42 @@ def corpus_search(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
     # excerpt scan locates exactly what search counted.
     needle = fts.normalize_text(query)
 
-    with fts.CorpusIndex(
-        Path(ctx.cache_dir), principal, read_only=True
-    ) as index:
+    # Search reconciles first (read-write): a deleted/revoked
+    # document must stop being searchable on the next search,
+    # not only on the next ingest. An absent index is an empty
+    # corpus, never a silently created database.
+    index_path = fts.db_path(Path(ctx.cache_dir), principal)
+    if not index_path.is_file() or index_path.is_symlink():
+        with fts.CorpusIndex(
+            Path(ctx.cache_dir), principal, read_only=True
+        ) as index:
+            return _corpus_search_index(
+                ctx, args, index, query, limit, policy, needle, deadline)
+    try:
+        index_ctx = fts.CorpusIndex(Path(ctx.cache_dir), principal)
+    except Exception as exc:
+        raise _as_op_error(exc) from exc
+    with index_ctx as index:
+        _purge_deleted(ctx, index)
+        return _corpus_search_index(
+            ctx, args, index, query, limit, policy, needle, deadline)
+
+
+def _corpus_search_index(ctx, args, index, query, limit, policy,
+                         needle, deadline):
+    core = _core()
+    fts = _fts()
+    if True:
         snapshot = index.snapshot_id()
         offset = _cursor_payload(
             args.get("cursor"), kind="search",
             tool="document_search", args=args, snapshot_id=snapshot,
         )
-        total, rows = index.search(query, offset=offset, limit=limit)
+        try:
+            total, rows = index.search(
+                query, offset=offset, limit=limit)
+        except Exception as exc:
+            raise _as_op_error(exc) from exc
         results: list[dict[str, Any]] = []
         findings: list[dict[str, Any]] = []
         seen_findings: set[str] = set()

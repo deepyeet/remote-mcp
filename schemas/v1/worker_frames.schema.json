@@ -208,6 +208,17 @@
           "description": "Operation execution deadline in milliseconds (100..25000 for sync read tools; 1000..3600000 for async tools)."
         },
         "principal_hash": { "$ref": "envelope.schema.json#/$defs/PrincipalHash" },
+        "corpus_grants": {
+          "type": "array",
+          "maxItems": 20000,
+          "uniqueItems": true,
+          "items": { "$ref": "envelope.schema.json#/$defs/ArtifactID" },
+          "description": "Host-supplied current grant set for corpus reconcile (corpus_ingest / corpus-scope document_search only, requires principal_hash). An indexed document outside this set is purged even if its blob exists for another principal."
+        },
+        "corpus_grants_truncated": {
+          "type": "boolean",
+          "description": "True when the principal grant set exceeded the 20000 frame cap; corpus_grants is then a prefix and must not be used for purge-by-absence."
+        },
         "secrets": { "$ref": "#/$defs/RequestSecrets" }
       },
       "allOf": [

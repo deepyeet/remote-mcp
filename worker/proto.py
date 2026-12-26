@@ -2050,6 +2050,8 @@ def validate_frame(frame: Mapping[str, Any]) -> None:
                 "args",
                 "deadline_ms",
                 "principal_hash",
+                "corpus_grants",
+                "corpus_grants_truncated",
                 "secrets",
             },
             "RequestFrame",
@@ -2092,6 +2094,39 @@ def validate_frame(frame: Mapping[str, Any]) -> None:
             or not _RE_PRINCIPAL_HASH.match(frame["principal_hash"])
         ):
             raise ProtocolError("principal_hash invalid")
+        if "corpus_grants" in frame or (
+            "corpus_grants_truncated" in frame
+        ):
+            # Grant set is corpus-reconcile input only: it must
+            # ride a principal-scoped corpus tool frame, bounded
+            # so the frame/child budgets hold.
+            if tool not in ("corpus_ingest", "document_search") or (
+                tool == "document_search"
+                and isinstance(frame.get("args"), dict)
+                and frame["args"].get("scope") != "corpus"
+            ):
+                raise ProtocolError(
+                    "corpus_grants on non-corpus tool")
+            if "principal_hash" not in frame:
+                raise ProtocolError(
+                    "corpus_grants without principal_hash")
+            grants = frame.get("corpus_grants")
+            if grants is not None and (
+                not isinstance(grants, list)
+                or len(grants) > 20000
+                or len(set(grants)) != len(grants)
+                or any(
+                    not isinstance(g, str)
+                    or not _RE_ARTIFACT_ID.match(g)
+                    for g in grants
+                )
+            ):
+                raise ProtocolError("corpus_grants invalid")
+            if "corpus_grants_truncated" in frame and not isinstance(
+                frame["corpus_grants_truncated"], bool
+            ):
+                raise ProtocolError(
+                    "corpus_grants_truncated invalid")
         if not isinstance(frame["args"], dict):
             raise ProtocolError("request.args must be JSON object")
         validate_worker_args(tool, frame["args"], frame.get("secrets"))

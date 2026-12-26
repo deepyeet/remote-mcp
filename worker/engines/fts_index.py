@@ -53,12 +53,23 @@ is never relabelled or downgraded to v2. The version guard runs
 before ``PRAGMA journal_mode=WAL`` so a refused database is not
 mutated (journal-mode flip, -wal/-shm creation) on its way out.
 
-Purge: ``delete_document``/``purge_all`` remove a document's rows
-from documents/pages/FTS in one transaction, bump the generation
-(cursors go stale), and checkpoint-truncate the WAL under
-``secure_delete=ON`` so purged text does not linger in freelist
-pages or the write-ahead log. The corpus op reconciles deleted
-artifacts into this path on ingest.
+Purge: ``delete_document``/``delete_documents``/``purge_all``
+remove documents' rows from documents/pages/FTS in one
+transaction (one generation bump and one checkpoint per batch),
+and checkpoint-truncate the WAL under ``secure_delete=ON`` so
+purged text does not linger in freelist pages or the write-ahead
+log. A busy checkpoint (a reader still holding the WAL) or a
+locked database surfaces as retryable ``queue_full`` instead of
+claiming the purge is durable in the log. The corpus op
+reconciles grant/blob deletions into this path on ingest and
+on search.
+
+Store identity: the database records its owning principal hash
+in ``meta`` at creation; an open whose filename principal does
+not match the stored identity fails closed, so a corpus file
+copied/renamed across principals never serves the other
+principal's text. Pre-identity databases are stamped on their
+next read-write open (the search reconcile path is read-write).
 
 This module is storage only: document parsing, OCR, PII masking and
 cursor encoding live in ``worker/ops/corpus.py``.
@@ -158,14 +169,30 @@ def _content_hash(
 class IndexError_(Exception):
     """Storage-layer failure carrying a frozen v1 error code."""
 
-    def __init__(self, error_code: str, message: str) -> None:
+    def __init__(self, error_code: str, message: str,
+                 retry_after_ms: int | None = None) -> None:
         super().__init__(message)
         self.error_code = error_code
         self.message = message
+        self.retry_after_ms = retry_after_ms
 
 
-def _fail(code: str, message: str) -> None:
-    raise IndexError_(code, message)
+def _fail(code: str, message: str,
+          retry_after_ms: int | None = None) -> None:
+    raise IndexError_(code, message, retry_after_ms)
+
+
+def _is_busy(exc: BaseException) -> bool:
+    text = str(exc).lower()
+    return "locked" in text or "busy" in text
+
+
+def _busy_fail(what: str) -> None:
+    _fail(
+        "queue_full",
+        f"corpus index is busy ({what}); retry shortly",
+        retry_after_ms=1000,
+    )
 
 
 def db_path(cache_dir: Path, principal_hash: str) -> Path:
@@ -260,9 +287,11 @@ class CorpusIndex:
             conn.close()
             self._conn = None
             raise
-        except sqlite3.Error:
+        except sqlite3.Error as exc:
             conn.close()
             self._conn = None
+            if _is_busy(exc):
+                _busy_fail("open")
             _fail("worker_unavailable", "corpus index is unreadable")
 
     def _stored_version(self) -> str | None:
@@ -302,11 +331,43 @@ class CorpusIndex:
                 "worker_unavailable",
                 "corpus index schema version is not supported",
             )
+        if stored_version is not None:
+            self._guard_identity()
         return stored_version
+
+    def _guard_identity(self) -> None:
+        """Stored owner must match the filename principal.
+
+        A missing identity row is a pre-identity database: the
+        read-write init path stamps it; a present-but-different
+        (or malformed) identity is a copied/renamed store and
+        fails closed before WAL, like the version guard.
+        """
+        conn = self._conn
+        assert conn is not None
+        try:
+            row = conn.execute(
+                "SELECT value FROM meta "
+                "WHERE key='principal_hash'"
+            ).fetchone()
+        except sqlite3.Error:
+            return
+        if row is not None and row[0] != self.principal_hash:
+            _fail(
+                "worker_unavailable",
+                "corpus index belongs to a different principal; "
+                "refusing to serve it under this identity",
+            )
 
     @staticmethod
     def _enable_wal(conn: sqlite3.Connection) -> None:
-        conn.execute("PRAGMA journal_mode=WAL")
+        row = conn.execute("PRAGMA journal_mode=WAL").fetchone()
+        if row is None or str(row[0]).lower() != "wal":
+            # journal_mode silently stays in the old mode when
+            # another connection holds the database; surface
+            # that as retryable busy instead of running a
+            # purge/search path that assumes WAL semantics.
+            _busy_fail("journal mode switch refused")
         conn.execute("PRAGMA wal_autocheckpoint=1000")
         conn.execute("PRAGMA synchronous=NORMAL")
         # Purged/replaced text must not survive in freelist pages.
@@ -391,6 +452,14 @@ class CorpusIndex:
             conn.execute(
                 "INSERT OR IGNORE INTO meta(key, value) VALUES "
                 "('generation', '0')",
+            )
+            # Store identity: stamp the owning principal (the
+            # guard already refused a mismatched identity, so
+            # INSERT OR IGNORE only fills a pre-identity DB).
+            conn.execute(
+                "INSERT OR IGNORE INTO meta(key, value) "
+                "VALUES ('principal_hash', ?)",
+                (self.principal_hash,),
             )
             if stored_version is None:
                 conn.execute(
@@ -564,41 +633,87 @@ class CorpusIndex:
         ).fetchall()
         return [str(row[0]) for row in rows]
 
-    def delete_document(self, artifact_id: str) -> bool:
-        """Purge one document's text/findings from the index.
+    def _checkpoint_truncate(self) -> None:
+        """Checkpoint-truncate the WAL; busy surfaces, never hides.
 
-        Returns True when a document was removed. The generation
-        bumps in the same transaction (snapshot cursors go stale)
-        and the WAL is checkpoint-truncated afterwards so the
-        purged text does not linger in the log; secure_delete
-        (set on read-write open) zeroes the freed pages.
+        ``wal_checkpoint(TRUNCATE)`` reports busy=1 when a reader
+        still holds the log: the purged frames then remain in
+        the -wal file. Claiming success would leave deleted
+        text on disk, so busy (or a locked error) raises
+        retryable ``queue_full``; the reconcile retry re-runs
+        the checkpoint even when the rows are already gone.
+        """
+        conn = self._conn
+        assert conn is not None
+        try:
+            row = conn.execute(
+                "PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+        except sqlite3.Error as exc:
+            if _is_busy(exc):
+                _busy_fail("wal checkpoint")
+            raise
+        if row is not None and int(row[0]) != 0:
+            _busy_fail("wal checkpoint held by a reader")
+
+    def delete_documents(
+        self, artifact_ids: list[str]
+    ) -> int:
+        """Purge a batch in one transaction; return rows removed.
+
+        One generation bump and one checkpoint for the whole
+        batch (the reconcile path can purge many documents at
+        once; per-document checkpoints made that O(n) WAL
+        truncations and n snapshot invalidations). When no row
+        matches, the checkpoint still runs so a retry after a
+        busy checkpoint can finish truncating the log.
         """
         if self.read_only or self._conn is None:
             _fail("worker_unavailable", "corpus index is read-only")
-        if not ARTIFACT_RE.match(artifact_id or ""):
-            _fail("validation_failed", "artifact_id is malformed")
+        ids = []
+        for artifact_id in artifact_ids:
+            if not ARTIFACT_RE.match(artifact_id or ""):
+                _fail("validation_failed", "artifact_id is malformed")
+            if artifact_id not in ids:
+                ids.append(artifact_id)
         conn = self._conn
-        if self.document(artifact_id) is None:
-            return False
-        generation = self._meta_int("generation") + 1
-        with conn:
-            conn.execute(
-                "DELETE FROM page_fts WHERE artifact_id=?",
-                (artifact_id,),
-            )
-            conn.execute(
-                "DELETE FROM pages WHERE artifact_id=?", (artifact_id,)
-            )
-            conn.execute(
-                "DELETE FROM documents WHERE artifact_id=?",
-                (artifact_id,),
-            )
-            conn.execute(
-                "UPDATE meta SET value=? WHERE key='generation'",
-                (str(generation),),
-            )
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        return True
+        present = [
+            artifact_id for artifact_id in ids
+            if self.document(artifact_id) is not None
+        ]
+        if present:
+            generation = self._meta_int("generation") + 1
+            try:
+                with conn:
+                    for artifact_id in present:
+                        conn.execute(
+                            "DELETE FROM page_fts "
+                            "WHERE artifact_id=?",
+                            (artifact_id,),
+                        )
+                        conn.execute(
+                            "DELETE FROM pages WHERE artifact_id=?",
+                            (artifact_id,),
+                        )
+                        conn.execute(
+                            "DELETE FROM documents "
+                            "WHERE artifact_id=?",
+                            (artifact_id,),
+                        )
+                    conn.execute(
+                        "UPDATE meta SET value=? "
+                        "WHERE key='generation'",
+                        (str(generation),),
+                    )
+            except sqlite3.Error as exc:
+                if _is_busy(exc):
+                    _busy_fail("purge")
+                raise
+        self._checkpoint_truncate()
+        return len(present)
+
+    def delete_document(self, artifact_id: str) -> bool:
+        """Purge one document's text/findings from the index."""
+        return self.delete_documents([artifact_id]) == 1
 
     def purge_all(self) -> int:
         """Purge every document; return how many were removed."""
@@ -606,20 +721,32 @@ class CorpusIndex:
             _fail("worker_unavailable", "corpus index is read-only")
         conn = self._conn
         count = self.counts()["documents"]
-        if count == 0:
-            return 0
-        generation = self._meta_int("generation") + 1
-        with conn:
-            conn.execute("DELETE FROM page_fts")
-            conn.execute("DELETE FROM pages")
-            conn.execute("DELETE FROM documents")
-            conn.execute(
-                "UPDATE meta SET value=? WHERE key='generation'",
-                (str(generation),),
-            )
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        conn.execute("VACUUM")
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        if count:
+            generation = self._meta_int("generation") + 1
+            try:
+                with conn:
+                    conn.execute("DELETE FROM page_fts")
+                    conn.execute("DELETE FROM pages")
+                    conn.execute("DELETE FROM documents")
+                    conn.execute(
+                        "UPDATE meta SET value=? "
+                        "WHERE key='generation'",
+                        (str(generation),),
+                    )
+            except sqlite3.Error as exc:
+                if _is_busy(exc):
+                    _busy_fail("purge")
+                raise
+            self._checkpoint_truncate()
+            try:
+                conn.execute("VACUUM")
+            except sqlite3.Error as exc:
+                if _is_busy(exc):
+                    _busy_fail("vacuum")
+                raise
+        # Checkpoint even on the empty path: a retry after a
+        # busy checkpoint must be able to truncate the log.
+        self._checkpoint_truncate()
         return count
 
     # -- mutation ------------------------------------------------------
@@ -703,6 +830,20 @@ class CorpusIndex:
                 "corpus page cap reached for this principal",
             )
         generation = self._meta_int("generation") + 1
+        try:
+            return self._upsert_txn(
+                conn, artifact_id, media_type, page_count,
+                discovered_pages, basis, skip_reason, findings,
+                canonical, new_indexed, digest, generation)
+        except sqlite3.Error as exc:
+            if _is_busy(exc):
+                _busy_fail("ingest write")
+            raise
+
+    def _upsert_txn(self, conn, artifact_id, media_type, page_count,
+                    discovered_pages, basis, skip_reason, findings,
+                    canonical, new_indexed, digest,
+                    generation) -> bool:
         with conn:
             conn.execute(
                 "DELETE FROM page_fts WHERE artifact_id=?",

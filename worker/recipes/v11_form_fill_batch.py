@@ -215,6 +215,8 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
             prefix="form-fill-batch",
             input_index=template_index,
         )
+    assembled_records = len(filled_ids)
+    assembled_flattened = bool(params["flatten"])
     with runner.step("assemble") as step:
         if len(filled_ids) == 1:
             assembled = runner.ensure_shipped(
@@ -256,6 +258,7 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                             f"{len(assemble_ids)} forms for "
                             f"{len(filled_ids)} records",
                         )
+                    assembled_flattened = True
                     runner.warn(
                         "assembled_output_flattened_"
                         "variants_unflattened")
@@ -280,6 +283,10 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                 assembled = runner.ensure_shipped(
                     filled_ids[0], role="output",
                     label="form-fill-batch.pdf")
+                # Manifest must not claim a batch assembly
+                # that did not happen: output is record 1 only.
+                assembled_records = 1
+                assembled_flattened = bool(params["flatten"])
                 step.status = "partial"
     runner.promote_role(assembled, "output")
     runner.finish_overrides(quad_applicable=False,
@@ -291,10 +298,11 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                 "template_artifact_id": template_id,
                 "records": len(records),
                 "filled_artifacts": len(filled_ids),
-                "assembled_records": len(filled_ids),
+                "assembled_records": assembled_records,
                 "bookmarks": (
-                    len(filled_ids) if len(filled_ids) > 1 else 0),
-                "assembled_flattened": len(filled_ids) > 1,
+                    assembled_records
+                    if assembled_records > 1 else 0),
+                "assembled_flattened": assembled_flattened,
                 "verify_passed": bool(data.get("verify_passed")),
             },
         },

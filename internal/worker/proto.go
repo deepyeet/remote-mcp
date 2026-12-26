@@ -2515,7 +2515,13 @@ type RequestFrame struct {
 	Args          json.RawMessage `json:"args"`
 	DeadlineMs    int             `json:"deadline_ms"`
 	PrincipalHash string          `json:"principal_hash,omitempty"`
-	Secrets       RequestSecrets  `json:"secrets,omitempty"`
+	// CorpusGrants is the host-supplied current grant set for
+	// corpus reconcile (corpus_ingest / corpus document_search
+	// only). Nil means not supplied; an empty non-nil slice is
+	// authoritative (purge everything indexed).
+	CorpusGrants          *[]string      `json:"corpus_grants,omitempty"`
+	CorpusGrantsTruncated bool           `json:"corpus_grants_truncated,omitempty"`
+	Secrets               RequestSecrets `json:"secrets,omitempty"`
 }
 
 func (f RequestFrame) FrameType() string    { return f.Type }
@@ -2563,6 +2569,28 @@ func (f RequestFrame) Validate() error {
 	if f.PrincipalHash != "" && !rePrincipalHash.MatchString(f.PrincipalHash) {
 		return fmt.Errorf("%w: invalid principal_hash", ErrInvalidFrame)
 	}
+	if f.CorpusGrants != nil || f.CorpusGrantsTruncated {
+		if f.Tool != "corpus_ingest" && f.Tool != "document_search" {
+			return fmt.Errorf("%w: corpus_grants on non-corpus tool", ErrInvalidFrame)
+		}
+		if f.PrincipalHash == "" {
+			return fmt.Errorf("%w: corpus_grants without principal_hash", ErrInvalidFrame)
+		}
+		grants := []string{}
+		if f.CorpusGrants != nil {
+			grants = *f.CorpusGrants
+		}
+		if len(grants) > 20000 {
+			return fmt.Errorf("%w: corpus_grants exceeds 20000", ErrInvalidFrame)
+		}
+		seen := make(map[string]bool, len(grants))
+		for _, g := range grants {
+			if !reArtifactID.MatchString(g) || seen[g] {
+				return fmt.Errorf("%w: invalid corpus_grants entry", ErrInvalidFrame)
+			}
+			seen[g] = true
+		}
+	}
 	if !isJSONObject(f.Args) {
 		return fmt.Errorf("%w: args must be a JSON object", ErrInvalidFrame)
 	}
@@ -2574,6 +2602,10 @@ func (f RequestFrame) Validate() error {
 	var argsMap map[string]any
 	if err := dec.Decode(&argsMap); err != nil {
 		return fmt.Errorf("%w: invalid args JSON: %w", ErrInvalidFrame, err)
+	}
+	if (f.CorpusGrants != nil || f.CorpusGrantsTruncated) &&
+		f.Tool == "document_search" && argsMap["scope"] != "corpus" {
+		return fmt.Errorf("%w: corpus_grants on non-corpus search", ErrInvalidFrame)
 	}
 	// Enforce normalized-args invariants directly on RequestFrame (B1/B4):
 	// 1. Recursive null rejection (outside whitelisted form field maps)

@@ -85,6 +85,7 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
             ):
                 by_source[entry["source_artifact_id"]] = entry
         completed: list[str] = []
+        processed_inputs = 0
         for inp in runner.inputs:
             entry = by_source.get(inp.artifact_id)
             if entry is None:
@@ -104,6 +105,7 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
             if entry.get("ok") and isinstance(
                 entry.get("output_artifact_id"), str
             ):
+                processed_inputs += 1
                 completed.append(entry["output_artifact_id"])
                 runner.set_input(
                     inp.index, status="completed",
@@ -137,6 +139,8 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                 for entry in result["produced"]
                 if entry["role"] in ("variant", "output")
             ]
+            if completed and not processed_inputs:
+                processed_inputs = len(completed)
         if not completed:
             runner.finish_overrides(quad_applicable=False,
                                     field_applicable=False)
@@ -144,6 +148,10 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                 runner.dominant_error(),
                 "image_batch produced no usable image",
             )
+        # Duplicate inputs/outputs content-address to one id:
+        # the contact sheet and manifest list each output once
+        # (per-input status above already recorded duplicates).
+        completed = list(dict.fromkeys(completed))
         output_id = completed[0]
 
     contact_id = None
@@ -164,10 +172,10 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                     # image_process produces the sheet under role
                     # contact_sheet (plus a manifest); shipping
                     # only output/variant dropped it silently.
-                    ship_roles=frozenset(
-                        {"contact_sheet", "output", "variant"}),
-                    role_map={"output": "contact_sheet",
-                              "variant": "contact_sheet"},
+                    # Only the sheet role ships as the sheet:
+                    # mapping output/variant here could mislabel
+                    # a per-source image as the contact sheet.
+                    ship_roles=frozenset({"contact_sheet"}),
                 )
                 for entry in sheet["produced"]:
                     if entry["role"] == "contact_sheet" and (
@@ -203,9 +211,17 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
         "contact_sheet_artifact_id": contact_id,
         "extra_manifest": {
             "image_batch": {
-                "processed": data.get("processed_count"),
-                "failed": data.get("failed_count"),
+                # Counts cover every input, including non-image
+                # gaps image_process never saw; its own
+                # processed/failed counts would under-report.
+                "inputs": len(runner.inputs),
+                "processed": processed_inputs,
+                "failed": len(runner.inputs) - processed_inputs,
                 "outputs": completed,
+                "contact_sheet_inputs": (
+                    len(completed[:100])
+                    if params["contact_sheet"] and contact_id
+                    else 0),
                 "contact_sheet_artifact_id": contact_id,
             },
         },

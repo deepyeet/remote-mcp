@@ -138,6 +138,8 @@ class Ctx:
     tool: str = ""
     deadline_ms: int = 300_000
     principal_hash: str = PRINCIPAL_A
+    corpus_grants: list | None = None
+    corpus_grants_truncated: bool = False
 
     def progress(self, done: int, total: int, stage: str) -> None:
         pass
@@ -1028,8 +1030,11 @@ def test_image_batch_recipe_ships_contact_sheet(
     assert data.get("contact_sheet_artifact_id")
     manifest = manifest_of(result, store)
     batch = manifest["image_batch"]
+    assert batch["inputs"] == 3
     assert batch["processed"] == 3
     assert batch["failed"] == 0
+    assert batch["contact_sheet_inputs"] == 3
+    assert len(batch["outputs"]) == 3
     assert batch["contact_sheet_artifact_id"] == (
         data["contact_sheet_artifact_id"])
     sheets = produced_by_role(result, store, "contact_sheet")
@@ -1322,3 +1327,172 @@ def test_supervisor_child_principal_plumbing(store: Store) -> None:
     assert found["data"]["hit_count"] == 1
     # Punctuation-only query must not crash FTS5.
     assert search(store, "***")["hit_count"] == 0
+
+
+# --- B1-B4 review regressions ------------------------------------------
+
+
+def test_search_reconciles_deleted_blob_without_ingest(
+    store: Store,
+) -> None:
+    # B1: deletion must stop search hits on the next search,
+    # not only on the next ingest.
+    doc = store.put(born_pdf([["search reconcile needle"]]))
+    ingest(store, [doc])
+    assert search(store, "reconcile needle")["hit_count"] == 1
+    (store.artifacts / "sha256" / doc[7:9] / doc[7:]).unlink()
+    assert search(store, "reconcile needle")["hit_count"] == 0
+
+
+def test_search_grant_aware_purge_blob_still_exists(
+    store: Store,
+) -> None:
+    # B1 grant-aware: blob existence is not a grant. When the
+    # host grant set excludes the document (revoked/expired,
+    # blob kept for another principal), search purges it.
+    doc1 = store.put(born_pdf([["revoked grant needle"]]))
+    doc2 = store.put(born_pdf([["kept grant memo"]]))
+    ingest(store, [doc1, doc2])
+    ctx = store.ctx({"scope": "corpus", "query": "revoked grant"})
+    ctx.corpus_grants = [doc2]
+    data = search_op.run(ctx)["data"]
+    assert data["hit_count"] == 0
+    assert search(store, "kept grant")["hit_count"] == 1
+    # Purged, not merely filtered: a later grant-less search
+    # (blob fallback) cannot resurrect it.
+    assert search(store, "revoked grant")["hit_count"] == 0
+
+
+def test_corpus_store_identity_guard(store: Store) -> None:
+    # B2: a corpus DB copied under another principal's filename
+    # fails closed instead of serving the owner's text.
+    import shutil as _shutil
+
+    doc = store.put(born_pdf([["identity guard needle"]]))
+    ingest(store, [doc])
+    cache = store.root / "cache"
+    src = cache / f"corpus_{PRINCIPAL_A}.sqlite"
+    dst = cache / f"corpus_{PRINCIPAL_B}.sqlite"
+    _shutil.copyfile(src, dst)
+    for read_only in (False, True):
+        with pytest.raises(fts.IndexError_) as exc:
+            fts.CorpusIndex(cache, PRINCIPAL_B, read_only=read_only)
+        assert exc.value.error_code == "worker_unavailable"
+    assert search(store, "identity guard",
+                  principal=PRINCIPAL_A)["hit_count"] == 1
+
+
+def test_wal_checkpoint_busy_surfaces_queue_full(
+    tmp_path: Path,
+) -> None:
+    # B3: a reader holding the WAL makes checkpoint-truncate
+    # report busy; purge must surface retryable queue_full
+    # instead of claiming the log is truncated, and a retry
+    # after the reader closes finishes the truncation.
+    import sqlite3
+
+    cache = tmp_path / "cache"
+    doc = "sha256:" + "c" * 64
+    with fts.CorpusIndex(cache, PRINCIPAL_A) as index:
+        index.upsert_document(
+            artifact_id=doc, media_type="application/pdf",
+            page_count=1, discovered_pages=1, basis="native",
+            skip_reason=None, findings=[],
+            pages=[{"page": 1, "section": "",
+                    "bbox": [0, 0, 1, 1], "basis": "native",
+                    "text": "busy wal needle", "lines": []}])
+        reader = sqlite3.connect(
+            f"file:{index.path}?mode=ro", uri=True)
+        reader.execute("BEGIN")
+        reader.execute(
+            "SELECT COUNT(*) FROM documents").fetchone()
+        try:
+            with pytest.raises(fts.IndexError_) as exc:
+                index.delete_document(doc)
+            assert exc.value.error_code == "queue_full"
+            assert exc.value.retry_after_ms == 1000
+        finally:
+            reader.execute("ROLLBACK")
+            reader.close()
+        # Rows are gone; retry checkpoints the log clean.
+        assert index.delete_document(doc) is False
+        wal = Path(str(index.path) + "-wal")
+        assert not wal.exists() or wal.stat().st_size == 0
+
+
+def test_batch_purge_one_generation_bump(tmp_path: Path) -> None:
+    cache = tmp_path / "cache"
+    docs = ["sha256:" + c * 64 for c in "def"]
+    with fts.CorpusIndex(cache, PRINCIPAL_A) as index:
+        for doc in docs:
+            index.upsert_document(
+                artifact_id=doc, media_type="application/pdf",
+                page_count=1, discovered_pages=1, basis="native",
+                skip_reason=None, findings=[],
+                pages=[{"page": 1, "section": "",
+                        "bbox": [0, 0, 1, 1], "basis": "native",
+                        "text": "batch purge needle",
+                        "lines": []}])
+        before = index.counts()["generation"]
+        assert index.delete_documents(docs) == 3
+        assert index.counts()["generation"] == before + 1
+        assert index.counts()["documents"] == 0
+
+
+def test_ocr_truncation_counts_partial(
+    store: Store, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # B4: OCR pages that hit the per-page cap are partial
+    # (size_limit), not exact coverage.
+    doc = store.put(png_bytes())
+    page = {"page": 1, "section": "", "bbox": [0, 0, 1, 1],
+            "basis": "ocr", "text": "ocr truncated needle",
+            "lines": []}
+    monkeypatch.setattr(
+        corpus, "_ocr_pages",
+        lambda ctx, source, deadline: ([page], True))
+    data = ingest(store, [doc], ocr_as_needed=True)
+    assert data["indexed_count"] == 1
+    assert data["unindexed_reasons"] == {"size_limit": 1}
+    assert search(store, "ocr truncated")["hit_count"] == 1
+
+
+def test_ocr_store_place_verified_identity(tmp_path: Path) -> None:
+    # B2: a pre-existing private-store entry whose bytes do not
+    # hash to its name is replaced, never trusted.
+    import hashlib as _hashlib
+
+    payload = b"synthetic ocr source bytes"
+    digest = _hashlib.sha256(payload).hexdigest()
+    src = tmp_path / "src.bin"
+    src.write_bytes(payload)
+    dest = tmp_path / "store" / "sha256" / digest[:2] / digest
+    dest.parent.mkdir(parents=True)
+    dest.write_bytes(b"wrong bytes under this name")
+    assert corpus._place_verified(src, dest, digest) is True
+    assert dest.read_bytes() == payload
+    bad = tmp_path / "bad.bin"
+    bad.write_bytes(b"not the digest")
+    assert corpus._place_verified(bad, dest, digest) is False
+    assert dest.read_bytes() == payload
+
+
+def test_proto_corpus_grants_frame_gate() -> None:
+    proto = _load("test_proto_u34", WORKER_DIR / "proto.py")
+    base = {
+        "proto": 1, "type": "request", "request_id": "sync_12345678",
+        "tool": "document_search", "slot": "light",
+        "args": {"scope": "corpus", "query": "needle"},
+        "deadline_ms": 5000, "principal_hash": PRINCIPAL_A,
+        "corpus_grants": ["sha256:" + "a" * 64],
+    }
+    proto.validate_frame(base)
+    for bad in (
+        {**base, "tool": "document_inspect",
+         "args": {"source": "sha256:" + "a" * 64}},
+        {k: v for k, v in base.items() if k != "principal_hash"},
+        {**base, "corpus_grants": ["not-an-artifact"]},
+        {**base, "corpus_grants": ["sha256:" + "a" * 64] * 2},
+    ):
+        with pytest.raises(Exception):
+            proto.validate_frame(bad)

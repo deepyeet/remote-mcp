@@ -1015,6 +1015,54 @@ func (s *Store) HasAccess(principal, artifactID string) bool {
 	return s.hasAccessLocked(ph, hash)
 }
 
+// GrantedArtifactIDs returns the sorted artifact ids the
+// principal may read now (grant present and unexpired;
+// instance visibility accepts any principal's grant), capped
+// at limit with truncated=true when the set is larger. It is
+// the corpus-reconcile authority: an indexed document outside
+// this set must be purged even if its blob still exists.
+func (s *Store) GrantedArtifactIDs(principal string, limit int) ([]string, bool, error) {
+	ph, err := PrincipalHash(principal)
+	if err != nil {
+		return nil, false, err
+	}
+	if limit < 0 {
+		return nil, false, fmt.Errorf("%w: negative limit", ErrValidation)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkOpenLocked(); err != nil {
+		return nil, false, err
+	}
+	now := s.now()
+	seen := map[string]bool{}
+	var out []string
+	add := func(byHash map[string]*Grant) {
+		for hash, g := range byHash {
+			if seen[hash] || s.grantExpired(g, now) {
+				continue
+			}
+			seen[hash] = true
+			out = append(out, "sha256:"+hash)
+		}
+	}
+	if s.cfg.Visibility == VisibilityInstance {
+		for _, byHash := range s.grants {
+			add(byHash)
+		}
+	} else {
+		add(s.grants[ph])
+	}
+	sort.Strings(out)
+	if out == nil {
+		out = []string{}
+	}
+	if limit > 0 && len(out) > limit {
+		return out[:limit], true, nil
+	}
+	return out, false, nil
+}
+
 // Info returns the caller's summary for an artifact (artifact_manage info).
 func (s *Store) Info(principal, artifactID string) (*ArtifactSummary, error) {
 	ph, err := PrincipalHash(principal)
