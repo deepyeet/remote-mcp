@@ -234,6 +234,9 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                         "ocr_whole_burn_pages": len(
                             data.get("_ocr_whole_burn_pages") or []
                         ),
+                        "native_image_pages": len(
+                            data.get("_native_image_pages") or []
+                        ),
                     },
                 })
             if redact_failed:

@@ -86,6 +86,7 @@ import math
 import re
 import shutil
 import subprocess
+import sys
 import unicodedata
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
@@ -1451,29 +1452,84 @@ def extra_pii_spans(
 # PII targets alike.
 
 
-# Characters whose NFKC form differs from themselves, in the
-# ranges a carrier plausibly uses (fullwidth/halfwidth forms,
-# ligatures, enclosed alphanumerics, superscripts/fractions,
-# roman numerals, squared/CJK compatibility forms, and the
-# Latin-1 compatibility letters), plus combining marks and
-# Hangul jamo (composition). Used to gate building an NFKC copy
-# of a multi-megabyte binary haystack: text with none of these
-# is already its own NFKC form for every carrier spelling that
-# matters, and normalizing raster-derived megabytes repeatedly
-# (collapse + compact + detector variants of the same haystack)
-# was the dominant verification cost.
-_COMPAT_PRESENT_RE = re.compile(
-    "[\\u00aa\\u00b2\\u00b3\\u00b5\\u00b9\\u00ba\\u00bc-\\u00be"
-    "\\u02b0-\\u02ff\\u0300-\\u036f\\u1100-\\u11ff"
-    "\\u1ab0-\\u1aff\\u1d2c-\\u1d6a\\u1dc0-\\u1dff"
-    "\\u2070-\\u209c\\u20d0-\\u20ff\\u2100-\\u214f"
-    "\\u2160-\\u2188\\u2460-\\u24ff\\u2776-\\u2793\\u2c7c-\\u2c7d"
-    "\\u3190-\\u319f\\u32a9-\\u32ff\\u3300-\\u33ff"
-    "\\ua960-\\ua97f\\ud7b0-\\ud7ff\\uf900-\\ufaff"
-    "\\ufb00-\\ufb06\\ufb13-\\ufb17\\ufe20-\\ufe2f"
-    "\\ufe50-\\ufe6f\\uff01-\\uff5e\\uff65-\\uff9f"
-    "\\uffa0-\\uffdc\\U0001f100-\\U0001f1ff"
-    "\\U0002f800-\\U0002fa1f]"
+# Characters whose NFKC form differs from themselves, derived
+# from unicodedata at import rather than hand-enumerated ranges:
+# the hand list missed thousands of compatibility spellings a
+# carrier can use (mathematical alphanumerics, parenthesized
+# CJK, segmented digits, Arabic presentation forms, ...), so a
+# large haystack spelled only with those was treated as already
+# normalized and never searched in NFKC form. Combining marks
+# and composition participants whose own NFKC form is identity
+# (Hangul jamo/syllables, kana) are included because they change
+# the normalization of their neighbours. Used to gate building
+# an NFKC copy of a multi-megabyte binary haystack: text with
+# none of these is already its own NFKC form, and normalizing
+# raster-derived megabytes repeatedly (collapse + compact +
+# detector variants of the same haystack) was the dominant
+# verification cost.
+
+
+def _char_class_ranges(codepoints: Any) -> str:
+    """Regex character-class body for a codepoint iterable."""
+    points = sorted(set(codepoints))
+    spans: list[tuple[int, int]] = []
+    start = prev = points[0]
+    for point in points[1:]:
+        if point == prev + 1:
+            prev = point
+            continue
+        spans.append((start, prev))
+        start = prev = point
+    spans.append((start, prev))
+
+    def esc(point: int) -> str:
+        if point <= 0xFF:
+            return f"\\x{point:02x}"
+        if point <= 0xFFFF:
+            return f"\\u{point:04x}"
+        return f"\\U{point:08x}"
+
+    return "".join(
+        esc(low) if low == high else f"{esc(low)}-{esc(high)}"
+        for low, high in spans
+    )
+
+
+def _nfkc_changing_codepoints() -> list[int]:
+    # Cached on sys: the worker loads this module under several
+    # names in one process, and deriving the set costs ~0.15 s
+    # of unicodedata calls per load.
+    cache_key = (
+        "_remote_mcp_nfkc_changing_"
+        + unicodedata.unidata_version
+    )
+    cached = getattr(sys, cache_key, None)
+    if cached is not None:
+        return list(cached)
+    points = [
+        point for point in range(0x110000)
+        if unicodedata.normalize("NFKC", chr(point)) != chr(point)
+        or unicodedata.combining(chr(point))
+    ]
+    setattr(sys, cache_key, tuple(points))
+    return points
+
+
+_NFKC_CHANGING = _nfkc_changing_codepoints()
+# Composition participants with identity NFKC forms: conjoining
+# and extended jamo, Hangul syllables (LV + trailing jamo), and
+# kana (base + combining/spacing dakuten).
+_COMPOSITION_RANGES = (
+    (0x1100, 0x11FF), (0x3040, 0x30FF), (0x31F0, 0x31FF),
+    (0xA960, 0xA97F), (0xAC00, 0xD7A3), (0xD7B0, 0xD7FF),
+)
+_COMPAT_CHARS = frozenset(
+    chr(point)
+    for point in _NFKC_CHANGING + [
+        point
+        for low, high in _COMPOSITION_RANGES
+        for point in range(low, high + 1)
+    ]
 )
 
 
@@ -1481,13 +1537,21 @@ _COMPAT_CACHE: dict[int, tuple[str, bool]] = {}
 
 
 def compat_present(text: str) -> bool:
-    """True if ``text`` may contain NFKC-changing characters."""
+    """True if ``text`` may contain NFKC-changing characters.
+
+    Set disjointness, not a regex character class: the derived
+    set has thousands of codepoints in hundreds of ranges, and
+    a class scan over a multi-megabyte raster haystack cost
+    over a second per call.
+    """
+    if text.isascii():
+        return False
     if len(text) < 4096:
-        return bool(_COMPAT_PRESENT_RE.search(text))
+        return not _COMPAT_CHARS.isdisjoint(text)
     hit = _COMPAT_CACHE.get(id(text))
     if hit is not None and hit[0] is text:
         return hit[1]
-    result = bool(_COMPAT_PRESENT_RE.search(text))
+    result = not _COMPAT_CHARS.isdisjoint(text)
     if len(_COMPAT_CACHE) > 256:
         _COMPAT_CACHE.clear()
     _COMPAT_CACHE[id(text)] = (text, result)
@@ -1505,6 +1569,36 @@ _NFKC_CACHE_CHARS = 0
 _NFKC_CACHE_MAX_CHARS = 32 << 20
 
 
+# Spacing dakuten/handakuten after kana: whole-string NFKC
+# turns U+309B into space + combining mark, so a kana spelled
+# with the spacing mark never composes to its voiced form even
+# though every reader sees the voiced kana. Rewriting the
+# spacing mark to the combining mark (same length, so origin
+# maps are unaffected) when it follows kana makes the cluster
+# compose exactly like the combining/halfwidth spellings.
+_SPACING_DAKUTEN_RE = re.compile(
+    "(?<=[\u3040-\u30ff\u31f0-\u31ff\uff66-\uff9d])"
+    "([\u309b\u309c])"
+)
+
+
+def _compose_spacing_dakuten(text: str) -> str:
+    if "\u309b" not in text and "\u309c" not in text:
+        return text
+    return _SPACING_DAKUTEN_RE.sub(
+        lambda match: (
+            "\u3099" if match.group(1) == "\u309b" else "\u309a"
+        ),
+        text,
+    )
+
+
+def _nfkc_exact(text: str) -> str:
+    return unicodedata.normalize(
+        "NFKC", _compose_spacing_dakuten(text)
+    )
+
+
 def nfkc(text: str) -> str:
     """NFKC form; ASCII / compat-free text is unchanged."""
     global _NFKC_CACHE_CHARS
@@ -1513,7 +1607,7 @@ def nfkc(text: str) -> str:
     if len(text) < 4096:
         # Needles, queries, and patterns are small: exact NFKC
         # regardless of the haystack gate ranges.
-        return unicodedata.normalize("NFKC", text)
+        return _nfkc_exact(text)
     if len(text) > 2_000_000:
         # Raster-scale haystack: normalizing tens of millions of
         # pixel-derived characters per variant dominated the
@@ -1530,7 +1624,7 @@ def nfkc(text: str) -> str:
     hit = _NFKC_CACHE.get(id(text))
     if hit is not None and hit[0] is text:
         return hit[1]
-    result = unicodedata.normalize("NFKC", text)
+    result = _nfkc_exact(text)
     if _NFKC_CACHE_CHARS + len(text) > _NFKC_CACHE_MAX_CHARS:
         _NFKC_CACHE.clear()
         _NFKC_CACHE_CHARS = 0
@@ -1544,27 +1638,51 @@ def nfkc_with_map(
 ) -> tuple[str, list[int], list[int]]:
     """NFKC form plus per-character origin (start, end) maps.
 
-    Normalization is per grapheme-ish cluster (a base character
-    plus its combining marks) so a decomposed ``e + combining
-    acute`` composes exactly as whole-string NFKC does, while
-    every output character still maps back to the original
-    character span it came from -- a span found in the NFKC form
-    localizes to the original character boxes, fullwidth or
-    ligatured source included.
+    Normalization is per composition cluster so the result is
+    exactly whole-string NFKC while every output character
+    still maps back to the original character span it came
+    from -- a span found in the NFKC form localizes to the
+    original character boxes, fullwidth or ligatured source
+    included. A cluster is a base character plus everything
+    that composes with it: combining marks, Hangul jamo
+    sequences (L+V, LV+T, and their compatibility/halfwidth
+    spellings, whose vowel/trailing jamo have combining class
+    0 and so escaped a combining-mark-only cluster), halfwidth
+    kana plus halfwidth dakuten, and kana plus spacing
+    dakuten. Extension is decided by the composition test
+    itself -- the next character joins the cluster iff
+    normalizing cluster+next differs from normalizing each
+    part separately -- so no script's composition rules are
+    hand-enumerated here either.
     """
     if text.isascii():
         return text, list(range(len(text))), [
             i + 1 for i in range(len(text))
         ]
+    text = _compose_spacing_dakuten(text)
     out: list[str] = []
     starts: list[int] = []
     ends: list[int] = []
     i = 0
     while i < len(text):
         j = i + 1
-        while j < len(text) and unicodedata.combining(text[j]):
+        cluster_form = unicodedata.normalize("NFKC", text[i:j])
+        while j < len(text) and j - i < 64:
+            nxt = text[j]
+            if unicodedata.combining(nxt):
+                j += 1
+                cluster_form = unicodedata.normalize(
+                    "NFKC", text[i:j]
+                )
+                continue
+            joined = unicodedata.normalize("NFKC", text[i:j + 1])
+            if joined == cluster_form + unicodedata.normalize(
+                "NFKC", nxt
+            ):
+                break
             j += 1
-        for ch in unicodedata.normalize("NFKC", text[i:j]):
+            cluster_form = joined
+        for ch in cluster_form:
             out.append(ch)
             starts.append(i)
             ends.append(j)
@@ -1776,7 +1894,12 @@ def needle_byte_forms(needle: str) -> list[bytes]:
     seen: set[bytes] = set()
     candidates: list[bytes] = []
     for index, variant in enumerate(dict.fromkeys(
-        (needle, nfkc(needle), fullwidth_form(nfkc(needle)))
+        (
+            needle, nfkc(needle), fullwidth_form(nfkc(needle)),
+            # Decomposed spelling (jamo sequence, kana +
+            # dakuten, base + combining marks) in raw bytes.
+            unicodedata.normalize("NFD", nfkc(needle)),
+        )
     )):
         raw = variant.encode("utf-8", "ignore")
         candidates.append(raw)
@@ -1820,18 +1943,53 @@ def needle_byte_forms(needle: str) -> list[bytes]:
 # over the decoded form. Transforms iterate (hex decoding can
 # reveal octal escapes and vice versa), bounded rounds.
 
-# Plausible-text character set: ASCII printable, CJK, and the
-# compatibility ranges (fullwidth/halfwidth, ligatures, enclosed
-# alphanumerics, letterlike/roman forms, squared CJK) so a
-# fullwidth-spelled value inside binary stream bytes is a
-# plausible text run its NFKC detector form can match, not
-# nonprintable noise the detector haystack drops.
-_PRINTABLE_CHARS = (
-    r"\x09\x0a\x0b\x0c\x0d\x20-\x7e\xa0"
-    r"\u2100-\u2188\u2460-\u24ff\u3000-\u30ff\u3190-\u33ff"
-    r"\u3400-\u9fff\uf900-\ufaff\ufb00-\ufb06"
-    r"\ufe50-\ufe6f\uff01-\uffdc"
+# Plausible-text character set: ASCII printable, CJK/kana, and
+# the detector-relevant unicodedata-derived NFKC-changing
+# characters
+# (fullwidth/halfwidth, ligatures, enclosed and mathematical
+# alphanumerics, parenthesized/squared CJK, segmented digits,
+# presentation forms, ...), so a compatibility-spelled value
+# inside binary stream bytes is a plausible text run its NFKC
+# detector form can match, not nonprintable noise the detector
+# haystack drops. The previous hand-enumerated ranges missed
+# e.g. mathematical digits, so a card number spelled with them
+# in a stream was invisible to the detectors even though its
+# NFKC form is plain ASCII. Combining marks and Hangul
+# syllables/jamo are deliberately excluded: they are not
+# compatibility spellings of detector values, and including
+# them joined raster pixel decodings into mega-runs that blew
+# the detector time budget (needle search over the whole bytes
+# and graph NFKC haystacks still cover jamo/kana tokens).
+_PRINTABLE_CODEPOINTS = (
+    list(range(0x09, 0x0E)) + list(range(0x20, 0x7F)) + [0xA0]
+    + list(range(0x3000, 0x3100)) + list(range(0x31F0, 0x3200))
+    + list(range(0x3400, 0xA000))
+    + [
+        # Detector-relevant compatibility spellings only:
+        # characters whose NFKC form is ASCII (mathematical
+        # alphanumerics, fullwidth, ligatures, enclosed ASCII,
+        # segmented digits, ...) or that are numeric in their
+        # own right. The full derived set made the run regex
+        # scan of raster-scale haystacks several times slower
+        # and blew the regex budget; graph/needle NFKC search
+        # still uses the full unicodedata-derived set, so a
+        # non-ASCII compatibility token in a stream is covered
+        # there, just not as a detector plausible run.
+        point for point in _NFKC_CHANGING
+        if not unicodedata.combining(chr(point))
+        and (
+            unicodedata.normalize(
+                "NFKC", chr(point)
+            ).isascii()
+            or unicodedata.category(chr(point))
+            in ("Nd", "No", "Nl")
+        )
+    ]
 )
+_PRINTABLE_CHARS = _char_class_ranges(_PRINTABLE_CODEPOINTS)
+_PRINTABLE_DELETE_TABLE = {
+    point: None for point in _PRINTABLE_CODEPOINTS
+}
 _PRINTABLE_RUN_RE = re.compile(
     "[" + _PRINTABLE_CHARS + "]{4,}"
 )
@@ -2728,6 +2886,20 @@ def _decoded_large_run(run: str) -> tuple[list[str], bool]:
     return out, truncated
 
 
+# Encoded carriers are ASCII; counting unicode alphanumerics
+# as encoded-looking recursed the decoder into CJK/math
+# pixel runs of raster streams.
+_ENCODED_DELETE_TABLE = {
+    ord(ch): None
+    for ch in (
+        "0123456789"
+        "abcdefghijklmnopqrstuvwxyz"
+        "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+        "+/=_%\\&#;:.,- \t"
+    )
+}
+
+
 def _decoded_runs_status(
     text: str,
 ) -> tuple[list[str], bool]:
@@ -2764,12 +2936,18 @@ def _decoded_runs_status(
         total = 0
         truncated = False
         for match in _PRINTABLE_RUN_RE.finditer(text):
+            if match.end() - match.start() < 12:
+                continue
             run = match.group(0).strip()
             if len(run) < 12:
                 continue
-            encoded_chars = sum(
-                1 for ch in run
-                if ch.isalnum() or ch in "+/=_%\\&#;:.,- \t"
+            if _is_pixel_triplet_run(run):
+                # Raster pixel run, not an encoded carrier:
+                # recursing the decoder branches into thousands
+                # of these blew the regex time budget.
+                continue
+            encoded_chars = len(run) - len(
+                run.translate(_ENCODED_DELETE_TABLE)
             )
             if encoded_chars < 0.85 * len(run):
                 continue
@@ -2876,24 +3054,37 @@ def stream_haystacks(raw: bytes) -> list[str]:
     return _stream_haystacks_status(raw)[0]
 
 
-_NONPRINTABLE_RUN_RE = re.compile(
-    "[^" + _PRINTABLE_CHARS + "]+"
-)
+_REPEAT_GROUP_RE = re.compile(r"(.)\1+", re.DOTALL)
 
 
 def _is_pixel_triplet_run(run: str) -> bool:
-    """Grayscale-RGB pixel bytes: every triplet one repeated char.
+    """Grayscale-RGB pixel bytes: same-char triplets dominate.
 
     A digit run like ``000000000000222`` in a raster stream is
     dark-gray pixels, not a bank account. Real text does not
-    consist solely of same-char triplets.
+    consist of same-char triplets; anti-aliased raster runs
+    are triplet-dominated with occasional off-triplet
+    characters, so dominance (not exact alignment) is the
+    test -- exact alignment let those runs join into
+    multi-megabyte detector haystacks that blew the regex
+    time budget once the plausible set grew. Short runs are
+    exempt: a real grouped card number is triplet-heavy.
     """
-    if len(run) < 6 or len(run) % 3:
+    if len(run) < 6:
         return False
-    return all(
+    if len(run) % 3 == 0 and all(
         run[i] == run[i + 1] == run[i + 2]
         for i in range(0, len(run), 3)
+    ):
+        return True
+    if len(run) < 24:
+        return False
+    covered = sum(
+        len(match.group(0))
+        for match in _REPEAT_GROUP_RE.finditer(run)
+        if len(match.group(0)) >= 3
     )
+    return covered > 0.6 * len(run)
 
 
 def plausible_text_runs(
@@ -2922,10 +3113,19 @@ def plausible_text_runs(
 def _is_text_like(text: str) -> bool:
     if not text:
         return False
-    nonprintable = sum(
-        len(match.group(0))
-        for match in _NONPRINTABLE_RUN_RE.finditer(text)
-    )
+    if len(text) > 131072:
+        # Sample start/middle/end: translating a raster-scale
+        # variant whole cost ~1 s, and the verdict only picks
+        # whole-text vs plausible-runs detector haystacks --
+        # a value in an unsampled region is still a plausible
+        # run, and a text-like verdict on a binary stream only
+        # scans more, never less.
+        chunk = 32768
+        mid = len(text) // 2 - chunk // 2
+        text = (
+            text[:chunk] + text[mid:mid + chunk] + text[-chunk:]
+        )
+    nonprintable = len(text.translate(_PRINTABLE_DELETE_TABLE))
     return nonprintable <= 0.15 * len(text)
 
 
