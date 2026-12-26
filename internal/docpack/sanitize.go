@@ -255,21 +255,42 @@ func ExtractFormFieldSentinels(tool string, args map[string]any) []string {
 func ExtractFormFieldSentinelGroups(tool string, args map[string]any) (secret, other []string) {
 	var out []string
 	var secretOut []string
-	var walk func(path []string, key string, node any, inFormMap bool)
-	walk = func(path []string, key string, node any, inFormMap bool) {
+	var walk func(path []string, key string, node any, inFormMap, inFieldOverrides bool)
+	walk = func(path []string, key string, node any, inFormMap, inFieldOverrides bool) {
 		if !inFormMap && isFormFieldMapPath(tool, path) {
 			inFormMap = true
+			// U2.7 C-A2 adjudication: document_pipeline
+			// field_overrides are caller-supplied corrections to
+			// extracted fields, intended to appear in the job
+			// result/manifest. Numeric/money/date values and
+			// short generic strings (a total of 1100.55, a
+			// merchant of "Shop") cannot be meaningfully secret:
+			// as secret sentinels they tile host-generic leaves
+			// and refuse the job pre-submit, making total
+			// correction unusable. Those values are exempt;
+			// distinctive override values and every form_fill /
+			// records value remain secret sentinels.
+			inFieldOverrides = tool == "document_pipeline" &&
+				strings.Join(path, ".") == "overrides.field_overrides"
 		}
 		switch v := node.(type) {
 		case map[string]any:
 			for k, val := range v {
-				if inFormMap && k != "" {
+				if inFormMap && k != "" &&
+					!(inFieldOverrides && reFieldOverrideKey.MatchString(k)) {
+					// Plain KV field names (total, merchant,
+					// 0.date, ...) are schema vocabulary, not
+					// secrets: as base sentinels they redact
+					// the worker result's own field_name /
+					// steps_total leaves and fail the job
+					// off-contract. Arbitrary override keys
+					// remain sentinels.
 					out = append(out, k)
 				}
 				next := make([]string, len(path)+1)
 				copy(next, path)
 				next[len(path)] = k
-				walk(next, k, val, inFormMap)
+				walk(next, k, val, inFormMap, inFieldOverrides)
 			}
 		case []any:
 			childKey := ""
@@ -280,10 +301,10 @@ func ExtractFormFieldSentinelGroups(tool string, args map[string]any) (secret, o
 				next := make([]string, len(path)+1)
 				copy(next, path)
 				next[len(path)] = "*"
-				walk(next, childKey, elem, inFormMap)
+				walk(next, childKey, elem, inFormMap, inFieldOverrides)
 			}
 		case json.Number:
-			if inFormMap {
+			if inFormMap && !inFieldOverrides {
 				secretOut = append(secretOut, v.String())
 			}
 		case string:
@@ -291,7 +312,9 @@ func ExtractFormFieldSentinelGroups(tool string, args map[string]any) (secret, o
 				return
 			}
 			if inFormMap {
-				secretOut = append(secretOut, v)
+				if !(inFieldOverrides && fieldOverrideValueExempt(v)) {
+					secretOut = append(secretOut, v)
+				}
 				return
 			}
 			switch key {
@@ -304,8 +327,41 @@ func ExtractFormFieldSentinelGroups(tool string, args map[string]any) (secret, o
 			}
 		}
 	}
-	walk(nil, "", args, false)
+	walk(nil, "", args, false, false)
 	return secretOut, out
+}
+
+// reFieldOverrideKey matches the receipt-KV field names a
+// field_override may target, optionally index-prefixed
+// (worker/recipes/core_common.py KV_FIELDS).
+var reFieldOverrideKey = regexp.MustCompile(
+	`^(?:[0-9]+\.)?(?:merchant|date|currency|subtotal|tax_total|tax_8_pct|tax_10_pct|total|arithmetic_ok|masked_payment_hint|line_items)$`)
+
+// reFieldOverrideNumeric matches values that are plainly a corrected
+// amount/quantity/date: digits with optional sign, grouping, decimal,
+// currency symbol/code, percent, or an ISO-like date/time. Such a
+// field_override value is exempt from secret-sentinel treatment
+// (U2.7 C-A2 adjudication above); anything with letters beyond a
+// currency code, or a short generic word, is handled by length.
+var reFieldOverrideNumeric = regexp.MustCompile(
+	`^[+-]?[$€£¥]?[0-9][0-9,._:/ -]*%?$` +
+		`|^[+-]?[0-9][0-9,._:/ -]*\s?(?:USD|EUR|GBP|JPY|CNY|HKD|TWD|dollars?|yen|yuan|euros?|pounds?)$` +
+		`|^[0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2}(?:[T ][0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)?$`)
+
+// fieldOverrideValueExempt reports whether a field_overrides string
+// value is a numeric/money/date correction or a short generic string
+// (<= 6 runes, e.g. "Shop") that cannot carry secret entropy and
+// would otherwise tile host-generic leaves. Distinctive values stay
+// secret sentinels.
+func fieldOverrideValueExempt(v string) bool {
+	t := strings.TrimSpace(v)
+	if t == "" {
+		return true
+	}
+	if reFieldOverrideNumeric.MatchString(t) {
+		return true
+	}
+	return utf8.RuneCountInString(t) <= 6
 }
 
 var (
