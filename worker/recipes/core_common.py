@@ -102,6 +102,7 @@ TOOL_MODULES = {
     "document_ocr": "ocr",
     "document_transform": "transform",
     "document_sanitize": "sanitize",
+    "document_redact": "redact",
 }
 KV_FIELDS = (
     "merchant", "date", "currency", "subtotal", "tax_total",

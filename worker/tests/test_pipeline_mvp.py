@@ -290,23 +290,68 @@ def test_host_path_input_rejected(tmp_path):
     assert error_code_of(lambda: pipeline.run(ctx)) == "validation_failed"
 
 
-def test_publish_clean_redact_targets_fail_closed(tmp_path):
-    for params in (
-        {"redact_targets": [{"kind": "bbox", "page": 1,
-                             "rect": [0, 0, 10, 10]}],
-         "explicit_bboxes_only": True},
-        {"redact_targets": [{"kind": "text", "query": "TOTAL"}],
-         "preview_artifact_id": "sha256:" + "0" * 64,
-         "preview_binding_hash": "0" * 64},
-    ):
-        ctx, _ = make_ctx(
-            tmp_path, [receipt_pdf()],
-            {"recipe": "publish_clean", "params": params},
-        )
-        assert error_code_of(lambda: pipeline.run(ctx)) == (
-            "missing_dependency"
-        )
-        assert list(ctx.staging_dir.iterdir()) == []
+def test_publish_clean_redact_targets_burn_and_verify(tmp_path):
+    # U3.3 wiring: redact_targets run the document_redact fresh
+    # rebuild per input before sanitize. The pipeline preview
+    # binding itself is verified Go-side (stored record); the
+    # worker recipe mechanically previews+applies per input.
+    models = require_ocr()
+    data = born_pdf(
+        ["SYNTHETIC MARKET", "Secret PUBLISH TOKEN 998877", "TOTAL 11.00"],
+        title="Synthetic Secret Title", javascript=True,
+    )
+    params = {
+        "redact_targets": [{"kind": "text", "query": "998877"}],
+        "preview_artifact_id": "sha256:" + "0" * 64,
+        "preview_binding_hash": "0" * 64,
+    }
+    ctx, _ = make_ctx(
+        tmp_path, [data],
+        {"recipe": "publish_clean", "params": params},
+        models_dir=models,
+    )
+    result = pipeline.run(ctx)
+    out = result["data"]
+    validate_output(out)
+    assert_produced_hygiene(ctx, result)
+    assert out["partial"] is False
+    manifest = manifest_of(ctx, result)
+    redact_info = manifest["per_input"][0]["redact"]
+    assert redact_info["verification_passed"] is True
+    assert redact_info["residue_count"] == 0
+    assert redact_info["redacted_regions"] >= 1
+    output_entry = next(
+        p for p in result["produced_files"] if p["role"] == "output"
+    )
+    cleaned = (ctx.staging_dir / output_entry["rel_path"]).read_bytes()
+    assert b"998877" not in cleaned
+    assert b"Synthetic Secret Title" not in cleaned
+    assert b"app.alert" not in cleaned
+    # The mechanical per-input preview is never shipped.
+    assert all(
+        p["role"] != "preview" for p in result["produced_files"]
+    )
+
+
+def test_publish_clean_explicit_bbox_redact(tmp_path):
+    models = require_ocr()
+    params = {
+        "redact_targets": [{"kind": "bbox", "page": 1,
+                            "rect": [60, 60, 320, 110]}],
+        "explicit_bboxes_only": True,
+    }
+    ctx, _ = make_ctx(
+        tmp_path, [receipt_pdf()],
+        {"recipe": "publish_clean", "params": params},
+        models_dir=models,
+    )
+    result = pipeline.run(ctx)
+    validate_output(result["data"])
+    assert result["data"]["partial"] is False
+    manifest = manifest_of(ctx, result)
+    assert manifest["per_input"][0]["redact"][
+        "verification_passed"
+    ] is True
 
 
 # --- publish_clean ----------------------------------------------------------

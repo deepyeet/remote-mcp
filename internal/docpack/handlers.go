@@ -2439,13 +2439,17 @@ func (p *Pack) handleAsyncSubmit(ctx context.Context, principal, tool string, ar
 		return protocol.Result{StructError: se}
 	}
 
-	// Preview consumption metadata for document_redact(mode="apply").
-	var consumePreviewID, consumePreviewHash string
-	if tool == "document_redact" {
-		if m, _ := workerArgs["mode"].(string); m == "apply" {
-			consumePreviewID, _ = workerArgs["preview_artifact_id"].(string)
-			consumePreviewHash, _ = workerArgs["preview_binding_hash"].(string)
-		}
+	// U3.3 preview gate: verify the stored preview binding by
+	// preview_artifact_id before any job exists (apply and
+	// publish_clean redaction; explicit all-bbox targets are the
+	// only preview-free path). The returned stored hash is what
+	// DeletePreview consumes after a successful commit.
+	consumePreviewID, consumePreviewHash, previewErr := p.verifyPreviewGate(principal, tool, workerArgs)
+	if previewErr != nil {
+		worker.ZeroSecrets(secrets)
+		p.passwords.EvictScope(principal, scope)
+		quota.Release()
+		return protocol.ErrorResult("validation_failed", "preview binding verification failed; re-run preview with the exact source and targets", "", "run_preview_first")
 	}
 
 	// 5. Submit durable job record in docstore (never includes secrets or raw host paths!).
@@ -3035,6 +3039,22 @@ func (p *Pack) runAsyncJob(ctx context.Context, aj *activeJob, d asyncDispatch) 
 	}
 	_ = json.Unmarshal(resultRaw, &meta)
 
+	// U3.3: bind a document_redact preview blob to its job args
+	// Go-side (stored on the ephemeral grant at Complete). A
+	// worker result that does not match the blob or the computed
+	// binding hash fails the job; no unbound preview is granted.
+	{
+		var resultObj map[string]any
+		if err := json.Unmarshal(resultRaw, &resultObj); err != nil {
+			failJob("validation_failed", "worker returned non-object result", 0)
+			return
+		}
+		if err := attachPreviewBinding(d.tool, d.workerArgs, blobs, resultObj); err != nil {
+			failJob("validation_failed", "preview binding could not be verified", 0)
+			return
+		}
+	}
+
 	// Build export callback for docstore.Complete step 4 (runs unlocked; failure aborts to failed!).
 	var exportFn func() error
 	var exportErr *worker.StructuredError
@@ -3207,7 +3227,8 @@ func (p *Pack) runAsyncJob(ctx context.Context, aj *activeJob, d asyncDispatch) 
 		return
 	}
 
-	// Auto-delete consumed ephemeral preview on document_redact(mode="apply") (plan B-08).
+	// Auto-delete consumed ephemeral preview after a successful
+	// document_redact apply / publish_clean redaction (plan B-08).
 	if d.consumePreviewID != "" {
 		_, _ = p.store.DeletePreview(d.principal, d.consumePreviewID, d.consumePreviewHash)
 	}

@@ -15,7 +15,8 @@ the recipe and anything not consumed becomes an explicit gap.
 
 v1.1 recipes (book_scan, stitch_and_ocr, form_fill_batch,
 image_batch, filing_proposal) fail closed missing_dependency.
-publish_clean redact_targets fail closed in the recipe (U3.3/U3.5).
+publish_clean redact_targets run the U3.3 document_redact
+fresh-PDF rebuild per input (preview binding verified Go-side).
 Synthetic fixtures only in tests; private receipts stay post-U2.7.
 """
 
@@ -237,11 +238,11 @@ def _validate_params(
                       "params.redact_targets must be a non-empty list")
             for target in value:
                 if not isinstance(target, dict) or target.get("kind") not in (
-                    "text", "regex", "pii", "bbox",
+                    "text", "regex", "pii", "bbox", "field",
                 ):
                     _fail("validation_failed",
                           "redact target kind must be "
-                          "text|regex|pii|bbox")
+                          "text|regex|pii|bbox|field")
         params[key] = value
     if recipe == "tax_evidence_pack":
         if params.get("date_from") and params.get("date_to") and (

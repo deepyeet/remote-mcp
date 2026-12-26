@@ -1331,6 +1331,36 @@ func (s *Store) Delete(principal, artifactID, confirm string) (*DeleteResult, er
 	return s.deleteWithReason(principal, artifactID, confirm, ReasonExplicitDelete)
 }
 
+// PreviewBinding returns a clone of the stored preview binding on the
+// caller's ephemeral_sensitive preview grant (U3.3). Apply and
+// publish_clean verification look the binding up by preview artifact
+// id through here; a client-supplied hash alone is never trusted.
+// ErrNotFound when the caller has no grant or the grant carries no
+// binding.
+func (s *Store) PreviewBinding(principal, artifactID string) (*worker.StoredPreviewBinding, error) {
+	ph, err := PrincipalHash(principal)
+	if err != nil {
+		return nil, err
+	}
+	hash, err := hashOfArtifactID(artifactID)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.checkOpenLocked(); err != nil {
+		return nil, err
+	}
+	g, ok := s.grants[ph][hash]
+	if !ok || g.PreviewBinding == nil {
+		return nil, ErrNotFound
+	}
+	if g.Retention != RetentionEphemeralSensitive {
+		return nil, ErrNotFound
+	}
+	return clonePreviewBinding(g.PreviewBinding), nil
+}
+
 // DeletePreview hard-deletes a consumed ephemeral_sensitive preview
 // grant (redaction apply path), with a preview_consumed tombstone. It
 // refuses anything that is not an ephemeral_sensitive grant carrying a

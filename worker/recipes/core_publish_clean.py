@@ -1,10 +1,13 @@
 """publish_clean: inspect -> redact gate -> sanitize -> optimize ->
 verify -> assemble.
 
-Redaction targets fail closed in U2.6: the redaction engine,
-preview-binding consumption, and residue proof are U3.3/U3.5
-(sentinel-gated), and silently publishing an unredacted file would
-be the worst possible outcome. Sanitize is not redaction (U2.5).
+Redaction targets run the U3.3 document_redact fresh-PDF rebuild
+per PDF input (preview then apply, or direct apply for
+explicit_bboxes_only) before sanitize; the pipeline-level preview
+binding is verified Go-side against the stored preview record
+before dispatch, and any input whose redaction fails is excluded
+with an explicit gap -- never published unredacted. Sanitize is
+not redaction (U2.5).
 Static declarative step graph; document text is never executed.
 """
 
@@ -15,8 +18,8 @@ from typing import Any
 STEPS = (
     {"step_id": "inspect", "name": "inspect inputs",
      "tools": ("document_inspect",)},
-    {"step_id": "redact", "name": "redaction gate (v1.1)",
-     "tools": ()},
+    {"step_id": "redact", "name": "redact targets (fresh rebuild)",
+     "tools": ("document_redact",)},
     {"step_id": "sanitize", "name": "sanitize per input",
      "tools": ("document_sanitize",)},
     {"step_id": "optimize", "name": "optimize + linearize",
@@ -63,24 +66,146 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                 )
                 step.status = "partial"
 
+    # Current artifact per input; redaction replaces it before
+    # sanitize so sanitize/optimize only ever see the burned
+    # fresh rebuild, never the original.
+    current_ids = {inp.index: inp.artifact_id for inp in runner.inputs}
+    redact_failed: set[int] = set()
+    redacted_ok: set[int] = set()
     with runner.step("redact") as step:
-        if params.get("redact_targets"):
-            step.status = "failed"
-            step.error_code = "missing_dependency"
-            raise common.StepFailure(
-                "missing_dependency",
-                "publish_clean redact_targets require the v1.1 "
-                "document_redact engine (U3.3/U3.5 sentinel-gated); "
-                "refusing to publish an unredacted file",
-                hint="remove redact_targets to sanitize/optimize "
-                "only, or wait for document_redact",
-            )
-        step.status = "skipped"
+        targets = params.get("redact_targets")
+        if not targets:
+            step.status = "skipped"
+        else:
+            explicit_bboxes = bool(
+                params.get("explicit_bboxes_only")
+            ) and all(t.get("kind") == "bbox" for t in targets)
+            total_regions = 0
+            for inp in runner.inputs:
+                if inp.media_type != "application/pdf":
+                    continue
+                base_args: dict[str, Any] = {
+                    "source": inp.artifact_id,
+                    "targets": targets,
+                    "scope": "affected_pages",
+                    "dpi": 300,
+                    "re_ocr": True,
+                }
+                if runner.password_ref:
+                    base_args["password_ref"] = runner.password_ref
+                try:
+                    if explicit_bboxes:
+                        apply_args = {
+                            **base_args,
+                            "mode": "apply",
+                            "explicit_bboxes_only": True,
+                        }
+                    else:
+                        # Mechanical per-input preview: the user
+                        # approval gate is the pipeline preview
+                        # binding verified Go-side; this preview
+                        # binds this input's exact rebuild and is
+                        # never shipped (private store only).
+                        preview = runner.call_op(
+                            "document_redact",
+                            {**base_args, "mode": "preview"},
+                            source_ids=[inp.artifact_id],
+                            label_prefix=(
+                                f"input-{inp.index}-redact-preview"
+                            ),
+                            ship_roles=frozenset(),
+                        )
+                        preview_data = preview["data"]
+                        apply_args = {
+                            **base_args,
+                            "mode": "apply",
+                            "preview_artifact_id": preview_data[
+                                "preview_artifact_id"
+                            ],
+                            "preview_binding_hash": preview_data[
+                                "preview_binding_hash"
+                            ],
+                        }
+                    result = runner.call_op(
+                        "document_redact",
+                        apply_args,
+                        source_ids=[inp.artifact_id],
+                        label_prefix=f"input-{inp.index}-redact",
+                        ship_roles=frozenset({"output"}),
+                        role_map={"output": "variant"},
+                    )
+                except common.StepFailure as exc:
+                    runner.add_gap(
+                        step_id="redact",
+                        error_code=exc.error_code,
+                        message=(
+                            f"redaction failed: {exc.message}; "
+                            "input excluded, never published "
+                            "unredacted"
+                        ),
+                        input_index=inp.index,
+                        hint=exc.hint,
+                    )
+                    runner.set_input(inp.index, status="failed")
+                    redact_failed.add(inp.index)
+                    step.status = "partial"
+                    continue
+                data = result["data"]
+                output_id = data.get("output_artifact_id")
+                if not isinstance(output_id, str) or not data.get(
+                    "verification_passed"
+                ):
+                    runner.add_gap(
+                        step_id="redact",
+                        error_code="redaction_residue",
+                        message=(
+                            "redaction produced no verified "
+                            "output; input excluded"
+                        ),
+                        input_index=inp.index,
+                    )
+                    runner.set_input(inp.index, status="failed")
+                    redact_failed.add(inp.index)
+                    step.status = "partial"
+                    continue
+                current_ids[inp.index] = output_id
+                redacted_ok.add(inp.index)
+                total_regions += int(data.get("redacted_regions") or 0)
+                report = data.get("verification_report") or {}
+                runner.set_input(inp.index, extra={
+                    "redact": {
+                        "redacted_regions": data.get(
+                            "redacted_regions"
+                        ),
+                        "verification_passed": True,
+                        "residue_count": report.get("residue_count"),
+                        "detector_rerun_hits": report.get(
+                            "detector_rerun_hits"
+                        ),
+                        "affected_pages": report.get(
+                            "affected_pages"
+                        ),
+                    },
+                })
+            pdf_inputs = [
+                inp for inp in runner.inputs
+                if inp.media_type == "application/pdf"
+            ]
+            if pdf_inputs and len(redact_failed) == len(pdf_inputs):
+                step.status = "failed"
+                step.error_code = "redaction_residue"
+                raise common.StepFailure(
+                    "redaction_residue",
+                    "publish_clean redaction failed for every "
+                    "PDF input; refusing to publish unredacted",
+                )
 
     strip = params.get("strip") or list(DEFAULT_STRIP)
     cleaned: list[tuple[int, str]] = []
     with runner.step("sanitize") as step:
         for inp in runner.inputs:
+            if inp.index in redact_failed:
+                continue
             if inp.media_type != "application/pdf":
                 runner.add_gap(
                     step_id="sanitize", error_code="unsupported_format",
@@ -95,14 +220,16 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                 runner.set_input(inp.index, status="failed")
                 continue
             args: dict[str, Any] = {
-                "source": inp.artifact_id, "strip": strip,
+                "source": current_ids[inp.index], "strip": strip,
             }
-            if runner.password_ref:
+            # Redacted rebuilds are unencrypted; only unredacted
+            # inputs still need the password for sanitize.
+            if runner.password_ref and inp.index not in redacted_ok:
                 args["password_ref"] = runner.password_ref
             try:
                 result = runner.call_op(
                     "document_sanitize", args,
-                    source_ids=[inp.artifact_id],
+                    source_ids=[current_ids[inp.index]],
                     label_prefix=f"input-{inp.index}-sanitize",
                     ship_roles=frozenset({"output"}),
                     role_map={"output": "variant"},
@@ -170,7 +297,7 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
             ops.append({"op": "linearize"})
         for index, source_id in cleaned:
             args = {"sources": [source_id], "ops": ops}
-            if runner.password_ref:
+            if runner.password_ref and index not in redacted_ok:
                 args["password_ref"] = runner.password_ref
             try:
                 result = runner.call_op(
