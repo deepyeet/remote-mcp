@@ -29,17 +29,44 @@ def run(cmd, **kw):
 def main():
     keep = "--keep" in sys.argv
     tmp = pathlib.Path(tempfile.mkdtemp(prefix="u27-e2e-"))
-    worker_sock = os.environ.get(
-        "DOC_WORKER_SOCKET",
-        f"/run/user/{os.getuid()}/remote-mcp/worker-sock/doc-worker.sock")
-    assert pathlib.Path(worker_sock).exists(), f"worker socket missing: {worker_sock}"
+    # Dedicated worker container with temp docstore mounts: the
+    # live container mounts the live docstore and cannot see this
+    # E2E server's temp artifacts.
+    state_file = pathlib.Path.home() / ".local/share/remote-mcp/doc-worker-image.json"
+    image = os.environ.get("DOC_WORKER_IMAGE") or (
+        "remote-mcp-doc-worker@" + json.loads(state_file.read_text())["digest"])
+    live_models = pathlib.Path.home() / ".local/share/remote-mcp/docstore/models"
     binary = tmp / "remote-mcp"
     run(["go", "build", "-trimpath", "-o", str(binary), "./cmd/remote-mcp"], cwd=ROOT)
-    for d in ("docstore", "inbox", "export", "state"):
-        (tmp / d).mkdir(mode=0o700)
+    for d in ("docstore", "docstore/artifacts", "docstore/jobs",
+              "docstore/cache", "inbox", "export", "state", "sock"):
+        (tmp / d).mkdir(mode=0o700, parents=True)
+    worker_sock = str(tmp / "sock/doc-worker.sock")
+    docker_env = dict(os.environ,
+                      DOCKER_HOST=f"unix:///run/user/{os.getuid()}/docker.sock")
+    container = f"u27-e2e-worker-{os.getpid()}"
+    run(["docker", "run", "-d", "--rm", "--name", container,
+         "--network=none", "--read-only", "--cap-drop=ALL",
+         "--security-opt=no-new-privileges:true", "--user=0:0",
+         "--pids-limit=512", "--memory=3g", "--memory-swap=3g",
+         "--cpus=4", "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=128m",
+         "-v", f"{tmp}/docstore/artifacts:/docstore/artifacts:ro",
+         "-v", f"{live_models}:/docstore/models:ro",
+         "-v", f"{tmp}/docstore/jobs:/docstore/jobs",
+         "-v", f"{tmp}/docstore/cache:/docstore/cache",
+         "-v", f"{tmp}/sock:/run/worker-sock",
+         "-e", "REMOTE_MCP_PROFILE=vm-doc",
+         "-e", "REMOTE_MCP_HEAVY_SLOTS=1", "-e", "REMOTE_MCP_LIGHT_SLOTS=2",
+         "-e", "REMOTE_MCP_REQUIRE_MODELS=1",
+         image], env=docker_env)
+    deadline = time.time() + 60
+    while not pathlib.Path(worker_sock).exists():
+        if time.time() > deadline:
+            raise SystemExit("e2e worker socket did not appear")
+        time.sleep(0.5)
     port = free_port()
     config = {
-        "token_sha256": hashlib.sha256(b"u27-e2e-dummy").hexdigest(),
+        "token_sha256": hashlib.sha256(b"u27e2eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA").hexdigest(),
         "allowed_callers": ["node:loopback"],
         "audit_log": str(tmp / "state/audit.jsonl"),
         "disabled_tools": ["gpu_status", "docker_ps", "docker_logs",
@@ -89,19 +116,23 @@ def main():
         import client as client_mod
         example = json.loads((ROOT / "deploy/connector.example.json").read_text())
         config_client = {"provider": "custom.u27_e2e",
-                         "endpoint": "https://u27-e2e.tail1d4696.ts.net/mcp",
+                         "endpoint": f"http://127.0.0.1:{port}/mcp",
                          "tools": set(example["tools"]),
-                         "host": "u27-e2e.tail1d4696.ts.net"}
+                         "host": "127.0.0.1"}
         assert len(config_client["tools"]) == 63
         cli = client_mod.Client(
             config_client, opener=client_mod.build_client_opener({}),
             base_url=f"http://127.0.0.1:{port}",
-            add_surrogate=lambda req: None)
+            add_surrogate=lambda req, *a: req.add_header("Authorization", "Bearer u27e2eAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"))
         cli.initialize()
         tools = cli.list_tools()
         names = [t["name"] for t in tools.get("tools", [])]
         summary["tools_listed"] = len(names)
-        assert len(names) == 63, f"tools/list = {len(names)}, want 63: {sorted(names)}"
+        # Served = 63 allowlist - 6 disabled docker/gpu - code_search
+        # and 4 lsp_* (code_index/lsp disabled in this config) = 52.
+        # Live vm-doc serves 57 (code_index+lsp enabled there).
+        assert len(names) == 52, f"tools/list = {len(names)}, want 52: {sorted(names)}"
+        assert set(names) <= config_client["tools"]
 
         def call(name, args):
             result = cli.call_tool(name, args)
@@ -120,7 +151,7 @@ def main():
         artifact = up["artifact_id"]; summary["uploaded"] = artifact
         caps = call("document_capabilities", {})
         summary["capabilities"] = str(caps)[:400]
-        scan = call("scan_process", {"source": artifact, "profile": "receipt",
+        scan = call("scan_process", {"sources": [artifact], "profile": "receipt",
                                      "wait_ms": 20000})
         summary["scan_state"] = _state(scan)
         ocr = call("document_ocr", {"source": artifact, "wait_ms": 20000})
@@ -153,6 +184,8 @@ def main():
         proc.terminate()
         try: proc.wait(timeout=10)
         except subprocess.TimeoutExpired: proc.kill()
+        subprocess.run(["docker", "rm", "-f", container],
+                       capture_output=True, env=docker_env)
         if not keep:
             subprocess.run(["rm", "-rf", str(tmp)])
         else:
