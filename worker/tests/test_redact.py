@@ -3395,3 +3395,446 @@ def test_blocker2_jamo_kana_clusters(tmp_path):
     ))
     assert jamo_token not in extracted
     assert "\ube44\ubc00" not in extracted
+
+
+# --- blocker round 3: direct fingerprint, unresolved burn,
+# --- verified exemption, tiled native OCR, id caches,
+# --- NFKC composition/triplet -----------------------------------
+#
+# Direct fingerprint: the (category, name, entry-type)
+# fingerprint collided a direct Type1 font dict with a direct
+# Type3 font dict (and direct ExtGState SMask groups), so a
+# form first drawn under clean direct resources masked the
+# same form under image-bearing ones. Unresolved: a clean
+# render/native OCR copied a page whose content scan could
+# not resolve a carrier. Exemption: line-text equality let a
+# tiny native image survive when the render matched a
+# duplicate line elsewhere. Tile: one OCR pass over a large
+# native image is candidate-capped. Id cache: native OCR
+# lines cached by wrapper id() outlived the wrapper. NFKC:
+# greedy pairwise clusters split before a character
+# decomposing to a combining mark; triplet dominance dropped
+# padded secrets whole; plausible runs broke at Hangul/jamo/
+# halfwidth-kana/combining marks.
+
+
+def test_blocker3_direct_resources_fingerprint():
+    import pikepdf
+    from pikepdf import Array, Dictionary, Name
+
+    def form(pdf, content, resources=None):
+        stream = pdf.make_stream(content)
+        stream.Type = Name("/XObject")
+        stream.Subtype = Name("/Form")
+        stream.BBox = Array([0, 0, 612, 792])
+        if resources is not None:
+            stream.Resources = resources
+        return stream
+
+    def image(pdf):
+        stream = pdf.make_stream(bytes([255] * 30))
+        stream.Type = Name("/XObject")
+        stream.Subtype = Name("/Image")
+        stream.Width = 10
+        stream.Height = 1
+        stream.ColorSpace = Name("/DeviceRGB")
+        stream.BitsPerComponent = 8
+        return stream
+
+    # Direct Font dicts: Type1 vs Type3 (CharProc image).
+    for content in (b"/FmA Do /FmB Do", b"/FmB Do /FmA Do"):
+        pdf = pikepdf.new()
+        glyph = pdf.make_stream(
+            b"1000 0 0 0 1000 1000 d1 "
+            b"q 1000 0 0 1000 0 0 cm /Im1 Do Q"
+        )
+        type3 = Dictionary(
+            Type=Name("/Font"), Subtype=Name("/Type3"),
+            Name=Name("/FT3"),
+            FontBBox=Array([0, 0, 1000, 1000]),
+            FontMatrix=Array([0.001, 0, 0, 0.001, 0, 0]),
+            CharProcs=Dictionary(A=glyph),
+            Encoding=Dictionary(
+                Type=Name("/Encoding"),
+                Differences=Array([65, Name("/A")]),
+            ),
+            FirstChar=65, LastChar=65, Widths=Array([1000]),
+            Resources=Dictionary(
+                XObject=Dictionary(Im1=image(pdf))
+            ),
+        )
+        plain = Dictionary(
+            Type=Name("/Font"), Subtype=Name("/Type1"),
+            BaseFont=Name("/Helvetica"),
+        )
+        inner = form(pdf, b"BT /F1 48 Tf 0 0 Td (A) Tj ET")
+        fm_a = form(pdf, b"/Fm Do", Dictionary(
+            XObject=Dictionary(Fm=inner),
+            Font=Dictionary(F1=plain),
+        ))
+        fm_b = form(pdf, b"/Fm Do", Dictionary(
+            XObject=Dictionary(Fm=inner),
+            Font=Dictionary(F1=type3),
+        ))
+        assert redact._resources_fingerprint(
+            fm_a.Resources
+        ) != redact._resources_fingerprint(fm_b.Resources)
+        page = pdf.add_blank_page(page_size=(612, 792))
+        page.Resources = Dictionary(
+            XObject=Dictionary(FmA=fm_a, FmB=fm_b)
+        )
+        page.Contents = pdf.make_stream(content)
+        scan = redact._page_ocr_scan(
+            SimpleNamespace(_pdf=pdf), 1, "Public"
+        )
+        assert scan["needs_ocr"] is True
+        assert scan["type3"] is True
+        assert len(scan["images"]) == 1
+    # Direct ExtGState dicts: SMask group clean vs image.
+    for content in (b"/FmA Do /FmB Do", b"/FmB Do /FmA Do"):
+        pdf = pikepdf.new()
+        clean = form(pdf, b"0 0 10 10 re f")
+        img_form = form(
+            pdf, b"/Im1 Do",
+            Dictionary(XObject=Dictionary(Im1=image(pdf))),
+        )
+        inner = form(pdf, b"/GS1 gs 0 0 10 10 re f")
+
+        def gs(group):
+            return Dictionary(SMask=Dictionary(
+                S=Name("/Luminosity"), G=group,
+            ))
+
+        fm_a = form(pdf, b"/Fm Do", Dictionary(
+            XObject=Dictionary(Fm=inner),
+            ExtGState=Dictionary(GS1=gs(clean)),
+        ))
+        fm_b = form(pdf, b"/Fm Do", Dictionary(
+            XObject=Dictionary(Fm=inner),
+            ExtGState=Dictionary(GS1=gs(img_form)),
+        ))
+        page = pdf.add_blank_page(page_size=(612, 792))
+        page.Resources = Dictionary(
+            XObject=Dictionary(FmA=fm_a, FmB=fm_b)
+        )
+        page.Contents = pdf.make_stream(content)
+        scan = redact._page_ocr_scan(
+            SimpleNamespace(_pdf=pdf), 1, "Public"
+        )
+        assert scan["needs_ocr"] is True
+        assert len(scan["images"]) == 1
+
+
+def test_blocker3_unresolved_burns_whole(tmp_path):
+    if models_dir() == Path("/nonexistent-models"):
+        pytest.skip("pinned RapidOCR models mount unavailable")
+    import pikepdf
+
+    pdf = pikepdf.new()
+    page = _text_page(pdf, ["Public page"])
+    page.Contents = pdf.make_stream(
+        b"BT /F1 14 Tf 72 720 Td (Public page) Tj ET "
+        b"/Missing Do"
+    )
+    _text_page(pdf, ["Secret TOKENUNRESOLVED1"])
+    buf = io.BytesIO()
+    pdf.save(buf)
+    data = buf.getvalue()
+    # Clean render OCR does not prove the unresolved page
+    # clean: it burns whole alongside the matched page.
+    ctx, _ = make_ctx(tmp_path, data, {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "TOKENUNRESOLVED1"}],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1, 2]
+    out = produced_bytes(ctx, result)
+    with pikepdf.open(io.BytesIO(out)) as out_pdf:
+        image = out_pdf.pages[0].Resources.XObject.Im1
+        assert set(image.read_bytes()) == {0}
+    # A pages restriction excluding the unresolved page fails.
+    ctx2, _ = make_ctx(tmp_path / "b", data, {
+        "mode": "preview",
+        "targets": [{
+            "kind": "text", "query": "TOKENUNRESOLVED1",
+            "pages": "2",
+        }],
+        "re_ocr": False,
+    })
+    assert error_code_of(lambda: redact.run(ctx2)) == (
+        "redaction_residue"
+    )
+
+
+def test_blocker3_exemption_requires_placement(tmp_path):
+    if models_dir() == Path("/nonexistent-models"):
+        pytest.skip("pinned RapidOCR models mount unavailable")
+    import pikepdf
+    from pikepdf import Dictionary, Name
+    from PIL import Image, ImageDraw, ImageFont
+
+    # Born-digital card line (render OCR matches and burns it)
+    # plus the same card as a tiny native image in a corner.
+    # Line-text equality used to exempt the native match; the
+    # tiny placement is outside the burn, so the page must
+    # burn whole.
+    img = Image.new("RGB", (1700, 300), "white")
+    draw_img = ImageDraw.Draw(img)
+    try:
+        font = ImageFont.load_default(size=64)
+    except TypeError:
+        font = ImageFont.load_default()
+    draw_img.text(
+        (50, 100), "Card 4111 1111 1111 1111",
+        fill="black", font=font,
+    )
+    pdf = pikepdf.new()
+    page = _text_page(pdf, [
+        "Card 4111 1111 1111 1111", "Public page",
+    ])
+    stream = pdf.make_stream(img.tobytes())
+    stream.Type = Name("/XObject")
+    stream.Subtype = Name("/Image")
+    stream.Width = 1700
+    stream.Height = 300
+    stream.ColorSpace = Name("/DeviceRGB")
+    stream.BitsPerComponent = 8
+    page.Resources.XObject = Dictionary(Im1=stream)
+    page.Contents = pdf.make_stream(
+        b"BT /F1 14 Tf 72 720 Td 22 TL "
+        b"(Card 4111 1111 1111 1111) Tj T* (Public page) Tj ET "
+        b"q 85 0 0 15 72 72 cm /Im1 Do Q"
+    )
+    buf = io.BytesIO()
+    pdf.save(buf)
+    ctx, _ = make_ctx(tmp_path, buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "pii", "categories": ["card_number"]}],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    out = produced_bytes(ctx, result)
+    with pikepdf.open(io.BytesIO(out)) as out_pdf:
+        image = out_pdf.pages[0].Resources.XObject.Im1
+        assert set(image.read_bytes()) == {0}
+
+
+def test_blocker3_native_ocr_tiles(tmp_path):
+    from PIL import Image
+
+    calls = []
+
+    class FakeModule:
+        @staticmethod
+        def ocr_image(engine, image, page=1):
+            calls.append(image.size)
+            return [{
+                "text": "TOKEN", "score": 0.9, "page": page,
+                "bbox": [0.0, 0.0, 100.0, 20.0],
+            }]
+
+    image = Image.new("RGB", (4000, 3000), "white")
+    lines = redact._ocr_native_image(
+        FakeModule, object(), image, 1
+    )
+    assert calls
+    assert all(
+        width <= redact._NATIVE_TILE
+        and height <= redact._NATIVE_TILE
+        for width, height in calls
+    )
+    assert len(calls) == (
+        len(redact._tile_starts(4000))
+        * len(redact._tile_starts(3000))
+    )
+    # Tile-local bboxes are offset into native coordinates,
+    # including the end-anchored last tile.
+    assert max(line["bbox"][0] for line in lines) == (
+        4000 - redact._NATIVE_TILE
+    )
+    assert max(line["bbox"][1] for line in lines) == (
+        3000 - redact._NATIVE_TILE
+    )
+    # Small images keep the single-pass path.
+    calls.clear()
+    redact._ocr_native_image(
+        FakeModule, object(),
+        Image.new("RGB", (1700, 2200), "white"), 1,
+    )
+    assert calls == [(1700, 2200)]
+
+
+def test_blocker3_large_native_image_burns(tmp_path):
+    if models_dir() == Path("/nonexistent-models"):
+        pytest.skip("pinned RapidOCR models mount unavailable")
+    import pikepdf
+    from pikepdf import Dictionary, Name
+    from PIL import Image, ImageDraw, ImageFont
+
+    img = Image.new("RGB", (3400, 2400), "white")
+    draw_img = ImageDraw.Draw(img)
+    try:
+        font = ImageFont.load_default(size=96)
+    except TypeError:
+        font = ImageFont.load_default()
+    draw_img.text(
+        (2200, 2100), "Card 4111 1111 1111 1111",
+        fill="black", font=font,
+    )
+    pdf = pikepdf.new()
+    page = _text_page(pdf, ["Public page"])
+    stream = pdf.make_stream(img.tobytes())
+    stream.Type = Name("/XObject")
+    stream.Subtype = Name("/Image")
+    stream.Width = 3400
+    stream.Height = 2400
+    stream.ColorSpace = Name("/DeviceRGB")
+    stream.BitsPerComponent = 8
+    page.Resources.XObject = Dictionary(Im1=stream)
+    page.Contents = pdf.make_stream(
+        b"BT /F1 14 Tf 72 720 Td (Public page) Tj ET "
+        b"q 34 0 0 24 72 600 cm /Im1 Do Q"
+    )
+    buf = io.BytesIO()
+    pdf.save(buf)
+    ctx, _ = make_ctx(tmp_path, buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "pii", "categories": ["card_number"]}],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1]
+    out = produced_bytes(ctx, result)
+    with pikepdf.open(io.BytesIO(out)) as out_pdf:
+        image = out_pdf.pages[0].Resources.XObject.Im1
+        assert set(image.read_bytes()) == {0}
+
+
+def test_blocker3_inline_images_cached_by_pixels(tmp_path):
+    if models_dir() == Path("/nonexistent-models"):
+        pytest.skip("pinned RapidOCR models mount unavailable")
+    import pikepdf
+    from PIL import Image, ImageDraw, ImageFont
+
+    def inline_page(pdf, line):
+        img = Image.new("RGB", (1700, 300), "white")
+        draw_img = ImageDraw.Draw(img)
+        try:
+            font = ImageFont.load_default(size=64)
+        except TypeError:
+            font = ImageFont.load_default()
+        draw_img.text((50, 100), line, fill="black", font=font)
+        page = _text_page(pdf, ["Public page"])
+        page.Contents = pdf.make_stream(
+            b"BT /F1 14 Tf 72 720 Td (Public page) Tj ET "
+            b"q 85 0 0 15 72 600 cm "
+            b"BI /W 1700 /H 300 /CS /RGB /BPC 8 ID "
+            + img.tobytes() + b" EI Q"
+        )
+        return page
+
+    pdf = pikepdf.new()
+    inline_page(pdf, "Public inline line")
+    inline_page(pdf, "Card 4111 1111 1111 1111")
+    buf = io.BytesIO()
+    pdf.save(buf)
+    ctx, _ = make_ctx(tmp_path, buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "pii", "categories": ["card_number"]}],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    # Only the card page burns; the clean inline page is not
+    # served the card page's cached lines or vice versa.
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [2]
+
+
+def test_blocker3_deferred_direct_category_union():
+    from pikepdf import Dictionary, Name
+
+    def font_dict():
+        return Dictionary(
+            Type=Name("/Font"), Subtype=Name("/Type1"),
+            BaseFont=Name("/Helvetica"),
+        )
+
+    resources = Dictionary(Font=Dictionary(
+        F1=font_dict(), F2=font_dict(), F3=font_dict(),
+    ))
+    walk = redact._CopiedPageWalk(mutate=True)
+    walk._visit_resources(resources, {"/F1"}, None)
+    walk._visit_resources(resources, {"/F2"}, None)
+    walk.finish()
+    assert set(resources.Font.keys()) == {"/F1", "/F2"}
+
+
+def test_blocker3_nfkc_composition_and_triplet(tmp_path):
+    import unicodedata
+
+    # Character decomposing to a combining mark between a
+    # starter and a combining mark: whole-string NFKC
+    # composes starter+mark; the mapped form must too.
+    text = "a\uff9e\u0300"
+    folded, starts, ends = verify_engine.nfkc_with_map(text)
+    assert folded == unicodedata.normalize("NFKC", text)
+    assert redact._spans_in_text(
+        "x " + text + " y", "\u00e0\u3099", True, False
+    ) == [(2, 5)]
+    # Long combining sequence past the old 64-char cap.
+    long_text = "e" + "\u0327" * 65 + "\u0301"
+    assert verify_engine.nfkc_with_map(long_text)[0] == (
+        unicodedata.normalize("NFKC", long_text)
+    )
+    # Plausible runs: composition participants are runs.
+    for sample in (
+        "\uac00\ub098\ub2e4\ub77c",
+        "\u1100\u1161\u1102\u1161",
+        "\uff76\uff9e\uff77\uff9e",
+        "cafe\u0301secret",
+    ):
+        runs = verify_engine.plausible_text_runs(
+            "\x00" + sample + "\x01"
+        )
+        assert any(sample in run for _off, run in runs), sample
+    # Triplet dominance: repeat-group padding does not drop
+    # the padded value; a pure triplet run salvages nothing.
+    padded_card = "X" * 40 + "4111111111111111" + "Y" * 40
+    runs = verify_engine.plausible_text_runs(
+        "\x00" + padded_card + "\x01"
+    )
+    assert any(
+        "4111111111111111" in run for _off, run in runs
+    )
+    padded_text = "X" * 40 + " SECRET TOKEN123 " + "Y" * 40
+    runs = verify_engine.plausible_text_runs(
+        "\x00" + padded_text + "\x01"
+    )
+    assert any("SECRET TOKEN123" in run for _off, run in runs)
+    assert verify_engine.plausible_text_runs(
+        "\x00" + "000111222333444555" + "\x01"
+    ) == []
+    # Padded card in a binary stream is detector residue.
+    carrier = _carrier_doc(
+        ("\x00\x01" + padded_card + "\x02\x03").encode("latin-1"),
+        stream=True,
+    )
+    with pytest.raises(verify_engine.ResidueError):
+        verify_engine.verify_output(
+            carrier, needles=[],
+            pii_detector=lambda text: redact._pii_spans(
+                text, ["card_number"], None
+            ),
+            tmp_dir=tmp_path,
+        )
+    # Whole-token triplet carriers still decode.
+    decoded, changed = verify_engine._reversed_decode(
+        "AAABBBCCCDDD"
+    )
+    assert changed and decoded == "DDDCCCBBBAAA"

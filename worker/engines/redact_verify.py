@@ -1633,27 +1633,70 @@ def nfkc(text: str) -> str:
     return result
 
 
+_CHAR_NFKC_CACHE: dict[str, str] = {}
+
+
+def _char_nfkc(ch: str) -> str:
+    hit = _CHAR_NFKC_CACHE.get(ch)
+    if hit is None:
+        if len(_CHAR_NFKC_CACHE) > 8192:
+            _CHAR_NFKC_CACHE.clear()
+        hit = unicodedata.normalize("NFKC", ch)
+        _CHAR_NFKC_CACHE[ch] = hit
+    return hit
+
+
+def _hangul_composable(prev_tail: str, next_first: str) -> bool:
+    """True if a Hangul jamo/syllable at the segment tail can
+    compose with ``next_first`` (L+V, LV+T, incl. L+V+T where
+    the tail normalizes to the LV syllable first). Conservative:
+    a false positive only widens the origin span."""
+    ln = ord(next_first)
+    if not 0x1160 <= ln <= 0x11FF:
+        return False
+    last = None
+    for ch in unicodedata.normalize("NFC", prev_tail):
+        if not unicodedata.combining(ch):
+            last = ch
+    if last is None:
+        return False
+    lo = ord(last)
+    if 0x1100 <= lo <= 0x115F and 0x1160 <= ln <= 0x11A7:
+        return True
+    return (
+        0xAC00 <= lo <= 0xD7A3
+        and (lo - 0xAC00) % 28 == 0
+        and 0x11A8 <= ln <= 0x11FF
+    )
+
+
 def nfkc_with_map(
     text: str,
 ) -> tuple[str, list[int], list[int]]:
     """NFKC form plus per-character origin (start, end) maps.
 
-    Normalization is per composition cluster so the result is
+    Normalization is per composition segment so the result is
     exactly whole-string NFKC while every output character
     still maps back to the original character span it came
     from -- a span found in the NFKC form localizes to the
     original character boxes, fullwidth or ligatured source
-    included. A cluster is a base character plus everything
-    that composes with it: combining marks, Hangul jamo
-    sequences (L+V, LV+T, and their compatibility/halfwidth
-    spellings, whose vowel/trailing jamo have combining class
-    0 and so escaped a combining-mark-only cluster), halfwidth
-    kana plus halfwidth dakuten, and kana plus spacing
-    dakuten. Extension is decided by the composition test
-    itself -- the next character joins the cluster iff
-    normalizing cluster+next differs from normalizing each
-    part separately -- so no script's composition rules are
-    hand-enumerated here either.
+    included. A segment boundary is safe only before a
+    character whose own NFKC decomposition begins with a
+    starter (combining class 0) that cannot Hangul-compose
+    with the segment tail: canonical ordering and composition
+    never cross such a starter, while every other character
+    (combining marks, characters decomposing to a leading
+    mark such as halfwidth dakuten, jamo sequences, kana plus
+    dakuten) stays in the segment. The previous greedy
+    pairwise test -- join iff normalizing cluster+next differs
+    from the parts -- broke exactly there: ``a`` + halfwidth
+    dakuten (decomposes to a combining mark, no pairwise
+    interaction) + combining grave split before the dakuten,
+    so the grave never composed with the ``a`` the way
+    whole-string NFKC composes it, and a span search for the
+    composed form missed. There is no segment length cap: a
+    combining sequence longer than the old 64-character cap
+    reorders/composes across the cap boundary too.
     """
     if text.isascii():
         return text, list(range(len(text))), [
@@ -1663,30 +1706,34 @@ def nfkc_with_map(
     out: list[str] = []
     starts: list[int] = []
     ends: list[int] = []
-    i = 0
-    while i < len(text):
-        j = i + 1
-        cluster_form = unicodedata.normalize("NFKC", text[i:j])
-        while j < len(text) and j - i < 64:
-            nxt = text[j]
-            if unicodedata.combining(nxt):
-                j += 1
-                cluster_form = unicodedata.normalize(
-                    "NFKC", text[i:j]
-                )
-                continue
-            joined = unicodedata.normalize("NFKC", text[i:j + 1])
-            if joined == cluster_form + unicodedata.normalize(
-                "NFKC", nxt
-            ):
-                break
-            j += 1
-            cluster_form = joined
-        for ch in cluster_form:
-            out.append(ch)
-            starts.append(i)
-            ends.append(j)
-        i = j
+    if not text:
+        return "", [], []
+    decomps = [_char_nfkc(ch) for ch in text]
+    start = 0
+    prev_tail = decomps[0][-16:]
+    for idx in range(1, len(text) + 1):
+        boundary = idx == len(text)
+        if not boundary:
+            decomp = decomps[idx]
+            boundary = bool(
+                decomp
+                and not unicodedata.combining(decomp[0])
+                and not _hangul_composable(prev_tail, decomp[0])
+            )
+        if boundary:
+            segment_form = unicodedata.normalize(
+                "NFKC", text[start:idx]
+            )
+            for ch in segment_form:
+                out.append(ch)
+                starts.append(start)
+                ends.append(idx)
+            start = idx
+            prev_tail = (
+                decomps[idx][-16:] if idx < len(text) else ""
+            )
+        else:
+            prev_tail = (prev_tail + decomps[idx])[-16:]
     return "".join(out), starts, ends
 
 
@@ -1954,16 +2001,24 @@ def needle_byte_forms(needle: str) -> list[bytes]:
 # haystack drops. The previous hand-enumerated ranges missed
 # e.g. mathematical digits, so a card number spelled with them
 # in a stream was invisible to the detectors even though its
-# NFKC form is plain ASCII. Combining marks and Hangul
-# syllables/jamo are deliberately excluded: they are not
-# compatibility spellings of detector values, and including
-# them joined raster pixel decodings into mega-runs that blew
-# the detector time budget (needle search over the whole bytes
-# and graph NFKC haystacks still cover jamo/kana tokens).
+# NFKC form is plain ASCII. Composition participants are
+# included as contiguous ranges (conjoining/extended jamo,
+# Hangul syllables, halfwidth kana incl. dakuten): excluding
+# them made a Hangul/jamo/halfwidth-kana value in binary
+# stream bytes invisible to regex/PII detectors -- the run
+# broke at every syllable and no plausible run survived.
+# Combining marks stay out of the regex set (thousands of
+# ranges blew the scan budget); plausible_text_runs instead
+# expands/merges runs across adjacent marks, so a composed
+# value (e + combining acute) is one run again.
 _PRINTABLE_CODEPOINTS = (
     list(range(0x09, 0x0E)) + list(range(0x20, 0x7F)) + [0xA0]
+    + list(range(0x1100, 0x1200))
     + list(range(0x3000, 0x3100)) + list(range(0x31F0, 0x3200))
     + list(range(0x3400, 0xA000))
+    + list(range(0xA960, 0xA980))
+    + list(range(0xAC00, 0xD800))
+    + list(range(0xFF66, 0xFFA0))
     + [
         # Detector-relevant compatibility spellings only:
         # characters whose NFKC form is ASCII (mathematical
@@ -2792,13 +2847,16 @@ def _token_transform(
             and sum(ch.isupper() for ch in letters)
             >= 0.7 * len(letters)
         )
-        if gated and (
+        if gated and not whole_token and (
             len(set(token)) < 6
             or _is_pixel_triplet_run(token)
         ):
             # Pixel-byte runs (repeated triplets, few distinct
             # characters) are raster noise, not encoded tokens;
-            # transforming them floods the variant cap.
+            # transforming them floods the variant cap. A
+            # haystack that is exactly one token is not a raster
+            # run, though: a triplet-spelled or low-distinct
+            # reversed/ROT13 token carrier must still decode.
             gated = False
         if not gated:
             return token
@@ -2944,7 +3002,37 @@ def _decoded_runs_status(
             if _is_pixel_triplet_run(run):
                 # Raster pixel run, not an encoded carrier:
                 # recursing the decoder branches into thousands
-                # of these blew the regex time budget.
+                # of these blew the regex time budget. Salvaged
+                # text pieces still decode: repeat-group padding
+                # around an encoded carrier must not exempt it.
+                for _off, piece in _triplet_run_pieces(run):
+                    piece = piece.strip()
+                    if len(piece) < 12:
+                        continue
+                    encoded_chars = len(piece) - len(
+                        piece.translate(_ENCODED_DELETE_TABLE)
+                    )
+                    if encoded_chars < 0.85 * len(piece):
+                        continue
+                    if len(piece) > 262_144:
+                        variants, run_truncated = (
+                            _decoded_large_run(piece)
+                        )
+                    else:
+                        variants, run_truncated = (
+                            _decoded_runs_status(piece)
+                        )
+                    truncated = truncated or run_truncated
+                    for variant in variants:
+                        if variant not in seen:
+                            seen.add(variant)
+                            out.append(variant)
+                            total += len(variant)
+                            if (
+                                len(out) >= 256
+                                or total > (4 << 20)
+                            ):
+                                return out, True
                 continue
             encoded_chars = len(run) - len(
                 run.translate(_ENCODED_DELETE_TABLE)
@@ -3087,6 +3175,107 @@ def _is_pixel_triplet_run(run: str) -> bool:
     return covered > 0.6 * len(run)
 
 
+def _triplet_run_pieces(
+    run: str, base_offset: int = 0
+) -> list[tuple[int, str]]:
+    """Text pieces salvaged from a pixel-triplet-dominated run.
+
+    Dominance alone must not drop the whole run: padding a
+    secret with repeated characters (``XXXX...SECRET...YYYY``)
+    made the run triplet-dominated and the detector haystack
+    dropped the secret with the padding. The pieces between
+    repeat groups, and the interior left after stripping
+    edge repeat groups (the padded-card shape, whose interior
+    is the card itself), are still detector haystacks. A pure
+    triplet run salvages nothing -- a digit span
+    indistinguishable from grayscale pixels remains a
+    documented residual, covered by needle byte search.
+    """
+    if len(run) > 65536:
+        # Raster-scale run: salvaging pieces joins thousands
+        # of anti-aliasing fragments into the detector
+        # haystack and blows its time budget. A padded secret
+        # in a run this large is the pixel-indistinguishable
+        # residual; needle search still covers the bytes.
+        return []
+    pieces: list[tuple[int, str]] = []
+    cursor = 0
+    for match in _REPEAT_GROUP_RE.finditer(run):
+        if len(match.group(0)) < 3:
+            continue
+        piece = run[cursor:match.start()]
+        if (
+            len(piece) >= 4
+            and any(ch.isalnum() for ch in piece)
+            and len(set(piece.strip())) > 1
+        ):
+            pieces.append((base_offset + cursor, piece))
+        cursor = match.end()
+    piece = run[cursor:]
+    if (
+        len(piece) >= 4
+        and any(ch.isalnum() for ch in piece)
+        and len(set(piece.strip())) > 1
+    ):
+        pieces.append((base_offset + cursor, piece))
+    # Edge-stripped interior: repeat-group padding around a
+    # value whose own repeat groups (the card's ones) the
+    # piece split above would shred. Strip edge groups only
+    # while the interior is still triplet-dominated, so the
+    # value's own edge group is never stripped once the
+    # padding is gone; bounded layers and run size keep a
+    # raster-scale run from being peeled to a core.
+    start = 0
+    end = len(run)
+    while start < end and run[start].isspace():
+        start += 1
+    while end > start and run[end - 1].isspace():
+        end -= 1
+    for _layer in range(8):
+        if start >= end or len(run) > 65536:
+            break
+        if not _is_pixel_triplet_run(run[start:end]):
+            break
+        changed = False
+        head = _REPEAT_GROUP_RE.match(run, start, end)
+        if head and len(head.group(0)) >= 3:
+            start = head.end()
+            changed = True
+        tail_start = end - 1
+        while (
+            tail_start > start
+            and run[tail_start - 1] == run[end - 1]
+        ):
+            tail_start -= 1
+        if end - tail_start >= 3 and tail_start > start:
+            end = tail_start
+            changed = True
+        while start < end and run[start].isspace():
+            start += 1
+        while end > start and run[end - 1].isspace():
+            end -= 1
+        if not changed:
+            break
+    interior = run[start:end]
+    if (
+        len(interior) >= 4
+        and any(ch.isalnum() for ch in interior)
+        and len(set(interior.strip())) > 1
+        and not _is_pixel_triplet_run(interior)
+        and all(interior != piece for _off, piece in pieces)
+    ):
+        pieces.append((base_offset + start, interior))
+    return pieces
+
+
+def _is_mark(ch: str) -> bool:
+    return bool(
+        unicodedata.combining(ch)
+        or unicodedata.category(ch).startswith("M")
+        or ch in ("\u200c", "\u200d")
+    )
+
+
 def plausible_text_runs(
     text: str,
 ) -> list[tuple[int, str]]:
@@ -3095,18 +3284,46 @@ def plausible_text_runs(
     Detector haystacks from binary bytes are built from these:
     a regex/PII match inside binary data is printable text, and
     pixel-byte digit runs must not read as PII. Needle search
-    still runs over the whole binary bytes.
+    still runs over the whole binary bytes. Runs expand over
+    adjacent combining marks and merge across mark-only gaps,
+    so a composed value (``cafe`` + combining acute +
+    ``secret``) is one run whose NFKC form composes, instead
+    of two runs the detector join separates. A
+    triplet-dominated run contributes its salvaged text
+    pieces (see _triplet_run_pieces), not nothing.
     """
-    out: list[tuple[int, str]] = []
+    spans: list[list[int]] = []
     for match in _PRINTABLE_RUN_RE.finditer(text):
-        run = match.group(0)
+        start, end = match.start(), match.end()
+        expanded = 0
+        while (
+            start > 0 and expanded < 1024
+            and _is_mark(text[start - 1])
+        ):
+            start -= 1
+            expanded += 1
+        expanded = 0
+        while (
+            end < len(text) and expanded < 1024
+            and _is_mark(text[end])
+        ):
+            end += 1
+            expanded += 1
+        if spans and start <= spans[-1][1]:
+            spans[-1][1] = max(spans[-1][1], end)
+        else:
+            spans.append([start, end])
+    out: list[tuple[int, str]] = []
+    for start, end in spans:
+        run = text[start:end]
         if not any(ch.isalnum() for ch in run):
             continue
         if _is_pixel_triplet_run(run.strip()):
+            out.extend(_triplet_run_pieces(run, start))
             continue
         if len(set(run.strip())) == 1:
             continue
-        out.append((match.start(), run))
+        out.append((start, run))
     return out
 
 
@@ -3138,23 +3355,44 @@ def stream_detector_haystacks(
     contribute their plausible text runs joined (a detector
     match in binary data is printable text; pixel/font byte
     digit runs are not PII/regex residue). Encoded forms are
-    included via the decoded-run variants.
+    included via the decoded-run variants. A text-like
+    decoding also contributes its salvaged plausible runs
+    when filtering actually removed material: repeat-group
+    padding around a card (``XXXX...4111...YYYY``) is
+    text-like whole, where the padding defeats the detector
+    boundary, but the salvaged interior run is the card
+    standalone.
     """
     out: list[str] = []
     seen: set[str] = set()
     for variant in (
         variants if variants is not None else stream_haystacks(raw)
     ):
+        texts: list[str] = []
         if _is_text_like(variant):
-            text = variant
+            texts.append(variant)
+            if len(variant) <= (1 << 20):
+                runs = plausible_text_runs(variant)
+                salvaged_chars = sum(
+                    len(run) for _off, run in runs
+                )
+                if runs and salvaged_chars < 0.9 * len(variant):
+                    texts.append(
+                        "\n\x00\n".join(
+                            run for _off, run in runs
+                        )
+                    )
         else:
             runs = plausible_text_runs(variant)
             if not runs:
                 continue
-            text = "\n\x00\n".join(run for _off, run in runs)
-        if text and text not in seen:
-            seen.add(text)
-            out.append(text)
+            texts.append(
+                "\n\x00\n".join(run for _off, run in runs)
+            )
+        for text in texts:
+            if text and text not in seen:
+                seen.add(text)
+                out.append(text)
     return out
 
 

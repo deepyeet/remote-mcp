@@ -25,10 +25,17 @@ Invariants (plan v3 B-08):
   native images are additionally OCR'd at native resolution,
   because the render cannot see a tiny, clipped, covered, or
   off-page image whose pixels a copied page would carry
-  intact; a native match or unexaminable native image burns
-  the page whole, except the scanned-page shape (the page's
-  only native image, drawn once in ordinary content, whose
-  matched lines the render OCR already line-burned). The
+  intact (large native images in overlapping tiles, so
+  detection candidate caps cannot hide small text); a native
+  match or unexaminable native image burns the page whole
+  unless every placement of the matched image maps the
+  matched native line inside an existing burn region --
+  line-text equality with a render line is not proof, since
+  the render line can be a duplicate while the native image
+  sits tiny outside the burn. Anything the content scan
+  cannot resolve likewise burns whole (or fails under a
+  pages restriction): a clean OCR does not prove an
+  unresolved carrier clean. The
   content scan's visited key includes the
   resources context, so a form first drawn under clean
   resources is re-examined under resources where its names
@@ -1568,8 +1575,12 @@ class _CopiedPageWalk:
                 # category -- pikepdf wrappers for the same
                 # direct dict have unstable id() across accesses,
                 # and a direct dict cannot be shared between two
-                # parents in the file. Both direct: within-walk
-                # sharing only, keyed by wrapper id.
+                # parents in the file. Both direct: find the
+                # existing slot by underlying-object identity
+                # (is_same_object_as) over the held wrappers --
+                # keying by wrapper id split one dict into a
+                # slot per scope, and pruning each slot in turn
+                # deleted entries another scope still needed.
                 try:
                     sub_og = sub.objgen
                 except Exception:
@@ -1580,13 +1591,27 @@ class _CopiedPageWalk:
                     resources_og = (0, 0)
                 if sub_og != (0, 0):
                     defer_key: Any = ("cat", sub_og)
+                    slot = self._deferred.setdefault(
+                        defer_key, [sub, set()]
+                    )
                 elif resources_og != (0, 0):
                     defer_key = ("res", resources_og, category)
+                    slot = self._deferred.setdefault(
+                        defer_key, [sub, set()]
+                    )
                 else:
-                    defer_key = ("id", id(sub))
-                slot = self._deferred.setdefault(
-                    defer_key, [sub, set()]
-                )
+                    slot = None
+                    for held_sub, held_names in (
+                        self._deferred.values()
+                    ):
+                        if _same_object(held_sub, sub):
+                            slot = [held_sub, held_names]
+                            break
+                    if slot is None:
+                        slot = [sub, set()]
+                        self._deferred[
+                            ("direct-cat", object())
+                        ] = slot
                 slot[1].update(names)
             sequence.append((category, True))
             for entry_name, entry in entries:
@@ -2177,16 +2202,100 @@ def _resource_entry(resources: Any, category: str, name: str) -> Any:
         return None
 
 
+def _same_object(left: Any, right: Any) -> bool:
+    """True identity for pikepdf wrappers (fresh wrapper per
+    access, so ``is``/``id()`` never repeat for one direct
+    object, and a freed wrapper's id can be reused by another).
+    ``is_same_object_as`` compares the underlying object."""
+    if left is right:
+        return True
+    try:
+        return bool(left.is_same_object_as(right))
+    except Exception:
+        return False
+
+
+def _object_fingerprint(
+    value: Any, budget: list[int], depth: int = 0
+) -> Any:
+    """Structural fingerprint of a direct PDF object.
+
+    Indirect objects fingerprint by objgen (their content is
+    fixed by identity). Direct dicts/arrays fingerprint
+    recursively over every key/value, so a direct Type3 font
+    dict and a direct Type1 font dict -- or direct ExtGState
+    dicts whose SMask groups differ -- never collide the way
+    the old (category, name, entry-type) fingerprint let them:
+    a form first drawn under the clean direct dict masked the
+    same form under the image-bearing one. Anything over the
+    node/depth budget, unreadable, or unrecognized
+    fingerprints as a fresh unique sentinel that equals
+    nothing, forcing a rescan instead of a memo hit; ``id()``
+    is never used (wrapper ids neither repeat nor stay unique
+    after freeing).
+    """
+    import pikepdf
+
+    if budget[0] <= 0 or depth > 32:
+        return ("unique", object())
+    budget[0] -= 1
+    try:
+        og = value.objgen
+    except Exception:
+        og = (0, 0)
+    if og != (0, 0):
+        return ("indirect", og)
+    try:
+        if isinstance(value, pikepdf.Stream):
+            raw = value.read_raw_bytes()
+            if len(raw) > (1 << 20):
+                return ("unique", object())
+            return (
+                "stream",
+                tuple(sorted(
+                    (str(key), _object_fingerprint(
+                        item, budget, depth + 1
+                    ))
+                    for key, item in value.items()
+                )),
+                hashlib.sha256(raw).hexdigest(),
+            )
+        if isinstance(value, pikepdf.Dictionary):
+            return ("dict", tuple(sorted(
+                (str(key), _object_fingerprint(
+                    item, budget, depth + 1
+                ))
+                for key, item in value.items()
+            )))
+        if isinstance(value, pikepdf.Array):
+            return ("array", tuple(
+                _object_fingerprint(item, budget, depth + 1)
+                for item in value
+            ))
+        if isinstance(value, pikepdf.Name):
+            return ("name", str(value))
+        if isinstance(value, pikepdf.String):
+            return ("string", bytes(value))
+    except Exception:
+        return ("unique", object())
+    if value is None or isinstance(value, (bool, int, float)):
+        return ("scalar", type(value).__name__, repr(value))
+    # Decimal and any other scalar pikepdf hands back.
+    return ("scalar", type(value).__name__, repr(value))
+
+
 def _resources_fingerprint(resources: Any) -> Any:
     """Identity of the name-resolution context a stream runs in.
 
     Indirect resources are identified by objgen. Direct
-    resources get a structural fingerprint (category, name,
-    entry objgen) because pikepdf hands out a fresh wrapper
-    object per access, so ``id()`` never repeats for the same
-    direct dict -- and the same form stream drawn under two
-    different direct resources dicts resolves its Do/Tf/gs
-    names differently in each.
+    resources get a full structural fingerprint because
+    pikepdf hands out a fresh wrapper object per access, so
+    ``id()`` never repeats for the same direct dict -- and
+    the same form stream drawn under two different direct
+    resources dicts resolves its Do/Tf/gs names differently
+    in each, including through direct entry dicts (a direct
+    Type3 font, a direct ExtGState SMask group) whose
+    contents the fingerprint must therefore cover whole.
     """
     if resources is None:
         return None
@@ -2196,27 +2305,7 @@ def _resources_fingerprint(resources: Any) -> Any:
         og = (0, 0)
     if og != (0, 0):
         return ("indirect", og)
-    entries: list[Any] = []
-    try:
-        for category in ("XObject", "ExtGState", "Pattern", "Font"):
-            table = resources.get("/" + category)
-            if table is None:
-                continue
-            for name, entry in table.items():
-                try:
-                    entry_og = entry.objgen
-                except Exception:
-                    entry_og = (0, 0)
-                entries.append((
-                    category, str(name),
-                    entry_og if entry_og != (0, 0)
-                    else type(entry).__name__,
-                ))
-                if len(entries) > 4096:
-                    return ("direct-large", id(resources))
-    except Exception:
-        return ("direct-unreadable", id(resources))
-    return ("direct", tuple(sorted(entries)))
+    return ("direct", _object_fingerprint(resources, [8192]))
 
 
 def _new_scan_state() -> dict[str, Any]:
@@ -2226,8 +2315,11 @@ def _new_scan_state() -> dict[str, Any]:
         "unresolved": False,
         "images": [],
         "image_keys": set(),
+        "image_objects": [],
         "draw_counts": {},
         "placement_unknown": set(),
+        "placements": {},
+        "placement_valid": True,
         "mask_keys": {},
         "memo": {},
         "frames": [],
@@ -2236,51 +2328,71 @@ def _new_scan_state() -> dict[str, Any]:
     }
 
 
-def _image_key(entry: Any) -> Any:
+def _image_key(state: dict[str, Any], entry: Any) -> Any:
+    """Stable per-scan identity for a drawn native image.
+
+    Indirect images key by objgen. Direct/inline images key
+    by underlying-object identity searched over the objects
+    the scan holds -- never ``id()``, whose wrapper neither
+    repeats for the same image nor stays unique after the
+    wrapper is freed.
+    """
     import pikepdf
 
-    if not isinstance(entry, pikepdf.Stream):
-        return ("inline", id(entry))
-    try:
-        og = entry.objgen
-    except Exception:
-        og = (0, 0)
-    return ("xobject", og) if og != (0, 0) else ("id", id(entry))
+    if isinstance(entry, pikepdf.Stream):
+        try:
+            og = entry.objgen
+        except Exception:
+            og = (0, 0)
+        if og != (0, 0):
+            return ("xobject", og)
+    for key, held in state["image_objects"]:
+        if _same_object(held, entry):
+            return key
+    key = ("direct-image", object())
+    state["image_objects"].append((key, entry))
+    return key
 
 
 def _touch_image(
-    state: dict[str, Any], key: Any, placement_unknown: bool
+    state: dict[str, Any], key: Any, placement_unknown: bool,
+    placement: Any = None,
 ) -> None:
     state["draw_counts"][key] = (
         state["draw_counts"].get(key, 0) + 1
     )
     if placement_unknown:
         state["placement_unknown"].add(key)
+        placement = None
+    if placement is not None and state["placement_valid"]:
+        state["placements"].setdefault(key, []).append(placement)
     for frame in state["frames"]:
-        frame.add(key)
+        frame.add((key, placement))
 
 
 def _collect_native_image(
     state: dict[str, Any], entry: Any,
     placement_unknown: bool = False,
+    placement: Any = None,
 ) -> None:
     """Collect a drawn image XObject (and its SMask/Mask).
 
-    Draw counts are tracked per image (memoized form scans
-    re-count their images on every draw) because the native
-    OCR whole-page burn exemption for a scanned page -- the
-    single image drawn once whose matched lines the render
-    OCR already line-burned -- must not extend to an image
-    drawn repeatedly or in a pattern/annotation/Type3 glyph,
-    where a second, tiny placement could survive in the
-    raster outside the burned lines.
+    Draw counts and placements are tracked per image
+    (memoized form scans re-count and re-place their images
+    on every draw) because a native OCR match is exempt from
+    whole-page burn only when every placement of the image
+    maps the matched native line inside a burn region; a
+    repeated, tiny, pattern/annotation/Type3, or otherwise
+    unplaced draw cannot prove that and burns whole.
     """
     import pikepdf
 
-    key = _image_key(entry)
-    _touch_image(state, key, placement_unknown)
+    key = _image_key(state, entry)
+    _touch_image(state, key, placement_unknown, placement)
     for mask_key in state["mask_keys"].get(key, ()):
-        _touch_image(state, mask_key, placement_unknown)
+        _touch_image(
+            state, mask_key, placement_unknown, placement
+        )
     if key in state["image_keys"]:
         return
     stack = [entry]
@@ -2289,14 +2401,16 @@ def _collect_native_image(
         node = stack.pop()
         if not isinstance(node, pikepdf.Stream):
             continue
-        node_key = _image_key(node)
+        node_key = _image_key(state, node)
         if node_key in state["image_keys"]:
             continue
         state["image_keys"].add(node_key)
         state["images"].append(node)
         if node is not entry:
             mask_keys.append(node_key)
-            _touch_image(state, node_key, placement_unknown)
+            _touch_image(
+                state, node_key, placement_unknown, placement
+            )
         for mask_name in ("/SMask", "/Mask"):
             try:
                 mask = node.get(mask_name)
@@ -2307,9 +2421,41 @@ def _collect_native_image(
     state["mask_keys"][key] = mask_keys
 
 
+_IDENTITY_MATRIX = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+
+
+def _matrix_compose(outer: Any, inner: Any) -> Any:
+    """outer ∘ inner for PDF (a,b,c,d,e,f) matrices."""
+    if outer is None or inner is None:
+        return None
+    oa, ob, oc, od, oe, of = outer
+    ia, ib, ic, id_, ie, if_ = inner
+    return (
+        oa * ia + oc * ib,
+        ob * ia + od * ib,
+        oa * ic + oc * id_,
+        ob * ic + od * id_,
+        oa * ie + oc * if_ + oe,
+        ob * ie + od * if_ + of,
+    )
+
+
+def _parse_matrix(value: Any) -> Any:
+    try:
+        numbers = [float(item) for item in value]
+    except Exception:
+        return None
+    if len(numbers) != 6 or not all(
+        math.isfinite(number) for number in numbers
+    ):
+        return None
+    return tuple(numbers)
+
+
 def _content_scan(
     stream: Any, resources: Any, state: dict[str, Any],
     depth: int = 0, placement_unknown: bool = False,
+    ctm: Any = _IDENTITY_MATRIX,
 ) -> None:
     """Scan a content stream for pixel/outline text carriers.
 
@@ -2321,10 +2467,15 @@ def _content_scan(
     copied page still carries), whether a Type3 font is
     selected (its glyphs are arbitrary content streams, so
     extractable text proves nothing about what they draw), and
-    whether anything could not be resolved.
+    whether anything could not be resolved. Ordinary-content
+    image draws also record their placement matrix (CTM at
+    the Do, form Matrix composed in), so a native match can
+    be verified against the burn regions instead of trusting
+    line-text equality with the render OCR.
 
-    The visited/memo key is (stream, resources context): the
-    same form stream drawn first under resources where its
+    The visited/memo key is (stream, resources context,
+    placement, CTM): the same form stream drawn first under
+    resources where its
     ``/Im1 Do`` resolves to a clean form and then under
     resources where ``/Im1`` is an image must be re-examined
     under the second context. Keying visited by stream alone
@@ -2336,20 +2487,30 @@ def _content_scan(
         state["unresolved"] = True
         state["drawn_image"] = True
         return
+    if placement_unknown:
+        ctm = None
     try:
         og = stream.objgen
     except Exception:
         og = (0, 0)
-    stream_key = og if og != (0, 0) else ("id", id(stream))
+    # Direct streams do not occur in a parsed PDF (streams are
+    # indirect); a synthetic one keys unique per scan so it is
+    # always re-examined, never memo-masked by a reused id().
+    stream_key = (
+        og if og != (0, 0) else ("direct-stream", object())
+    )
     memo_key = (
         stream_key, _resources_fingerprint(resources),
-        placement_unknown,
+        placement_unknown, ctm,
     )
     if memo_key in state["memo"]:
         # Drawn again under the same context: re-count its
-        # images so draw counts reflect placements, not scans.
-        for key in state["memo"][memo_key]:
-            _touch_image(state, key, placement_unknown)
+        # images and re-record placements so both reflect
+        # draws, not scans.
+        for key, placement in state["memo"][memo_key]:
+            _touch_image(
+                state, key, placement_unknown, placement
+            )
         return
     if memo_key in state["in_progress"]:
         # Recursive content: rendering is viewer-capped and the
@@ -2359,6 +2520,8 @@ def _content_scan(
     state["in_progress"].add(memo_key)
     frame: set = set()
     state["frames"].append(frame)
+    cur_ctm = ctm
+    ctm_stack: list[Any] = []
     try:
         try:
             instructions = pikepdf.parse_content_stream(stream)
@@ -2374,13 +2537,28 @@ def _content_scan(
                 return
             op = str(operator)
             operand_list = list(operands)
-            if op == "INLINE IMAGE":
+            if op == "q":
+                ctm_stack.append(cur_ctm)
+            elif op == "Q":
+                if ctm_stack:
+                    cur_ctm = ctm_stack.pop()
+                else:
+                    cur_ctm = None
+                    state["unresolved"] = True
+            elif op == "cm":
+                matrix = _parse_matrix(operand_list)
+                if matrix is None:
+                    cur_ctm = None
+                    state["unresolved"] = True
+                else:
+                    cur_ctm = _matrix_compose(cur_ctm, matrix)
+            elif op == "INLINE IMAGE":
                 state["drawn_image"] = True
                 if operand_list:
                     inline = operand_list[0]
-                    key = ("inline", id(inline))
+                    key = _image_key(state, inline)
                     _touch_image(
-                        state, key, placement_unknown
+                        state, key, placement_unknown, cur_ctm
                     )
                     if key not in state["image_keys"]:
                         state["image_keys"].add(key)
@@ -2402,17 +2580,31 @@ def _content_scan(
                 if subtype == "/Image":
                     state["drawn_image"] = True
                     _collect_native_image(
-                        state, entry, placement_unknown
+                        state, entry, placement_unknown, cur_ctm
                     )
                 elif subtype == "/Form":
                     try:
                         own = entry.get("/Resources")
                     except Exception:
                         own = None
+                    try:
+                        form_matrix = entry.get("/Matrix")
+                    except Exception:
+                        form_matrix = None
+                    if form_matrix is None:
+                        inner_ctm = cur_ctm
+                    else:
+                        parsed = _parse_matrix(form_matrix)
+                        if parsed is None:
+                            state["unresolved"] = True
+                        inner_ctm = _matrix_compose(
+                            cur_ctm, parsed
+                        )
                     _content_scan(
                         entry,
                         own if own is not None else resources,
                         state, depth + 1, placement_unknown,
+                        inner_ctm,
                     )
                 else:
                     state["unresolved"] = True
@@ -2527,11 +2719,38 @@ def _page_ocr_scan(
         "unresolved": False, "type3": False,
         "draw_counts": state["draw_counts"],
         "placement_unknown": state["placement_unknown"],
+        "placements": state["placements"],
+        "image_key": lambda entry: _image_key(state, entry),
     }
     if doc._pdf is None:
         result["needs_ocr"] = not joined_text.strip()
         return result
     page = doc._pdf.pages[page_no - 1]
+    # Placement matrices are in unrotated page space with a
+    # (0, 0) crop origin; a rotated/offset/UserUnit page
+    # cannot map them to canonical burn regions, so no
+    # placement is recorded and native matches burn whole.
+    try:
+        rotate = _inherited_page_attr(page, "/Rotate")
+        rotate = int(rotate) if rotate is not None else 0
+        box = _inherited_page_attr(page, "/CropBox")
+        if box is None:
+            box = _inherited_page_attr(page, "/MediaBox")
+        origin = (
+            (float(box[0]), float(box[1]))
+            if box is not None else (0.0, 0.0)
+        )
+        user_unit = page.get("/UserUnit")
+        user_unit = (
+            float(user_unit) if user_unit is not None else 1.0
+        )
+        state["placement_valid"] = bool(
+            rotate % 360 == 0
+            and origin == (0.0, 0.0)
+            and user_unit == 1.0
+        )
+    except Exception:
+        state["placement_valid"] = False
     resources = page.get("/Resources")
     if resources is None:
         resources = _inherited_page_attr(page, "/Resources")
@@ -2662,6 +2881,175 @@ def _native_image_pil(entry: Any) -> Any:
     elif image.mode != "RGB":
         image = image.convert("RGB")
     return image
+
+
+# Native OCR tiling: RapidOCR detection is capped at 1000
+# candidate boxes and runs at native scale, so one OCR pass
+# over a large native image (a 6000x4000 scan, a long strip)
+# can exhaust candidates/memory or miss small text among
+# thousands of boxes. Large images OCR in overlapping tiles;
+# the overlap keeps a line/token that crosses a tile boundary
+# whole in at least one tile, and duplicate lines from the
+# overlap are deduped by text + bbox overlap.
+_NATIVE_TILE = 1536
+_NATIVE_TILE_OVERLAP = 384
+_MAX_NATIVE_TILES = 64
+
+
+def _tile_starts(dim: int) -> list[int]:
+    if dim <= _NATIVE_TILE:
+        return [0]
+    step = _NATIVE_TILE - _NATIVE_TILE_OVERLAP
+    starts = list(range(0, dim - _NATIVE_TILE + 1, step))
+    if starts[-1] != dim - _NATIVE_TILE:
+        starts.append(dim - _NATIVE_TILE)
+    return starts
+
+
+def _ocr_native_image(
+    module: Any, engine: Any, image: Any, page_no: int,
+    deadline: Any = None,
+) -> list[dict[str, Any]]:
+    width, height = image.size
+    if width * height <= 4_000_000 and max(width, height) <= 3072:
+        return module.ocr_image(engine, image, page=page_no)
+    xs = _tile_starts(width)
+    ys = _tile_starts(height)
+    if len(xs) * len(ys) > _MAX_NATIVE_TILES:
+        raise ValueError("native image tile cap")
+    found: list[dict[str, Any]] = []
+    for top in ys:
+        for left in xs:
+            if deadline is not None:
+                deadline.check()
+            tile = image.crop((
+                left, top,
+                min(width, left + _NATIVE_TILE),
+                min(height, top + _NATIVE_TILE),
+            ))
+            for line in module.ocr_image(
+                engine, tile, page=page_no
+            ):
+                x0, y0, x1, y1 = (
+                    float(value) for value in line["bbox"]
+                )
+                found.append({
+                    **line,
+                    "bbox": [
+                        x0 + left, y0 + top,
+                        x1 + left, y1 + top,
+                    ],
+                })
+
+    def line_key(line: dict[str, Any]) -> str:
+        return " ".join(
+            str(line.get("text", "")).split()
+        ).casefold()
+
+    def iou(a: list[float], b: list[float]) -> float:
+        x0 = max(a[0], b[0])
+        y0 = max(a[1], b[1])
+        x1 = min(a[2], b[2])
+        y1 = min(a[3], b[3])
+        if x1 <= x0 or y1 <= y0:
+            return 0.0
+        inter = (x1 - x0) * (y1 - y0)
+        union = (
+            (a[2] - a[0]) * (a[3] - a[1])
+            + (b[2] - b[0]) * (b[3] - b[1]) - inter
+        )
+        return inter / union if union > 0 else 0.0
+
+    kept: list[dict[str, Any]] = []
+    for line in sorted(
+        found,
+        key=lambda item: -float(item.get("score", 0.0) or 0.0),
+    ):
+        if any(
+            line_key(line) == line_key(other)
+            and iou(line["bbox"], other["bbox"]) > 0.5
+            for other in kept
+        ):
+            continue
+        kept.append(line)
+    kept.sort(key=lambda item: (
+        round(item["bbox"][1] / 12), item["bbox"][0]
+    ))
+    return kept
+
+
+def _native_placement_bboxes(
+    line: dict[str, Any], image_size: Any,
+    placements: list[Any], page_height: float,
+) -> list[list[float]] | None:
+    """Canonical top-left bboxes of a native line at every
+    placement of its image, or None if any placement is
+    degenerate/unmappable."""
+    width, height = image_size
+    if width <= 0 or height <= 0 or not placements:
+        return None
+    try:
+        x0, y0, x1, y1 = (
+            float(value) for value in line["bbox"]
+        )
+    except Exception:
+        return None
+    corners = [
+        (x0 / width, 1.0 - y0 / height),
+        (x1 / width, 1.0 - y0 / height),
+        (x0 / width, 1.0 - y1 / height),
+        (x1 / width, 1.0 - y1 / height),
+    ]
+    boxes: list[list[float]] = []
+    for placement in placements:
+        if placement is None:
+            return None
+        a, b, c, d, e, f = placement
+        if not all(math.isfinite(v) for v in placement):
+            return None
+        if a * d - b * c == 0:
+            return None
+        points = [
+            (a * u + c * v + e, page_height - (b * u + d * v + f))
+            for u, v in corners
+        ]
+        boxes.append([
+            min(point[0] for point in points),
+            min(point[1] for point in points),
+            max(point[0] for point in points),
+            max(point[1] for point in points),
+        ])
+    return boxes
+
+
+def _bboxes_all_inside(
+    boxes: list[list[float]] | None,
+    rects: list[list[float]],
+    expand_rects: bool = False,
+) -> bool:
+    """Every placement bbox inside some rect, with margin.
+
+    Burn verification shrinks by the margin (the quad plus
+    margin must fit the burn); render-line accounting expands
+    the rect by the margin instead (the quad and the render
+    bbox measure the same line, so they agree only within
+    OCR box tolerance).
+    """
+    if not boxes or not rects:
+        return False
+    for box in boxes:
+        margin = max(2.0, 0.15 * (box[3] - box[1]))
+        if expand_rects:
+            margin = -margin
+        if not any(
+            rect[0] <= box[0] - margin
+            and rect[1] <= box[1] - margin
+            and rect[2] >= box[2] + margin
+            and rect[3] >= box[3] + margin
+            for rect in rects
+        ):
+            return False
+    return True
 
 
 def _ocr_engine(ctx: Any, cache: dict[str, Any]) -> Any:
@@ -3014,11 +3402,6 @@ def _locate(
             def _line_key(text: str) -> str:
                 return " ".join(text.split()).casefold()
 
-            render_line_texts = {
-                _line_key(str(line["text"])) for line in usable
-            }
-            render_matched_texts: set[str] = set()
-
             def burn_line(
                 line: dict[str, Any], expand: float
             ) -> None:
@@ -3101,9 +3484,6 @@ def _locate(
                             usable[line_index],
                             _expand_pt(target),
                         )
-                        render_matched_texts.add(_line_key(
-                            str(usable[line_index]["text"])
-                        ))
                     matched_targets.add(t_index)
             if relevant:
                 # A low-confidence line may be a misread secret;
@@ -3134,6 +3514,10 @@ def _locate(
                     or engine is None
                 )
                 native_lines: list[dict[str, Any]] = []
+                # Parallel to native_lines: (entry, image size)
+                # so a matched/low-confidence line can be mapped
+                # through its own image's placements.
+                native_line_entries: list[Any] = []
                 native_pixels = 0
                 native_cache = cache.setdefault(
                     "native_lines", {}
@@ -3145,16 +3529,40 @@ def _locate(
                             og = entry.objgen
                         except Exception:
                             og = (0, 0)
-                        cache_key = (
-                            og if og != (0, 0)
-                            else ("id", id(entry))
+                        # Cache identity: indirect images by
+                        # objgen; direct/inline images by pixel
+                        # content hash after decode. Never id():
+                        # the cache outlives the page scan, the
+                        # entry wrapper is freed, and a later
+                        # page's different image can reuse the
+                        # id and inherit this image's OCR lines.
+                        cache_key: Any = (
+                            ("xobject", og) if og != (0, 0)
+                            else None
                         )
-                        if cache_key in native_cache:
+                        if (
+                            cache_key is not None
+                            and cache_key in native_cache
+                        ):
                             cached = native_cache[cache_key]
                             if cached is None:
                                 native_failed = True
                                 break
-                            native_lines.extend(cached)
+                            cached_size, cached_lines = cached
+                            native_pixels += (
+                                cached_size[0] * cached_size[1]
+                            )
+                            if (
+                                native_pixels
+                                > _MAX_NATIVE_PIXELS_PER_PAGE
+                            ):
+                                native_failed = True
+                                break
+                            native_lines.extend(cached_lines)
+                            native_line_entries.extend(
+                                [(entry, cached_size)]
+                                * len(cached_lines)
+                            )
                             continue
                         try:
                             native_image = _native_image_pil(
@@ -3171,24 +3579,50 @@ def _locate(
                                 raise ValueError(
                                     "native pixel cap"
                                 )
-                            found_lines = cache[
-                                "module"
-                            ].ocr_image(
-                                engine, native_image,
-                                page=page_no,
-                            )
-                        except Exception:
-                            native_cache[cache_key] = None
+                            if cache_key is None:
+                                cache_key = (
+                                    "pixels",
+                                    native_image.size,
+                                    hashlib.sha256(
+                                        native_image.tobytes()
+                                    ).hexdigest(),
+                                )
+                            if cache_key in native_cache:
+                                cached = native_cache[cache_key]
+                                if cached is None:
+                                    native_failed = True
+                                    break
+                                _size, usable_native = cached
+                            else:
+                                found_lines = _ocr_native_image(
+                                    cache["module"], engine,
+                                    native_image, page_no,
+                                    deadline,
+                                )
+                                usable_native = [
+                                    line for line in found_lines
+                                    if str(
+                                        line.get("text", "")
+                                    ).strip()
+                                ]
+                                native_cache[cache_key] = (
+                                    native_image.size,
+                                    usable_native,
+                                )
+                        except Exception as exc:
+                            if getattr(
+                                exc, "error_code", None
+                            ) == "timeout":
+                                raise
+                            if cache_key is not None:
+                                native_cache[cache_key] = None
                             native_failed = True
                             break
-                        usable_native = [
-                            line for line in found_lines
-                            if str(
-                                line.get("text", "")
-                            ).strip()
-                        ]
-                        native_cache[cache_key] = usable_native
                         native_lines.extend(usable_native)
+                        native_line_entries.extend(
+                            [(entry, native_image.size)]
+                            * len(usable_native)
+                        )
                 if native_failed:
                     if not relevant:
                         _fail(
@@ -3223,30 +3657,50 @@ def _locate(
                             * len(str(line["text"]))
                         )
                         native_origin.append(None)
-                    # Scanned-page exemption: the page's only
-                    # native image, drawn once in ordinary
-                    # content, whose matched lines the render
-                    # OCR already line-burned -- whole-page
-                    # burn would destroy the public lines the
-                    # line burns preserve, and the rasterized
-                    # output carries no native pixels. Any
-                    # other shape (repeated/tiny/covered
-                    # placement, pattern/annotation/Type3, a
-                    # second image, a line the render could
-                    # not read) burns whole.
-                    single_image_key = (
-                        _image_key(native_images[0])
-                        if len(native_images) == 1 else None
-                    )
-                    native_exemptible = bool(
-                        single_image_key is not None
-                        and scan["draw_counts"].get(
-                            single_image_key, 0
-                        ) == 1
-                        and single_image_key not in scan[
-                            "placement_unknown"
+                    # Verified exemption only: a native match
+                    # avoids whole-page burn iff every placement
+                    # of its image maps the matched native line
+                    # inside an existing burn region. Line-text
+                    # equality with a render-OCR matched line is
+                    # NOT proof -- the render line can be a
+                    # born-digital duplicate while the single
+                    # native image sits tiny in a corner outside
+                    # the burn, and the rasterized output would
+                    # carry the tiny secret. Unplaced draws
+                    # (pattern/annotation/Type3/soft-mask,
+                    # rotated/offset page, degenerate matrix)
+                    # have no placement to verify and burn
+                    # whole, as does any placement whose line
+                    # quad escapes the burns.
+                    def native_line_bboxes(
+                        line_index: int,
+                    ) -> list[list[float]] | None:
+                        entry, size = native_line_entries[
+                            line_index
                         ]
-                    )
+                        key = scan["image_key"](entry)
+                        if key in scan["placement_unknown"]:
+                            return None
+                        placements = scan["placements"].get(
+                            key, []
+                        )
+                        if len(placements) != scan[
+                            "draw_counts"
+                        ].get(key, 0):
+                            return None
+                        return _native_placement_bboxes(
+                            native_lines[line_index], size,
+                            placements, geom.height_pt,
+                        )
+
+                    def native_line_burned(
+                        line_index: int,
+                    ) -> bool:
+                        return _bboxes_all_inside(
+                            native_line_bboxes(line_index),
+                            regions.get(page_no, []),
+                        )
+
                     native_burn = False
                     for t_index, target in text_targets:
                         if not joined_native.strip():
@@ -3335,32 +3789,71 @@ def _locate(
                             if native_origin[i] is not None
                         }
                         covered = bool(touched_native) and all(
-                            _line_key(str(
-                                native_lines[i]["text"]
-                            )) in render_matched_texts
+                            native_line_burned(i)
                             for i in touched_native
                         )
-                        if not (native_exemptible and covered):
+                        if not covered:
                             native_burn = True
                     if relevant and not native_burn:
                         # A low-confidence native line may be
                         # a misread secret; it cannot be
-                        # proven clean, so the page burns.
-                        for line in native_lines:
+                        # proven clean, so the page burns --
+                        # unless every placement of the line is
+                        # already burned, or maps inside a
+                        # high-confidence render line with the
+                        # same text (the same occurrence, proven
+                        # by placement, not text equality alone).
+                        render_rects: dict[str, list[Any]] = {}
+                        for render_line in usable:
+                            try:
+                                render_score = float(
+                                    render_line.get("score", 1.0)
+                                )
+                            except (TypeError, ValueError):
+                                render_score = 0.0
+                            if render_score < _OCR_LOW_SCORE:
+                                continue
+                            rx0, ry0, rx1, ry1 = (
+                                float(v)
+                                for v in render_line["bbox"]
+                            )
+                            render_rects.setdefault(
+                                _line_key(str(
+                                    render_line["text"]
+                                )), []
+                            ).append([
+                                rx0 * sx, ry0 * sy,
+                                rx1 * sx, ry1 * sy,
+                            ])
+                        for line_index, line in enumerate(
+                            native_lines
+                        ):
                             try:
                                 score = float(
                                     line.get("score", 1.0)
                                 )
                             except (TypeError, ValueError):
                                 score = 0.0
-                            if score < _OCR_LOW_SCORE and any(
-                                ch.isalnum()
-                                for ch in str(line["text"])
-                            ) and _line_key(
-                                str(line["text"])
-                            ) not in render_line_texts:
-                                native_burn = True
-                                break
+                            if not (
+                                score < _OCR_LOW_SCORE and any(
+                                    ch.isalnum()
+                                    for ch in str(line["text"])
+                                )
+                            ):
+                                continue
+                            if native_line_burned(line_index):
+                                continue
+                            if _bboxes_all_inside(
+                                native_line_bboxes(line_index),
+                                render_rects.get(
+                                    _line_key(str(line["text"])),
+                                    [],
+                                ),
+                                expand_rects=True,
+                            ):
+                                continue
+                            native_burn = True
+                            break
                     if native_burn:
                         # Native placement is not a burn
                         # region: the image may be drawn
@@ -3375,6 +3868,34 @@ def _locate(
                         )
                         if page_no not in ocr_whole_burn_pages:
                             ocr_whole_burn_pages.append(page_no)
+            if scan["unresolved"]:
+                # Anything the content scan could not resolve
+                # (missing Do/Tf/gs entry, unknown XObject
+                # subtype, recursive/over-deep/over-step
+                # content, malformed Contents, unparseable
+                # stream) may draw pixels the render OCR did
+                # not account for. A clean render/native OCR
+                # does not prove such a page clean: it burns
+                # whole, or fails when a pages restriction
+                # excludes it.
+                if not relevant:
+                    _fail(
+                        "redaction_residue",
+                        "a page outside the targets pages "
+                        "restriction has unresolved content "
+                        "that could not be examined; refusing "
+                        "to publish it unexamined",
+                        hint="remove the pages restriction "
+                        "and retry",
+                    )
+                if page_no not in ocr_whole_burn_pages:
+                    add_region(
+                        page_no,
+                        [0.0, 0.0, geom.width_pt,
+                         geom.height_pt],
+                        0.0,
+                    )
+                    ocr_whole_burn_pages.append(page_no)
 
     # Always search the whole document graph for every
     # text/regex/pii target, matched on a page or not: a second
