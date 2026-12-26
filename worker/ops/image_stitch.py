@@ -14,8 +14,15 @@ review overlay artifact marking the failed seam pair, and no
 ``output_artifact_id`` -- never a fabricated seam. A successful
 stitch whose pairs all pass the frozen gates completes with
 ``needs_review: false``. With ``opencv_scans``, a composition is
-only trusted silently when the constrained gates also pass;
-otherwise it ships with ``needs_review: true`` plus the overlay.
+trusted as the output only when the constrained gates also pass
+*and* its dimensions match the constrained geometry within the
+2 px seam gate (SCANS may crop, scale, or collapse duplicates);
+on a geometry mismatch or SCANS failure the constrained
+composition ships and ``engine_used`` says so. When the
+constrained gates abstain, a geometrically sane SCANS composition
+is review material only: it ships red-marked as the
+``review_overlay_artifact_id`` with ``needs_review: true`` and no
+``output_artifact_id``, never as a consumable output.
 
 Sources are artifact-id only, symlink components refused, content
 hash verified before decode, single EXIF orient into canonical
@@ -299,6 +306,34 @@ def _pair_reports(pairs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return reports
 
 
+def _scans_geometry_sane(scanned: Any, tiles: list[Any]) -> bool:
+    """Loose bounds for a review-only SCANS composition.
+
+    A composition taller/wider than every tile stacked end to end,
+    or collapsed below half the smallest tile, is not a plausible
+    stitch of these sources at all and is discarded rather than
+    shown for review.
+    """
+    height, width = scanned.shape[:2]
+    return (
+        height <= sum(t.shape[0] for t in tiles) + 4
+        and width <= sum(t.shape[1] for t in tiles) + 4
+        and height >= max(1, min(t.shape[0] for t in tiles) // 2)
+        and width >= max(1, min(t.shape[1] for t in tiles) // 2)
+    )
+
+
+def _mark_review(image: Any) -> Any:
+    """Copy with a red inset border: visibly not a trusted output."""
+    marked = image.copy()
+    border = max(1, min(4, marked.shape[0] // 2, marked.shape[1] // 2))
+    marked[:border, :] = (220, 30, 30)
+    marked[-border:, :] = (220, 30, 30)
+    marked[:, :border] = (220, 30, 30)
+    marked[:, -border:] = (220, 30, 30)
+    return marked
+
+
 def run(ctx: Any) -> dict[str, Any]:
     args = _validate_args(ctx.args or {})
     deadline = _Deadline(ctx)
@@ -328,12 +363,19 @@ def run(ctx: Any) -> dict[str, Any]:
         _fail(exc.error_code, exc.message)
 
     warnings: list[str] = []
+    if len(set(sources)) < len(sources):
+        warnings.append("duplicate_sources_in_chain")
     if not args["ordered"] and result["order"] != list(range(len(tiles))):
         warnings.append("sources_reordered_by_alignment")
     pairs = _pair_reports(result["pairs"])
     max_seam_error = max(
         (p["seam_error_px"] for p in pairs), default=0.0)
     produced: list[dict[str, Any]] = []
+    # engine_used names the engine whose composition actually
+    # ships (or is shown for review), never merely the requested
+    # one: a SCANS failure/geometry mismatch falls back to the
+    # constrained composition and says so.
+    engine_used = "constrained"
     data: dict[str, Any] = {
         "job_id": job_id,
         "state": "completed",
@@ -341,7 +383,7 @@ def run(ctx: Any) -> dict[str, Any]:
         "max_seam_error_px": float(max_seam_error),
         "needs_review": False,
         "alignment_report": {
-            "engine_used": args["engine"],
+            "engine_used": engine_used,
             "output_width_px": int(result["output_width_px"]),
             "output_height_px": int(result["output_height_px"]),
             "pairs": pairs,
@@ -349,6 +391,7 @@ def run(ctx: Any) -> dict[str, Any]:
     }
 
     image = result["image"]
+    review_image = None
     if args["engine"] == "opencv_scans":
         deadline.check()
         ordered_tiles = [tiles[i] for i in result["order"]]
@@ -356,27 +399,55 @@ def run(ctx: Any) -> dict[str, Any]:
             scanned = stitcher.stitch_opencv_scans(ordered_tiles)
         except stitcher.StitchError as exc:
             _fail(exc.error_code, exc.message)
-        if scanned is not None:
-            image = scanned
-            data["alignment_report"]["output_width_px"] = int(
-                scanned.shape[1])
-            data["alignment_report"]["output_height_px"] = int(
-                scanned.shape[0])
-            if result["action"] != "stitch":
-                # SCANS composed what the constrained gates reject:
-                # ship it only as review material, never silently.
-                data["needs_review"] = True
+        if scanned is None:
+            warnings.append(
+                "opencv_scans_failed_constrained_result_used"
+                if image is not None
+                else "opencv_scans_failed_no_composition")
+        elif result["action"] == "stitch":
+            # Geometry check: SCANS may crop, scale, or collapse
+            # duplicates. Its composition is trusted as the output
+            # only when its dimensions match the constrained
+            # geometry within the seam gate; otherwise the
+            # constrained composition ships instead.
+            delta_w = abs(int(scanned.shape[1])
+                          - int(result["output_width_px"]))
+            delta_h = abs(int(scanned.shape[0])
+                          - int(result["output_height_px"]))
+            if delta_w <= 2 and delta_h <= 2:
+                image = scanned
+                engine_used = "opencv_scans"
+                data["alignment_report"]["output_width_px"] = int(
+                    scanned.shape[1])
+                data["alignment_report"]["output_height_px"] = int(
+                    scanned.shape[0])
+                data["max_seam_error_px"] = float(max(
+                    max_seam_error, delta_w, delta_h))
+            else:
                 warnings.append(
-                    "opencv_scans_composed_despite_constrained_abstain:"
-                    + str(result["reason"]))
+                    "opencv_scans_geometry_mismatch_constrained_used")
+        elif _scans_geometry_sane(scanned, ordered_tiles):
+            # SCANS composed what the constrained gates reject.
+            # That composition is review material only: it ships
+            # as the review overlay artifact (red-marked), never
+            # as output_artifact_id, so a caller ignoring
+            # needs_review cannot consume an untrusted seam.
+            review_image = _mark_review(scanned)
+            engine_used = "opencv_scans"
+            data["needs_review"] = True
+            warnings.append(
+                "opencv_scans_review_only_constrained_abstain:"
+                + str(result["reason"]))
         else:
-            warnings.append("opencv_scans_failed_constrained_result_used")
+            warnings.append("opencv_scans_geometry_insane_discarded")
+    data["alignment_report"]["engine_used"] = engine_used
 
     if image is not None:
         provenance = {
             "schema": "image_stitch.provenance.v1",
             "mode": args["mode"],
-            "engine": args["engine"],
+            "engine": engine_used,
+            "requested_engine": args["engine"],
             "sources": sources,
             "order": result["order"],
             "pairs": [
@@ -396,17 +467,30 @@ def run(ctx: Any) -> dict[str, Any]:
         warnings.append("stitch_abstained:" + str(result["reason"]))
 
     if data["needs_review"]:
-        overlay = stitcher.review_overlay(
-            tiles, result["order"], result["failed_pair"])
-        overlay_png = _encode_png(overlay, None, {
-            "schema": "image_stitch.review_overlay.v1",
-            "reason": result["reason"],
-            "failed_pair": result["failed_pair"],
-            "order": result["order"],
-        })
+        if review_image is not None:
+            overlay = review_image
+            overlay_name = "stitch-review-scans.png"
+            overlay_provenance = {
+                "schema": "image_stitch.review_scans.v1",
+                "reason": result["reason"],
+                "failed_pair": result["failed_pair"],
+                "order": result["order"],
+                "review_width_px": int(overlay.shape[1]),
+                "review_height_px": int(overlay.shape[0]),
+            }
+        else:
+            overlay = stitcher.review_overlay(
+                tiles, result["order"], result["failed_pair"])
+            overlay_name = "stitch-review-overlay.png"
+            overlay_provenance = {
+                "schema": "image_stitch.review_overlay.v1",
+                "reason": result["reason"],
+                "failed_pair": result["failed_pair"],
+                "order": result["order"],
+            }
+        overlay_png = _encode_png(overlay, None, overlay_provenance)
         entry = _produced(
-            ctx, "stitch-review-overlay.png", overlay_png,
-            "image/png", "overlay")
+            ctx, overlay_name, overlay_png, "image/png", "overlay")
         produced.append(entry)
         data["review_overlay_artifact_id"] = "sha256:" + entry["sha256"]
 

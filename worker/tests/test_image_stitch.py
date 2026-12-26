@@ -615,9 +615,19 @@ def test_stitch_opencv_scans_engine(store: Store) -> None:
     result, _ = run_stitch(store, sources, engine="opencv_scans")
     data = result["data"]
     validate_completed("image_stitch", data)
-    assert data["alignment_report"]["engine_used"] == "opencv_scans"
+    # engine_used names the engine whose composition shipped: on
+    # these exact receipt tiles SCANS itself fails, so the honest
+    # report is the constrained fallback (with its warning), not
+    # the requested engine.
+    assert data["alignment_report"]["engine_used"] in (
+        "opencv_scans", "constrained")
+    if data["alignment_report"]["engine_used"] == "constrained":
+        assert any("opencv_scans" in w for w in
+                   data["alignment_report"].get("warnings", []))
     assert "output_artifact_id" in data
     assert data["needs_review"] is False
+    assert data["alignment_report"]["output_height_px"] == \
+        canvas.shape[0]
 
 
 def test_stitch_opencv_scans_blank_still_reviews(store: Store) -> None:
@@ -688,3 +698,390 @@ def test_stitch_determinism(store: Store) -> None:
     # Derivatives are deterministic: identical inputs produce
     # identical bytes (provenance carries no job_id/timestamp).
     assert shas[0] == shas[1] and len(shas[0]) == 1
+
+
+# --- U3.1 review B1-B5 regressions -----------------------------------------
+def test_stitch_large_and_small_overlap(store: Store) -> None:
+    # Large overlap (step 150 of a 700px tile) was outside the old
+    # dy >= h/3 window and false-accepted at a wrong offset.
+    sources, canvas = receipt_tiles(store, tile_h=700, step=150)
+    result, ctx = run_stitch(store, sources)
+    data = result["data"]
+    validate_completed("image_stitch", data)
+    assert data["needs_review"] is False, data["alignment_report"]
+    assert data["alignment_report"]["output_height_px"] == canvas.shape[0]
+    stitched = np.asarray(Image.open(
+        io.BytesIO(produced_map(result, ctx)["stitched.png"])))
+    assert np.array_equal(stitched, canvas)
+
+    # Small overlap (30px) was below the old min-overlap bound.
+    sources, canvas = receipt_tiles(store, tile_h=700, step=670)
+    result, ctx = run_stitch(store, sources)
+    data = result["data"]
+    validate_completed("image_stitch", data)
+    assert data["needs_review"] is False, data["alignment_report"]
+    assert all(p["overlap_px"] == 30
+               for p in data["alignment_report"]["pairs"])
+    stitched = np.asarray(Image.open(
+        io.BytesIO(produced_map(result, ctx)["stitched.png"])))
+    assert np.array_equal(stitched, canvas)
+
+
+def test_stitch_duplicate_consecutive(store: Store) -> None:
+    canvas = receipt_canvas(height=1250)
+    upper = store.put(png_bytes(canvas[0:700]))
+    lower = store.put(png_bytes(canvas[550:1250]))
+    result, ctx = run_stitch(store, [upper, upper, lower])
+    data = result["data"]
+    validate_completed("image_stitch", data)
+    assert data["needs_review"] is False, data["alignment_report"]
+    assert data["seam_count"] == 2
+    assert data["alignment_report"]["pairs"][0]["overlap_px"] == 700
+    assert "duplicate_sources_in_chain" in \
+        data["alignment_report"].get("warnings", [])
+    stitched = np.asarray(Image.open(
+        io.BytesIO(produced_map(result, ctx)["stitched.png"])))
+    assert np.array_equal(stitched, canvas)
+
+
+def test_stitch_repetitive_margin_zero_abstains(store: Store) -> None:
+    # Exact periodic content peaks at NCC 1.0 at several offsets
+    # with margin ~0; the peak-height margin waiver must not apply.
+    big = np.full((1400, 600, 3), 250, np.uint8)
+    for y in range(0, 1400, 60):
+        cv2.rectangle(big, (60, y + 10), (400, y + 24), (25, 25, 25), -1)
+    pair = stitcher.align_pair(big[0:700], big[600:1300])
+    assert pair["peak_ncc"] >= 0.98 and pair["margin"] <= 0.002
+    assert not pair["accepted"]
+    assert pair["reason"] == "ambiguous_repetitive_overlap"
+    assert pair["seam_error_px"] > 2.0
+
+    sources = [store.put(png_bytes(big[0:700])),
+               store.put(png_bytes(big[600:1300]))]
+    result, _ = run_stitch(store, sources)
+    data = result["data"]
+    validate_completed("image_stitch", data)
+    assert data["needs_review"] is True
+    assert "output_artifact_id" not in data
+    assert data["max_seam_error_px"] > 2.0
+
+
+def test_stitch_unequal_tiles(store: Store) -> None:
+    canvas = receipt_canvas(width=800, height=2400)
+    # Shorter lower tile: dy (750) exceeds the lower height (300).
+    pair = stitcher.align_pair(canvas[0:1000, :600],
+                               canvas[750:1050, :600])
+    assert pair["accepted"] and pair["dy_int"] == 750, pair
+    # Unequal widths with dx shifts both ways, and a dx beyond the
+    # old min(128, w/8) cap.
+    for upper, lower, dx in (
+        (canvas[0:700, 0:600], canvas[550:1250, 100:500], 100),
+        (canvas[0:700, 100:500], canvas[550:1250, 0:600], -100),
+        (canvas[0:700, 0:600], canvas[550:1250, 120:720], 120),
+    ):
+        pair = stitcher.align_pair(upper, lower)
+        assert pair["accepted"], pair
+        assert (pair["dy_int"], pair["dx_int"]) == (550, dx), pair
+
+    # Op level: unequal heights compose to the exact canvas slice;
+    # unequal widths paste uncovered columns verbatim (no white
+    # canvas blend bleeding into the shifted tile).
+    sources = [store.put(png_bytes(canvas[0:1000, :600])),
+               store.put(png_bytes(canvas[750:1050, :600]))]
+    result, ctx = run_stitch(store, sources)
+    assert result["data"]["needs_review"] is False
+    stitched = np.asarray(Image.open(
+        io.BytesIO(produced_map(result, ctx)["stitched.png"])))
+    assert np.array_equal(stitched, canvas[:1050, :600])
+
+    sources = [store.put(png_bytes(canvas[0:700, 0:600])),
+               store.put(png_bytes(canvas[550:1250, 120:720]))]
+    result, ctx = run_stitch(store, sources, mode="document_tile")
+    data = result["data"]
+    validate_completed("image_stitch", data)
+    assert data["needs_review"] is False, data["alignment_report"]
+    assert data["alignment_report"]["output_width_px"] == 720
+    assert data["alignment_report"]["output_height_px"] == 1250
+    stitched = np.asarray(Image.open(
+        io.BytesIO(produced_map(result, ctx)["stitched.png"])))
+    # Below the overlap, the shifted tile's own columns are exact.
+    assert np.array_equal(stitched[700:, 120:720], canvas[700:1250, 120:720])
+    # In the overlap rows, columns past the upper tile (600:720)
+    # are the lower tile verbatim, not blended toward white.
+    assert np.array_equal(stitched[550:700, 600:720],
+                          canvas[550:700, 600:720])
+
+
+def test_ncc_map_matches_band_ncc() -> None:
+    rng = np.random.default_rng(4)
+    a = rng.integers(0, 255, (80, 90)).astype(np.float32)
+    b = rng.integers(0, 255, (70, 85)).astype(np.float32)
+    dy_values = np.arange(0, 57)
+    dx_values = np.arange(-40, 41)
+    scores = stitcher._ncc_map(a, b, dy_values, dx_values, 24, 30)
+    for dy, dx in ((0, 0), (10, 5), (30, -20), (56, 40), (56, -40),
+                   (25, 33)):
+        expected = stitcher._band_ncc(a, b, dy, dx)
+        got = scores[dy, dx + 40]
+        if expected <= -1.5:
+            assert got <= -1.5, (dy, dx, got)
+        else:
+            assert abs(got - expected) < 1e-4, (dy, dx, got, expected)
+
+
+def test_optimize_byte_cap_dims_and_orientation(store: Store) -> None:
+    noise = np.random.default_rng(11).integers(
+        0, 255, (900, 1200, 3), dtype=np.uint8)
+    source = store.put(png_bytes(noise))
+    result, ctx = run_process(store, [source], [
+        {"op": "strip_metadata", "keep_orientation": True},
+        {"op": "optimize_for_llm", "max_edge": 1024, "max_bytes": 16384,
+         "format": "jpeg", "quality": 82}])
+    out = result["data"]["outputs"][0]
+    data = produced_map(result, ctx)["image-000.jpg"]
+    with Image.open(io.BytesIO(data)) as pil:
+        actual_size = pil.size
+        orientation = pil.getexif().get(274)
+    # Reported dims are the encoded dims after the byte-cap shrink,
+    # and keep_orientation survives the shrink retries.
+    assert (out["width_px"], out["height_px"]) == actual_size
+    assert out["bytes"] == len(data) <= 16384
+    assert orientation == 1
+    manifest = json.loads(
+        produced_map(result, ctx)["image-process-manifest.json"])
+    assert manifest["items"][0]["width_px"] == actual_size[0]
+    assert "optimize_byte_cap_shrunk_dimensions" in \
+        manifest["items"][0]["warnings"]
+
+    # PNG byte cap: shrinking continues below the old 256px floor
+    # until the cap actually fits instead of failing the item.
+    result, ctx = run_process(store, [source], [
+        {"op": "optimize_for_llm", "max_edge": 1024, "max_bytes": 16384,
+         "format": "png"}])
+    out = result["data"]["outputs"][0]
+    assert out["ok"] is True
+    data = produced_map(result, ctx)["image-000.png"]
+    with Image.open(io.BytesIO(data)) as pil:
+        assert (out["width_px"], out["height_px"]) == pil.size
+    assert len(data) <= 16384
+
+
+def test_abstain_schema_cap_and_overlay_cap(store: Store) -> None:
+    # Unordered abstention estimated height (120000) exceeded the
+    # frozen schema cap of 100000.
+    blank_a = np.full((60000, 600, 3), 250, np.uint8)
+    blank_b = np.full((60000, 600, 3), 240, np.uint8)
+    sources = [store.put(png_bytes(blank_a)),
+               store.put(png_bytes(blank_b))]
+    result, ctx = run_stitch(store, sources, ordered=False)
+    data = result["data"]
+    validate_completed("image_stitch", data)
+    assert data["needs_review"] is True
+    assert data["alignment_report"]["output_height_px"] <= 100000
+    assert data["alignment_report"]["output_width_px"] <= 100000
+    overlay = produced_map(result, ctx)["stitch-review-overlay.png"]
+    with Image.open(io.BytesIO(overlay)) as pil:
+        assert pil.size[0] <= 496 and pil.size[1] <= 8000
+
+    # Extreme-aspect tile: scaled size is capped before resizing,
+    # so no multi-gigabyte intermediate and the cap holds exactly.
+    overlay_img = stitcher.review_overlay(
+        [np.full((40000, 10, 3), 200, np.uint8),
+         np.full((700, 600, 3), 200, np.uint8)], [0, 1], 0)
+    assert overlay_img.shape[0] <= 8000
+    assert overlay_img.shape[1] <= 496
+
+
+def test_opencv_scans_geometry_and_review_only(
+        store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    sources, canvas = receipt_tiles(store)
+
+    # Geometry match: SCANS composition ships as the output.
+    monkeypatch.setattr(
+        image_stitch.stitcher, "stitch_opencv_scans",
+        lambda images: canvas.copy())
+    result, _ = run_stitch(store, sources, engine="opencv_scans")
+    data = result["data"]
+    validate_completed("image_stitch", data)
+    assert data["alignment_report"]["engine_used"] == "opencv_scans"
+    assert data["needs_review"] is False
+    assert "output_artifact_id" in data
+
+    # Geometry mismatch: constrained composition ships instead and
+    # engine_used says so; the cropped SCANS image never ships.
+    monkeypatch.setattr(
+        image_stitch.stitcher, "stitch_opencv_scans",
+        lambda images: canvas[:900].copy())
+    result, ctx = run_stitch(store, sources, engine="opencv_scans")
+    data = result["data"]
+    validate_completed("image_stitch", data)
+    assert data["alignment_report"]["engine_used"] == "constrained"
+    assert "opencv_scans_geometry_mismatch_constrained_used" in \
+        data["alignment_report"].get("warnings", [])
+    assert data["alignment_report"]["output_height_px"] == canvas.shape[0]
+    stitched = np.asarray(Image.open(
+        io.BytesIO(produced_map(result, ctx)["stitched.png"])))
+    assert np.array_equal(stitched, canvas)
+
+    # SCANS failure: constrained fallback, honestly labelled.
+    monkeypatch.setattr(
+        image_stitch.stitcher, "stitch_opencv_scans",
+        lambda images: None)
+    result, _ = run_stitch(store, sources, engine="opencv_scans")
+    data = result["data"]
+    assert data["alignment_report"]["engine_used"] == "constrained"
+    assert "opencv_scans_failed_constrained_result_used" in \
+        data["alignment_report"].get("warnings", [])
+
+    # Constrained abstains (repetitive) but SCANS composes: the
+    # composition is review-only -- no output_artifact_id, red-
+    # marked review artifact, needs_review, seam error above gate.
+    big = np.full((1400, 600, 3), 250, np.uint8)
+    for y in range(0, 1400, 60):
+        cv2.rectangle(big, (60, y + 10), (400, y + 24), (25, 25, 25), -1)
+    rep_sources = [store.put(png_bytes(big[0:700])),
+                   store.put(png_bytes(big[600:1300]))]
+    monkeypatch.setattr(
+        image_stitch.stitcher, "stitch_opencv_scans",
+        lambda images: np.full((700, 600, 3), 200, np.uint8))
+    result, ctx = run_stitch(store, rep_sources, engine="opencv_scans")
+    data = result["data"]
+    validate_completed("image_stitch", data)
+    assert data["needs_review"] is True
+    assert "output_artifact_id" not in data
+    assert "review_overlay_artifact_id" in data
+    assert data["alignment_report"]["engine_used"] == "opencv_scans"
+    assert data["max_seam_error_px"] > 2.0
+    files = produced_map(result, ctx)
+    assert list(files) == ["stitch-review-scans.png"]
+    review = np.asarray(Image.open(io.BytesIO(files["stitch-review-scans.png"])))
+    assert review.shape == (700, 600, 3)
+    assert tuple(review[0, 0]) == (220, 30, 30)  # red review border
+
+    # Geometrically insane SCANS composition is discarded entirely;
+    # the contact-strip overlay is the review artifact.
+    monkeypatch.setattr(
+        image_stitch.stitcher, "stitch_opencv_scans",
+        lambda images: np.full((5000, 600, 3), 200, np.uint8))
+    result, ctx = run_stitch(store, rep_sources, engine="opencv_scans")
+    data = result["data"]
+    validate_completed("image_stitch", data)
+    assert data["needs_review"] is True
+    assert "output_artifact_id" not in data
+    assert data["alignment_report"]["engine_used"] == "constrained"
+    assert "opencv_scans_geometry_insane_discarded" in \
+        data["alignment_report"].get("warnings", [])
+    assert list(produced_map(result, ctx)) == ["stitch-review-overlay.png"]
+
+
+def test_exiftool_residue_per_item(
+        store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    sources = [store.put(png_bytes(photo_image(seed=1))),
+               store.put(png_bytes(photo_image(seed=2)))]
+    ops = [{"op": "strip_metadata"}, {"op": "convert", "format": "jpeg"}]
+
+    class ResiduePool:
+        def available(self) -> bool:
+            return True
+
+        def tag_names(self, path: Path) -> list[str]:
+            return []
+
+        def sensitive_residue(self, path: Path) -> list[str]:
+            return ["GPS:GPSLatitude"] if path.name == "image-000.jpg" \
+                else []
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(image_process.exiftool_pool, "ExifToolPool",
+                        lambda: ResiduePool())
+    result, ctx = run_process(store, sources, ops)
+    data = result["data"]
+    validate_completed("image_process", data)
+    # Residue fails that item only; the other item still ships and
+    # the failed item's staged file is removed, not orphaned.
+    assert (data["processed_count"], data["failed_count"]) == (1, 1)
+    assert data["outputs"][0]["ok"] is False
+    assert data["outputs"][1]["ok"] is True
+    files = produced_map(result, ctx)
+    assert "image-000.jpg" not in files
+    assert "image-001.jpg" in files
+    assert not (ctx.staging_dir / "image-000.jpg").exists()
+    manifest = json.loads(files["image-process-manifest.json"])
+    assert manifest["items"][0]["strip_residue_check"] == "failed"
+    assert manifest["items"][0]["strip_residue_tags"] == ["GPS:GPSLatitude"]
+    assert manifest["items"][1]["strip_residue_check"] == "passed"
+
+    # ExifTool itself failing during the residue check is also a
+    # per-item failure, not a whole-batch crash.
+    class BrokenPool(ResiduePool):
+        def sensitive_residue(self, path: Path) -> list[str]:
+            if path.name == "image-000.jpg":
+                raise image_process.exiftool_pool.ExifToolError("wedged")
+            return []
+
+    monkeypatch.setattr(image_process.exiftool_pool, "ExifToolPool",
+                        lambda: BrokenPool())
+    result, ctx = run_process(store, sources, ops)
+    data = result["data"]
+    validate_completed("image_process", data)
+    assert (data["processed_count"], data["failed_count"]) == (1, 1)
+    assert data["outputs"][1]["ok"] is True
+    assert not (ctx.staging_dir / "image-000.jpg").exists()
+    manifest = json.loads(
+        produced_map(result, ctx)["image-process-manifest.json"])
+    assert manifest["items"][0]["strip_residue_check"] == "error"
+    assert manifest["items"][1]["strip_residue_check"] == "passed"
+
+
+def test_seam_error_honest(
+        store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    canvas = receipt_canvas(height=1250)
+    # ECC disagreeing by 5px at a perfect NCC peak: no waiver, the
+    # pair abstains and seam_error reports the disagreement.
+    monkeypatch.setattr(
+        stitcher.cv2, "findTransformECC",
+        lambda *args, **kwargs: (
+            1.0, np.array([[1, 0, 0], [0, 1, 5]], dtype=np.float32)))
+    pair = stitcher.align_pair(canvas[0:700], canvas[550:1250])
+    assert pair["peak_ncc"] >= 0.98
+    assert not pair["accepted"]
+    assert pair["reason"] == "ecc_disagreement"
+    assert pair["seam_error_px"] >= 5.0
+    monkeypatch.undo()
+
+    # No candidate offset at all: seam error is unknown-above-gate,
+    # never a misleading 0.
+    blank = np.full((20, 600, 3), 250, np.uint8)
+    pair = stitcher.align_pair(blank, blank)
+    assert not pair["accepted"]
+    assert pair["seam_error_px"] > 2.0
+
+    # Blank-overlap abstention at op level: max_seam_error_px must
+    # not claim a perfect seam for a rejected pair.
+    sources = [store.put(png_bytes(np.full((700, 600, 3), 250, np.uint8))),
+               store.put(png_bytes(np.full((700, 600, 3), 250, np.uint8)))]
+    result, _ = run_stitch(store, sources)
+    data = result["data"]
+    validate_completed("image_stitch", data)
+    assert data["needs_review"] is True
+    assert data["max_seam_error_px"] > 2.0
+    assert data["alignment_report"]["pairs"][0]["seam_error_px"] > 2.0
+
+
+def test_stitch_unordered_large_overlap(store: Store) -> None:
+    # With step 150 / tile 700, a tile also aligns exactly to the
+    # tile two steps ahead; peak-only chain scoring picked an
+    # arbitrary Hamiltonian path and duplicated content. The
+    # shortest-canvas (smallest total dy) chain is the true order.
+    sources, canvas = receipt_tiles(store, tile_h=700, step=150)
+    shuffled = [sources[i] for i in (3, 0, 7, 1, 8, 5, 2, 6, 4)]
+    result, ctx = run_stitch(store, shuffled, ordered=False)
+    data = result["data"]
+    validate_completed("image_stitch", data)
+    assert data["needs_review"] is False, data["alignment_report"]
+    assert data["alignment_report"]["output_height_px"] == canvas.shape[0]
+    stitched = np.asarray(Image.open(
+        io.BytesIO(produced_map(result, ctx)["stitched.png"])))
+    assert np.array_equal(stitched, canvas)

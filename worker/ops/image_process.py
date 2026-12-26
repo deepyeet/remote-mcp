@@ -451,7 +451,7 @@ def _encode(img: Any, fmt: str, quality: int | None, lossless: bool,
     kwargs: dict[str, Any] = {}
     if icc and fmt in ("jpeg", "png", "webp", "tiff"):
         kwargs["icc_profile"] = icc
-    if keep_orientation and fmt in ("jpeg", "tiff"):
+    if keep_orientation and fmt in ("jpeg", "png", "webp", "tiff"):
         exif = Image.Exif()
         exif[274] = 1  # Orientation: normal (pixels already transposed)
         kwargs["exif"] = exif.tobytes()
@@ -688,39 +688,62 @@ def _apply_ops(decoded: dict[str, Any], ops: list[dict[str, Any]],
     icc = decoded["icc"] if keep_icc else None
     data = _encode(img, fmt, quality, lossless, icc, strip_alpha,
                    keep_orientation)
+    out_width, out_height = img.size
     if byte_cap is not None and len(data) > byte_cap:
-        data = _fit_byte_cap(img, fmt, quality or 82, icc, byte_cap,
-                             deadline)
+        data, out_width, out_height = _fit_byte_cap(
+            img, fmt, quality or 82, lossless, icc, strip_alpha,
+            keep_orientation, byte_cap, deadline)
+        if (out_width, out_height) != img.size:
+            warnings.append("optimize_byte_cap_shrunk_dimensions")
     return {
         "data": data, "format": fmt, "media_type": _FORMAT_MEDIA[fmt],
-        "width": img.size[0], "height": img.size[1],
+        "width": out_width, "height": out_height,
         "phash": phash_value, "warnings": warnings,
         "icc_preserved": bool(icc) and fmt != "pdf",
     }
 
 
-def _fit_byte_cap(img: Any, fmt: str, quality: int,
-                  icc: bytes | None, byte_cap: int,
-                  deadline: _Deadline) -> bytes:
-    """Shrink quality, then dimensions, until the encode fits."""
+def _fit_byte_cap(img: Any, fmt: str, quality: int, lossless: bool,
+                  icc: bytes | None, strip_alpha: bool,
+                  keep_orientation: bool, byte_cap: int,
+                  deadline: _Deadline) -> tuple[bytes, int, int]:
+    """Shrink quality, then dimensions, until the encode fits.
+
+    Every encode setting from the pipeline (ICC, strip_alpha,
+    keep_orientation, lossless) is preserved on every retry -- the
+    byte cap must not silently drop the Orientation=1 tag or
+    reintroduce alpha. Returns (data, width, height) of the encode
+    that actually fits, so callers report true dimensions.
+    Dimension shrinking has no 256 px floor: it continues (with a
+    byte-ratio-scaled step) until the cap fits or the image is 1x1.
+    """
     from PIL import Image
 
     work = img
     q = quality
     while True:
         deadline.check()
-        data = _encode(work, fmt, q, False, icc, fmt == "jpeg", False)
+        data = _encode(work, fmt, q, lossless, icc, strip_alpha,
+                       keep_orientation)
         if len(data) <= byte_cap:
-            return data
-        if fmt in ("jpeg", "webp") and q > 40:
+            return data, work.size[0], work.size[1]
+        if fmt in ("jpeg", "webp") and not lossless and q > 40:
             q = max(40, q - 10)
             continue
-        if max(work.size) <= 256:
+        if work.size == (1, 1):
             raise _ItemError(
                 "resource_limit",
                 "cannot fit image within optimize_for_llm max_bytes")
-        new_w = max(1, int(work.size[0] * 0.85))
-        new_h = max(1, int(work.size[1] * 0.85))
+        # Scale by the byte overage (bytes ~ area for noisy
+        # content), clamped so each step makes real progress
+        # without overshooting into a needlessly tiny image.
+        ratio = math.sqrt(byte_cap / len(data))
+        factor = max(0.5, min(0.85, ratio))
+        new_w = max(1, int(work.size[0] * factor))
+        new_h = max(1, int(work.size[1] * factor))
+        if (new_w, new_h) == work.size:
+            new_w = max(1, work.size[0] - 1)
+            new_h = max(1, work.size[1] - 1)
         work = work.resize((new_w, new_h), Image.LANCZOS)
 
 
@@ -793,6 +816,8 @@ def run(ctx: Any) -> dict[str, Any]:
                 "source_artifact_id": artifact_id,
                 "ok": False,
             }
+            produced_name: str | None = None
+            entry_appended = False
             try:
                 decoded = _decode(ctx, artifact_id)
                 total_pixels += decoded["image"].size[0] \
@@ -842,17 +867,41 @@ def run(ctx: Any) -> dict[str, Any]:
                             "batch produced bytes exceed cap")
                     name = "image-{:03d}.{}".format(
                         index, _FORMAT_EXT[result["format"]])
+                    produced_name = name
                     entry = _produced(
                         ctx, name, data, result["media_type"], "output")
-                    if strip_requested and pool.available():
-                        residue = pool.sensitive_residue(
-                            Path(ctx.staging_dir) / name)
-                        if residue:
-                            raise _ItemError(
-                                "validation_failed",
-                                "strip_metadata residue check failed: "
-                                + ",".join(residue[:8]))
+                    if strip_requested:
+                        # Per-item residue verification: a residue
+                        # hit, or ExifTool itself failing, fails
+                        # this item only (its produced file is
+                        # removed below), never the whole batch.
+                        if not pool.available():
+                            manifest_item["strip_residue_check"] = \
+                                "unavailable"
+                        else:
+                            try:
+                                residue = pool.sensitive_residue(
+                                    Path(ctx.staging_dir) / name)
+                            except exiftool_pool.ExifToolError:
+                                manifest_item["strip_residue_check"] = \
+                                    "error"
+                                raise _ItemError(
+                                    "validation_failed",
+                                    "strip_metadata residue check "
+                                    "could not be completed")
+                            if residue:
+                                manifest_item["strip_residue_check"] = \
+                                    "failed"
+                                manifest_item["strip_residue_tags"] = \
+                                    residue[:8]
+                                raise _ItemError(
+                                    "validation_failed",
+                                    "strip_metadata residue check "
+                                    "failed: " + ",".join(residue[:8]))
+                            manifest_item["strip_residue_check"] = \
+                                "passed"
                     produced.append(entry)
+                    entry_appended = True
                     produced_bytes += len(data)
                     item.update({
                         "ok": True,
@@ -879,6 +928,15 @@ def run(ctx: Any) -> dict[str, Any]:
             except _ItemError as exc:
                 item["error"] = exc.structured()
                 manifest_item["error"] = exc.structured()
+                if produced_name is not None and not entry_appended:
+                    # A failed item ships nothing: remove its staged
+                    # file (e.g. strip residue) so no orphan output
+                    # can be ingested for a failed source.
+                    try:
+                        (Path(ctx.staging_dir)
+                         / produced_name).unlink(missing_ok=True)
+                    except OSError:
+                        pass
             outputs.append(item)
             manifest_items.append(manifest_item)
 
