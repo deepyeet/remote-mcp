@@ -1127,3 +1127,171 @@ def test_call_op_cleans_step_staging_after_store_copy(
         label_prefix="test",
     )) == "validation_failed"
     assert list(steps_root.iterdir()) == []
+
+
+# --- blocker round: publish_clean targeted contract -------------------
+#
+# Targeted publish_clean is all-or-nothing: a failed/non-PDF input
+# must not ship as a partial batch around the failure, a batch
+# target may match in some inputs only, and a text/regex target
+# matching in no input fails as a likely typo. Image/textless
+# inputs are OCR-located (or burned whole) by the redact step.
+
+
+def _scanned_pdf(lines: list[str]) -> bytes:
+    import pikepdf
+    from pikepdf import Dictionary, Name
+    from PIL import Image, ImageDraw, ImageFont
+
+    img = Image.new("RGB", (1700, 2200), "white")
+    draw = ImageDraw.Draw(img)
+    try:
+        font = ImageFont.load_default(size=64)
+    except TypeError:
+        font = ImageFont.load_default()
+    y = 200
+    for line in lines:
+        draw.text((150, y), line, fill="black", font=font)
+        y += 200
+    pdf = pikepdf.new()
+    page = pdf.add_blank_page(page_size=(612, 792))
+    stream = pdf.make_stream(img.tobytes())
+    stream.Type = Name("/XObject")
+    stream.Subtype = Name("/Image")
+    stream.Width = 1700
+    stream.Height = 2200
+    stream.ColorSpace = Name("/DeviceRGB")
+    stream.BitsPerComponent = 8
+    page.Resources = Dictionary(XObject=Dictionary(Im1=stream))
+    page.Contents = pdf.make_stream(
+        b"q 612 0 0 792 0 0 cm /Im1 Do Q"
+    )
+    buf = io.BytesIO()
+    pdf.save(buf)
+    return buf.getvalue()
+
+
+def test_blocker_publish_clean_scanned_input_ocr_located(tmp_path):
+    models = require_ocr()
+    data = _scanned_pdf([
+        "Public scanned page",
+        "Secret TOKENPUBLISH123",
+        "Card 4111 1111 1111 1111",
+    ])
+    params = {
+        "redact_targets": [
+            {"kind": "text", "query": "TOKENPUBLISH123"},
+            {"kind": "pii", "categories": ["card_number"]},
+        ],
+    }
+    ctx, _ = make_ctx(
+        tmp_path, [data],
+        {"recipe": "publish_clean", "params": params},
+        models_dir=models,
+    )
+    result = pipeline.run(ctx)
+    validate_output(result["data"])
+    assert result["data"]["partial"] is False
+    manifest = manifest_of(ctx, result)
+    redact_info = manifest["per_input"][0]["redact"]
+    assert redact_info["verification_passed"] is True
+    assert redact_info["ocr_locate_pages"] == 1
+    assert redact_info["redacted_regions"] >= 2
+    output_entry = next(
+        p for p in result["produced_files"] if p["role"] == "output"
+    )
+    cleaned = (ctx.staging_dir / output_entry["rel_path"]).read_bytes()
+    assert b"TOKENPUBLISH123" not in cleaned
+    assert b"4111" not in cleaned
+
+
+def test_blocker_publish_clean_batch_target_matches_some(tmp_path):
+    models = require_ocr()
+    params = {
+        "redact_targets": [
+            {"kind": "text", "query": "TOKENBATCH123"},
+        ],
+    }
+    ctx, _ = make_ctx(
+        tmp_path,
+        [
+            born_pdf(["Public one", "Secret TOKENBATCH123"]),
+            born_pdf(["Public two only"]),
+        ],
+        {"recipe": "publish_clean", "params": params},
+        models_dir=models,
+    )
+    result = pipeline.run(ctx)
+    validate_output(result["data"])
+    # The non-matching input is not excluded: both inputs ship,
+    # complete and not partial.
+    assert result["data"]["partial"] is False
+    manifest = manifest_of(ctx, result)
+    assert len(manifest["per_input"]) == 2
+    assert all(
+        entry["redact"]["verification_passed"]
+        for entry in manifest["per_input"]
+    )
+    output_entry = next(
+        p for p in result["produced_files"] if p["role"] == "output"
+    )
+    cleaned = (ctx.staging_dir / output_entry["rel_path"]).read_bytes()
+    assert b"TOKENBATCH123" not in cleaned
+
+
+def test_blocker_publish_clean_target_matches_none_fails(tmp_path):
+    models = require_ocr()
+    params = {
+        "redact_targets": [
+            {"kind": "text", "query": "TOKENTYPO123"},
+        ],
+    }
+    ctx, _ = make_ctx(
+        tmp_path, [born_pdf(["Public only"])],
+        {"recipe": "publish_clean", "params": params},
+        models_dir=models,
+    )
+    assert error_code_of(lambda: pipeline.run(ctx)) == (
+        "validation_failed"
+    )
+
+
+def test_blocker_publish_clean_targeted_failure_all_or_nothing(
+    tmp_path,
+):
+    models = require_ocr()
+    photo, _quad = receipt_photo()
+    params = {
+        "redact_targets": [
+            {"kind": "text", "query": "TOKENBATCH123"},
+        ],
+    }
+    # A non-PDF input cannot be redacted: targeted publish must
+    # fail whole, not ship the PDF input as a partial batch.
+    ctx, _ = make_ctx(
+        tmp_path,
+        [born_pdf(["Secret TOKENBATCH123"]), photo],
+        {"recipe": "publish_clean", "params": params},
+        models_dir=models,
+    )
+    assert error_code_of(lambda: pipeline.run(ctx)) == (
+        "unsupported_format"
+    )
+    # A per-input redaction failure (unknown field) likewise
+    # fails the whole targeted job.
+    ctx2, _ = make_ctx(
+        tmp_path / "b",
+        [born_pdf(["Public"]), born_pdf(["Public two"])],
+        {
+            "recipe": "publish_clean",
+            "params": {
+                "redact_targets": [
+                    {"kind": "field", "field_name": "NoSuchField"},
+                ],
+            },
+        },
+        models_dir=models,
+    )
+    assert error_code_of(lambda: pipeline.run(ctx2)) == (
+        "validation_failed"
+    )

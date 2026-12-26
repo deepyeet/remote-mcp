@@ -2790,3 +2790,277 @@ def test_finding7_orphan_verify(tmp_path):
         ["ORPHANTOKEN", "ORPHANSTREAM", "TRAILERTOKEN"],
         tmp_path,
     )
+
+
+# --- blocker round: OCR-locate image/textless, NFKC -------------------
+#
+# Image/textless pages: text that exists only as pixels was
+# invisible to page-text/graph location and to the residue proof,
+# so a text target matched elsewhere, a regex target, or a PII
+# target with no text-layer hit copied a scanned secret untouched
+# (and publish_clean published it). NFKC: fullwidth/ligature/
+# circled spellings were invisible to haystack, needle, pattern,
+# and detector matching alike.
+
+
+def _fw(text: str) -> str:
+    """ASCII printable -> fullwidth, space -> ideographic space."""
+    return "".join(
+        chr(0x3000) if ch == " "
+        else chr(ord(ch) + 0xFEE0) if "!" <= ch <= "~"
+        else ch
+        for ch in text
+    )
+
+
+def _image_page(pdf, lines: list[str]):
+    """A scanned-style page: text exists only as image pixels."""
+    from pikepdf import Dictionary, Name
+    from PIL import Image, ImageDraw, ImageFont
+
+    img = Image.new("RGB", (1700, 2200), "white")
+    draw = ImageDraw.Draw(img)
+    try:
+        font = ImageFont.load_default(size=64)
+    except TypeError:
+        font = ImageFont.load_default()
+    y = 200
+    for line in lines:
+        draw.text((150, y), line, fill="black", font=font)
+        y += 200
+    page = pdf.add_blank_page(page_size=(612, 792))
+    stream = pdf.make_stream(img.tobytes())
+    stream.Type = Name("/XObject")
+    stream.Subtype = Name("/Image")
+    stream.Width = 1700
+    stream.Height = 2200
+    stream.ColorSpace = Name("/DeviceRGB")
+    stream.BitsPerComponent = 8
+    page.Resources = Dictionary(XObject=Dictionary(Im1=stream))
+    page.Contents = pdf.make_stream(
+        b"q 612 0 0 792 0 0 cm /Im1 Do Q"
+    )
+    return page
+
+
+def _scanned_pdf(lines: list[str]) -> bytes:
+    import pikepdf
+
+    pdf = pikepdf.new()
+    _image_page(pdf, lines)
+    buf = io.BytesIO()
+    pdf.save(buf)
+    return buf.getvalue()
+
+
+def test_blocker_ocr_locate_image_page_text_regex_pii(tmp_path):
+    if models_dir() == Path("/nonexistent-models"):
+        pytest.skip("pinned RapidOCR models mount unavailable")
+    data = _scanned_pdf([
+        "Public scanned page",
+        "Secret TOKENIMAGE123",
+        "Card 4111 1111 1111 1111",
+        "Ref ZX-98765",
+    ])
+    ctx, _ = make_ctx(tmp_path, data, {
+        "mode": "preview",
+        "targets": [
+            {"kind": "text", "query": "TOKENIMAGE123"},
+            {"kind": "regex", "pattern": r"ZX-\d+"},
+            {"kind": "pii", "categories": ["card_number"]},
+        ],
+        "re_ocr": True,
+    })
+    result = redact.run(ctx)
+    validate_output(result["data"])
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1]
+    assert result["data"]["redacted_regions"] >= 3
+    out = produced_bytes(ctx, result)
+    extracted = "\n".join(verify_engine.extract_text_pdfium(out))
+    # The public line survives in the post-burn OCR graft; the
+    # burned lines do not reappear in any text channel.
+    assert "Public scanned page" in extracted
+    for token in ("TOKENIMAGE123", "4111", "ZX-98765"):
+        assert token not in extracted
+        assert token.encode() not in out
+        assert token.encode() not in (
+            verify_engine.decompressed_bytes(out, tmp_path)
+        )
+
+
+def test_blocker_ocr_locate_mixed_and_restriction(tmp_path):
+    if models_dir() == Path("/nonexistent-models"):
+        pytest.skip("pinned RapidOCR models mount unavailable")
+    import pikepdf
+
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Public text TOKENMIXED123"])
+    _image_page(pdf, ["Public scanned", "Secret TOKENMIXED123"])
+    buf = io.BytesIO()
+    pdf.save(buf)
+    data = buf.getvalue()
+    # Matched in page text AND pixels: both pages burn.
+    ctx, _ = make_ctx(tmp_path, data, {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "TOKENMIXED123"}],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1, 2]
+    # A pages restriction does not license publishing the pixel
+    # copy on the excluded page.
+    ctx2, _ = make_ctx(tmp_path / "b", data, {
+        "mode": "preview",
+        "targets": [{
+            "kind": "text", "query": "TOKENMIXED123", "pages": "1",
+        }],
+        "re_ocr": False,
+    })
+    assert error_code_of(lambda: redact.run(ctx2)) == (
+        "redaction_residue"
+    )
+
+
+def test_blocker_image_page_ocr_unavailable_burns_whole(tmp_path):
+    # No models + re_ocr off: the image page cannot be examined,
+    # so it burns whole instead of copying unexamined pixels.
+    # A PII target (no-match is a no-op in text channels) must
+    # not publish the scanned card.
+    data = _scanned_pdf([
+        "Public scanned page", "Card 4111 1111 1111 1111",
+    ])
+    ctx, _ = make_ctx(tmp_path, data, {
+        "mode": "preview",
+        "targets": [{"kind": "pii", "categories": ["card_number"]}],
+        "re_ocr": False,
+    })
+    ctx.models_dir = Path("/nonexistent-models")
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1]
+    out = produced_bytes(ctx, result)
+    import pikepdf
+
+    with pikepdf.open(io.BytesIO(out)) as pdf:
+        image = pdf.pages[0].Resources.XObject.Im1
+        assert set(image.read_bytes()) == {0}
+
+
+def _unicode_text_pdf(lines: list[str]) -> bytes:
+    """Page text in a Type0/ToUnicode font (fullwidth-capable)."""
+    import pikepdf
+    from pikepdf import Dictionary, Name
+
+    pdf = pikepdf.new()
+    page = pdf.add_blank_page(page_size=(612, 792))
+    chars = set("".join(lines))
+    cmap = pdf.make_stream(redact._tounicode_cmap(chars))
+    descendant = pdf.make_indirect(Dictionary(
+        Type=Name("/Font"), Subtype=Name("/CIDFontType2"),
+        BaseFont=Name("/SyntheticUnicode"),
+        CIDSystemInfo=Dictionary(
+            Registry="Adobe", Ordering="Identity", Supplement=0
+        ),
+        DW=1000,
+    ))
+    font = pdf.make_indirect(Dictionary(
+        Type=Name("/Font"), Subtype=Name("/Type0"),
+        BaseFont=Name("/SyntheticUnicode"),
+        Encoding=Name("/Identity-H"),
+        DescendantFonts=pikepdf.Array([descendant]),
+        ToUnicode=cmap,
+    ))
+    page.Resources = Dictionary(Font=Dictionary(F1=font))
+    ops = []
+    y = 720
+    for line in lines:
+        hex_text = "".join(f"{ord(ch):04X}" for ch in line)
+        ops.append(
+            f"BT /F1 14 Tf 72 {y} Td <{hex_text}> Tj ET"
+        )
+        y -= 24
+    page.Contents = pdf.make_stream("\n".join(ops).encode())
+    buf = io.BytesIO()
+    pdf.save(buf)
+    return buf.getvalue()
+
+
+def test_blocker_nfkc_haystack_needle_detectors(tmp_path):
+    # Unit level: spans map back to original coordinates in both
+    # directions, ligatures included.
+    assert redact._spans_in_text(
+        "x " + _fw("SECRET123") + " y", "SECRET123", True, False
+    ) == [(2, 11)]
+    assert redact._spans_in_text(
+        "x SECRET123 y", _fw("SECRET123"), True, False
+    ) == [(2, 11)]
+    assert redact._spans_in_text(
+        "the \ufb01le token", "file", True, False
+    ) == [(4, 7)]
+    assert verify_engine.extra_pii_spans(
+        _fw("DOB 1990-01-15"), ["dob"]
+    ) == [(4, 14, "dob")]
+    # Page level: fullwidth token/email/card in the text layer,
+    # ASCII query + PII detectors; fullwidth regex pattern
+    # against an ASCII reference line.
+    data = _unicode_text_pdf([
+        _fw("Secret SECRETNFKC123"),
+        _fw("Mail john@example.com"),
+        _fw("Card 4111 1111 1111 1111"),
+        "Ref ZX-98765 keep",
+        "Public line",
+    ])
+    ctx, _ = make_ctx(tmp_path, data, {
+        "mode": "preview",
+        "targets": [
+            {"kind": "text", "query": "SECRETNFKC123"},
+            {"kind": "regex", "pattern": _fw("ZX-") + r"\d+"},
+            {"kind": "pii", "categories": ["email", "card_number"]},
+        ],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["redacted_regions"] >= 4
+    out = produced_bytes(ctx, result)
+    extracted = "\n".join(verify_engine.extract_text_pdfium(out))
+    for token in (
+        "SECRETNFKC123", "john@example.com", "4111", "ZX-98765",
+    ):
+        assert token not in extracted
+        assert _fw(token) not in extracted
+    # Verify level: a fullwidth carrier is residue for an ASCII
+    # needle, an ASCII carrier is residue for a fullwidth
+    # needle, and a fullwidth email trips the PII detector.
+    carrier = _carrier_doc(
+        _fw("ENCODEDSECRET42").encode("utf-8"), stream=True
+    )
+    with pytest.raises(verify_engine.ResidueError):
+        verify_engine.verify_output(
+            carrier, needles=["ENCODEDSECRET42"], tmp_dir=tmp_path
+        )
+    carrier_ascii = _carrier_doc(
+        b"ENCODEDSECRET42", stream=True
+    )
+    with pytest.raises(verify_engine.ResidueError):
+        verify_engine.verify_output(
+            carrier_ascii,
+            needles=[_fw("ENCODEDSECRET42")],
+            tmp_dir=tmp_path,
+        )
+    carrier_email = _carrier_doc(
+        _fw("john@example.com").encode("utf-8"), stream=True
+    )
+    with pytest.raises(verify_engine.ResidueError):
+        verify_engine.verify_output(
+            carrier_email,
+            needles=[],
+            pii_detector=lambda text: redact._pii_spans(
+                text, ["email"], None
+            ),
+            tmp_dir=tmp_path,
+        )

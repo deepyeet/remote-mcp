@@ -86,6 +86,7 @@ import math
 import re
 import shutil
 import subprocess
+import unicodedata
 from pathlib import Path
 from typing import Any, Callable, Iterable, Sequence
 
@@ -1385,7 +1386,13 @@ EXTRA_PII_CATEGORIES = ("passport", "address", "dob")
 def extra_pii_spans(
     text: str, categories: Iterable[str]
 ) -> list[tuple[int, int, str]]:
-    """Spans for passport/address/dob in ``text``."""
+    """Spans for passport/address/dob in ``text``.
+
+    Patterns run over the raw text and its NFKC form (spans
+    mapped back to original coordinates), so a fullwidth date,
+    passport value, or street address is a hit exactly as its
+    ASCII form is.
+    """
     wanted = set(categories)
     patterns: list[tuple[str, re.Pattern[str]]] = []
     if "dob" in wanted:
@@ -1395,12 +1402,23 @@ def extra_pii_spans(
     if "address" in wanted:
         patterns += [("address", p) for p in _ADDRESS_PATTERNS]
     spans: list[tuple[int, int, str]] = []
-    for category, pattern in patterns:
-        for match in pattern.finditer(text):
-            start, end = match.span()
-            if "value" in pattern.groupindex and match.group("value"):
-                start, end = match.span("value")
-            if end > start:
+    forms = [(text, None, None)]
+    folded, starts, ends = nfkc_with_map(text)
+    if folded != text:
+        forms.append((folded, starts, ends))
+    for form, form_starts, form_ends in forms:
+        for category, pattern in patterns:
+            for match in pattern.finditer(form):
+                start, end = match.span()
+                if "value" in pattern.groupindex and (
+                    match.group("value")
+                ):
+                    start, end = match.span("value")
+                if end <= start:
+                    continue
+                if form_starts is not None and form_ends is not None:
+                    start = form_starts[start]
+                    end = form_ends[end - 1]
                 spans.append((start, end, category))
     spans.sort()
     out: list[tuple[int, int, str]] = []
@@ -1420,6 +1438,157 @@ def extra_pii_spans(
 # hex string, an octal-escaped literal, UTF-16LE bytes, a case
 # variant, or split by whitespace/hyphenation must be found by
 # both, or the proof is weaker than the leak.
+#
+# Compatibility equivalence is part of that contract: a needle,
+# haystack, regex pattern, or PII value written with fullwidth
+# characters, ligatures, circled/superscript digits, halfwidth
+# kana, or an ideographic space is the same text as its ASCII /
+# composed form to every reader, so every normalization below is
+# NFKC-based and callers additionally search the identity-spacing
+# NFKC form of each haystack with the NFKC form of each needle /
+# detector. Searching only the raw form let a fullwidth card
+# number / email / token copy straight through text, regex, and
+# PII targets alike.
+
+
+# Characters whose NFKC form differs from themselves, in the
+# ranges a carrier plausibly uses (fullwidth/halfwidth forms,
+# ligatures, enclosed alphanumerics, superscripts/fractions,
+# roman numerals, squared/CJK compatibility forms, and the
+# Latin-1 compatibility letters), plus combining marks and
+# Hangul jamo (composition). Used to gate building an NFKC copy
+# of a multi-megabyte binary haystack: text with none of these
+# is already its own NFKC form for every carrier spelling that
+# matters, and normalizing raster-derived megabytes repeatedly
+# (collapse + compact + detector variants of the same haystack)
+# was the dominant verification cost.
+_COMPAT_PRESENT_RE = re.compile(
+    "[\\u00aa\\u00b2\\u00b3\\u00b5\\u00b9\\u00ba\\u00bc-\\u00be"
+    "\\u02b0-\\u02ff\\u0300-\\u036f\\u1100-\\u11ff"
+    "\\u1ab0-\\u1aff\\u1d2c-\\u1d6a\\u1dc0-\\u1dff"
+    "\\u2070-\\u209c\\u20d0-\\u20ff\\u2100-\\u214f"
+    "\\u2160-\\u2188\\u2460-\\u24ff\\u2776-\\u2793\\u2c7c-\\u2c7d"
+    "\\u3190-\\u319f\\u32a9-\\u32ff\\u3300-\\u33ff"
+    "\\ua960-\\ua97f\\ud7b0-\\ud7ff\\uf900-\\ufaff"
+    "\\ufb00-\\ufb06\\ufb13-\\ufb17\\ufe20-\\ufe2f"
+    "\\ufe50-\\ufe6f\\uff01-\\uff5e\\uff65-\\uff9f"
+    "\\uffa0-\\uffdc\\U0001f100-\\U0001f1ff"
+    "\\U0002f800-\\U0002fa1f]"
+)
+
+
+_COMPAT_CACHE: dict[int, tuple[str, bool]] = {}
+
+
+def compat_present(text: str) -> bool:
+    """True if ``text`` may contain NFKC-changing characters."""
+    if len(text) < 4096:
+        return bool(_COMPAT_PRESENT_RE.search(text))
+    hit = _COMPAT_CACHE.get(id(text))
+    if hit is not None and hit[0] is text:
+        return hit[1]
+    result = bool(_COMPAT_PRESENT_RE.search(text))
+    if len(_COMPAT_CACHE) > 256:
+        _COMPAT_CACHE.clear()
+    _COMPAT_CACHE[id(text)] = (text, result)
+    return result
+
+
+# Identity-keyed cache for large haystacks: the same string
+# object flows through collapse, compact, detector-compact, and
+# detector variants within one verification, and re-normalizing
+# megabytes per variant dominated the battery. Bounded by total
+# cached characters; a hit requires object identity, so a
+# recycled id can never serve a stale result.
+_NFKC_CACHE: dict[int, tuple[str, str]] = {}
+_NFKC_CACHE_CHARS = 0
+_NFKC_CACHE_MAX_CHARS = 32 << 20
+
+
+def nfkc(text: str) -> str:
+    """NFKC form; ASCII / compat-free text is unchanged."""
+    global _NFKC_CACHE_CHARS
+    if text.isascii():
+        return text
+    if len(text) < 4096:
+        # Needles, queries, and patterns are small: exact NFKC
+        # regardless of the haystack gate ranges.
+        return unicodedata.normalize("NFKC", text)
+    if len(text) > 2_000_000:
+        # Raster-scale haystack: normalizing tens of millions of
+        # pixel-derived characters per variant dominated the
+        # battery, and a real compatibility-spelled carrier in
+        # such a stream still surfaces in the smaller haystacks
+        # (plausible text runs, content operands, graph strings,
+        # decoded runs) and in exact fullwidth byte forms. The
+        # identity/collapse/compact searches over the whole
+        # haystack still run; only the compatibility transform
+        # of the whole raster is bounded.
+        return text
+    if not compat_present(text):
+        return text
+    hit = _NFKC_CACHE.get(id(text))
+    if hit is not None and hit[0] is text:
+        return hit[1]
+    result = unicodedata.normalize("NFKC", text)
+    if _NFKC_CACHE_CHARS + len(text) > _NFKC_CACHE_MAX_CHARS:
+        _NFKC_CACHE.clear()
+        _NFKC_CACHE_CHARS = 0
+    _NFKC_CACHE[id(text)] = (text, result)
+    _NFKC_CACHE_CHARS += len(text)
+    return result
+
+
+def nfkc_with_map(
+    text: str,
+) -> tuple[str, list[int], list[int]]:
+    """NFKC form plus per-character origin (start, end) maps.
+
+    Normalization is per grapheme-ish cluster (a base character
+    plus its combining marks) so a decomposed ``e + combining
+    acute`` composes exactly as whole-string NFKC does, while
+    every output character still maps back to the original
+    character span it came from -- a span found in the NFKC form
+    localizes to the original character boxes, fullwidth or
+    ligatured source included.
+    """
+    if text.isascii():
+        return text, list(range(len(text))), [
+            i + 1 for i in range(len(text))
+        ]
+    out: list[str] = []
+    starts: list[int] = []
+    ends: list[int] = []
+    i = 0
+    while i < len(text):
+        j = i + 1
+        while j < len(text) and unicodedata.combining(text[j]):
+            j += 1
+        for ch in unicodedata.normalize("NFKC", text[i:j]):
+            out.append(ch)
+            starts.append(i)
+            ends.append(j)
+        i = j
+    return "".join(out), starts, ends
+
+
+def fullwidth_form(text: str) -> str:
+    """ASCII printable characters mapped to fullwidth forms.
+
+    The inverse direction of :func:`nfkc` for byte-form search: a
+    needle stored as fullwidth UTF-8/UTF-16 bytes in a place the
+    graph walk cannot reach is still found by exact byte search.
+    """
+    out = []
+    for ch in text:
+        code = ord(ch)
+        if ch == " ":
+            out.append(chr(0x3000))
+        elif 0x21 <= code <= 0x7E:
+            out.append(chr(code + 0xFEE0))
+        else:
+            out.append(ch)
+    return "".join(out)
 
 
 _HYPHEN_WS_RE = re.compile(r"-[ \t\r\n\f\v]+")
@@ -1445,16 +1614,16 @@ def dehyphenate(text: str) -> str:
 
 
 def normalize_collapse(text: str) -> str:
-    """Dehyphenated, whitespace runs collapsed to one space."""
-    text = dehyphenate(text)
+    """NFKC, dehyphenated, whitespace runs collapsed to one space."""
+    text = dehyphenate(nfkc(text))
     if not _COLLAPSE_NEEDED_RE.search(text):
         return text
     return _WS_RUN_RE.sub(" ", text).strip()
 
 
 def normalize_compact(text: str) -> str:
-    """Dehyphenated, all whitespace removed (split-token form)."""
-    text = dehyphenate(text)
+    """NFKC, dehyphenated, all whitespace removed (split-token)."""
+    text = dehyphenate(nfkc(text))
     if not _WS_RUN_RE.search(text):
         return text
     return _WS_RUN_RE.sub("", text)
@@ -1489,7 +1658,7 @@ def detector_compact(text: str) -> str:
     which keeps unrelated numbers in different words apart) is
     preserved. Identity and collapse forms still run alongside.
     """
-    text = dehyphenate(text)
+    text = dehyphenate(nfkc(text))
     for _ in range(3):
         before = text
         for pattern, replacement in _DETECTOR_COMPACT_SUBS:
@@ -1593,28 +1762,43 @@ def needle_byte_forms(needle: str) -> list[bytes]:
     lower, space-separated byte pairs), and fully octal-escaped
     literal-string form. Partially-escaped literals and inline
     dict strings are covered by content-operand parsing, which
-    decodes string operands properly.
+    decodes string operands properly. The NFKC form of the
+    needle and its fullwidth form are included as plain UTF-8
+    too: compatibility equivalence must hold in raw bytes the
+    graph walk cannot reach, not only in decoded haystacks.
+    Hex/octal/UTF-16 encodings of a compatibility variant are
+    double-encoded forms the decoded-run and graph haystacks
+    already unwrap before NFKC search, and tripling every byte
+    form tripled the raw byte-count cost over multi-megabyte
+    serializations.
     """
     forms: list[bytes] = []
     seen: set[bytes] = set()
-    raw = needle.encode("utf-8", "ignore")
-    candidates = [
-        raw,
-        needle.encode("utf-16-be", "ignore"),
-        needle.encode("utf-16-le", "ignore"),
-    ]
-    if raw:
-        hexed = raw.hex()
-        candidates.append(hexed.upper().encode("ascii"))
-        candidates.append(hexed.encode("ascii"))
-        candidates.append(
-            " ".join(
-                hexed[i:i + 2] for i in range(0, len(hexed), 2)
-            ).upper().encode("ascii")
-        )
-        candidates.append(
-            "".join(f"\\{byte:03o}" for byte in raw).encode("ascii")
-        )
+    candidates: list[bytes] = []
+    for index, variant in enumerate(dict.fromkeys(
+        (needle, nfkc(needle), fullwidth_form(nfkc(needle)))
+    )):
+        raw = variant.encode("utf-8", "ignore")
+        candidates.append(raw)
+        if index == 0:
+            candidates.extend([
+                variant.encode("utf-16-be", "ignore"),
+                variant.encode("utf-16-le", "ignore"),
+            ])
+        if raw and index == 0:
+            hexed = raw.hex()
+            candidates.append(hexed.upper().encode("ascii"))
+            candidates.append(hexed.encode("ascii"))
+            candidates.append(
+                " ".join(
+                    hexed[i:i + 2] for i in range(0, len(hexed), 2)
+                ).upper().encode("ascii")
+            )
+            candidates.append(
+                "".join(
+                    f"\\{byte:03o}" for byte in raw
+                ).encode("ascii")
+            )
     for form in candidates:
         if form and form not in seen:
             seen.add(form)
@@ -1636,9 +1820,20 @@ def needle_byte_forms(needle: str) -> list[bytes]:
 # over the decoded form. Transforms iterate (hex decoding can
 # reveal octal escapes and vice versa), bounded rounds.
 
+# Plausible-text character set: ASCII printable, CJK, and the
+# compatibility ranges (fullwidth/halfwidth, ligatures, enclosed
+# alphanumerics, letterlike/roman forms, squared CJK) so a
+# fullwidth-spelled value inside binary stream bytes is a
+# plausible text run its NFKC detector form can match, not
+# nonprintable noise the detector haystack drops.
+_PRINTABLE_CHARS = (
+    r"\x09\x0a\x0b\x0c\x0d\x20-\x7e\xa0"
+    r"\u2100-\u2188\u2460-\u24ff\u3000-\u30ff\u3190-\u33ff"
+    r"\u3400-\u9fff\uf900-\ufaff\ufb00-\ufb06"
+    r"\ufe50-\ufe6f\uff01-\uffdc"
+)
 _PRINTABLE_RUN_RE = re.compile(
-    r"[\x09\x0a\x0b\x0c\x0d\x20-\x7e\xa0"
-    r"\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff]{4,}"
+    "[" + _PRINTABLE_CHARS + "]{4,}"
 )
 _HEX_RUN_RE = re.compile(
     r"<(?![<])\s*(?P<hexstr>[0-9A-Fa-f][0-9A-Fa-f\s]*?)>"
@@ -2682,8 +2877,7 @@ def stream_haystacks(raw: bytes) -> list[str]:
 
 
 _NONPRINTABLE_RUN_RE = re.compile(
-    r"[^\x09\x0a\x0b\x0c\x0d\x20-\x7e\xa0"
-    r"\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff]+"
+    "[^" + _PRINTABLE_CHARS + "]+"
 )
 
 
@@ -4360,6 +4554,7 @@ def verify_output(
 
     transforms = {
         "identity": lambda t: t,
+        "nfkc": nfkc,
         "collapse": normalize_collapse,
         "compact": normalize_compact,
     }
@@ -4372,12 +4567,19 @@ def verify_output(
         seen: set[tuple[str, str]] = set()
         for text in texts:
             collapse = normalize_collapse(text)
-            for kind, variant in (
+            entries = [
                 ("identity", text),
                 ("collapse", collapse),
                 # Compact is collapse with spaces removed.
                 ("compact", collapse.replace(" ", "")),
-            ):
+            ]
+            folded = nfkc(text)
+            if folded != text:
+                # Identity-spacing compatibility form: collapse
+                # would also normalize the spacing a whole-word
+                # needle may legitimately distinguish.
+                entries.append(("nfkc", folded))
+            for kind, variant in entries:
                 if variant and (kind, variant) not in seen:
                     seen.add((kind, variant))
                     out.append([kind, variant, None])
@@ -4440,6 +4642,7 @@ def verify_output(
                 continue
             for variant in (
                 text,
+                nfkc(text),
                 normalize_collapse(text),
                 detector_compact(text),
             ):
@@ -4485,20 +4688,42 @@ def verify_output(
                 pattern = split_needle_pattern(
                     needle, whole_word, casefold
                 )
+                folded_needle = nfkc(needle)
+                folded_pattern = (
+                    split_needle_pattern(
+                        folded_needle, whole_word, casefold
+                    )
+                    if folded_needle != needle else pattern
+                )
                 for haystack in haystacks["needle"]:
                     # Boolean per haystack: exact occurrence
                     # counts in a multi-megabyte raster stream
                     # are not worth a full findall scan; any
                     # hit is residue.
+                    hit = False
                     if casefold and casefold_expansion_risk(
                         haystack, needle
                     ):
-                        folded_pattern = split_needle_pattern(
+                        casefold_pattern = split_needle_pattern(
                             needle.casefold(), whole_word, False
                         )
-                        if folded_pattern.search(haystack.casefold()):
-                            raw_residue += 1
+                        hit = bool(casefold_pattern.search(
+                            haystack.casefold()
+                        ))
                     elif pattern.search(haystack):
+                        hit = True
+                    if not hit and folded_pattern is not pattern:
+                        # Needle written fullwidth, haystack ASCII.
+                        hit = bool(folded_pattern.search(haystack))
+                    if not hit and compat_present(haystack):
+                        # Haystack written fullwidth/ligatured,
+                        # needle ASCII: search the NFKC copy.
+                        # Gated so raster bytes are not normalized
+                        # wholesale on every stream.
+                        hit = bool(folded_pattern.search(
+                            nfkc(haystack)
+                        ))
+                    if hit:
                         raw_residue += 1
             if need_detector:
                 raw_detector_hits += detector_count(
@@ -4551,59 +4776,95 @@ def verify_output(
         # collapse/compact forms) in places the graph walk cannot
         # reach (unreferenced objects). Whole-word allows only
         # hyphenation splits and whitespace for needle spaces, so
-        # space-split letters are not a standalone word.
+        # space-split letters are not a standalone word. Every
+        # byte pattern runs for the needle, its NFKC form, and
+        # its fullwidth form, so compatibility equivalence holds
+        # in the serializations too. Split-form patterns run for
+        # the needle and NFKC forms only (a whitespace-split
+        # fullwidth needle in raw bytes is covered by the graph
+        # haystacks' collapse form; scanning multi-megabyte
+        # serializations with a third split pattern per needle
+        # was measurable), while plain byte forms and split
+        # halves cover the fullwidth form.
+        variants = list(dict.fromkeys(
+            (needle, nfkc(needle), fullwidth_form(nfkc(needle)))
+        ))
+        split_variants = variants[:2] if len(variants) > 2 else variants
         if whole_word:
-            parts = [
-                rb"\s+" if ch.isspace()
-                else re.escape(ch.encode("utf-8", "ignore"))
-                for ch in needle.strip()
-            ]
-            split_pattern = re.compile(
-                rb"(?<![0-9A-Za-z_])"
-                + rb"(?:-\s+)?".join(parts)
-                + rb"(?![0-9A-Za-z_])",
-                re.IGNORECASE if casefold else 0,
-            )
-            hits += bool(split_pattern.search(data))
-            hits += bool(split_pattern.search(decompressed))
-            for encoding in ("utf-16-be", "utf-16-le"):
-                form = needle.encode(encoding, "ignore")
-                if not form:
+            for variant in split_variants:
+                parts = [
+                    rb"\s+" if ch.isspace()
+                    else re.escape(ch.encode("utf-8", "ignore"))
+                    for ch in variant.strip()
+                ]
+                if not parts:
                     continue
-                pattern = re.compile(
-                    rb"(?<![0-9A-Za-z_])" + re.escape(form)
+                split_pattern = re.compile(
+                    rb"(?<![0-9A-Za-z_])"
+                    + rb"(?:-\s+)?".join(parts)
                     + rb"(?![0-9A-Za-z_])",
                     re.IGNORECASE if casefold else 0,
                 )
-                hits += bool(pattern.search(data))
-                hits += bool(pattern.search(decompressed))
+                hits += bool(split_pattern.search(data))
+                hits += bool(split_pattern.search(decompressed))
+                for encoding in ("utf-16-be", "utf-16-le"):
+                    form = variant.encode(encoding, "ignore")
+                    if not form:
+                        continue
+                    pattern = re.compile(
+                        rb"(?<![0-9A-Za-z_])" + re.escape(form)
+                        + rb"(?![0-9A-Za-z_])",
+                        re.IGNORECASE if casefold else 0,
+                    )
+                    hits += bool(pattern.search(data))
+                    hits += bool(pattern.search(decompressed))
+            for variant in variants[len(split_variants):]:
+                for encoding in ("utf-8", "utf-16-be", "utf-16-le"):
+                    form = variant.encode(encoding, "ignore")
+                    if not form:
+                        continue
+                    pattern = re.compile(
+                        rb"(?<![0-9A-Za-z_])" + re.escape(form)
+                        + rb"(?![0-9A-Za-z_])",
+                        re.IGNORECASE if casefold else 0,
+                    )
+                    hits += bool(pattern.search(data))
+                    hits += bool(pattern.search(decompressed))
             return hits
         if len(needle) < 2:
             return hits
-        compact_chars = [
-            re.escape(ch.encode("utf-8", "ignore"))
-            for ch in needle if not ch.isspace()
-        ]
-        if compact_chars:
-            split_pattern = re.compile(
-                rb"(?:\s|-\s+)*".join(compact_chars),
-                re.IGNORECASE if casefold else 0,
-            )
-            hits += bool(split_pattern.search(decompressed))
+        for variant in split_variants:
+            compact_chars = [
+                re.escape(ch.encode("utf-8", "ignore"))
+                for ch in variant if not ch.isspace()
+            ]
+            if compact_chars:
+                split_pattern = re.compile(
+                    rb"(?:\s|-\s+)*".join(compact_chars),
+                    re.IGNORECASE if casefold else 0,
+                )
+                hits += bool(split_pattern.search(decompressed))
         for form in needle_byte_forms(needle):
             hits += data.count(form)
             hits += decompressed.count(form)
         if casefold and len(needle) >= 4:
-            lowered = needle.encode("utf-8", "ignore").lower()
-            if lowered:
-                hits += data.lower().count(lowered)
-                hits += decompressed.lower().count(lowered)
+            for variant in split_variants:
+                lowered = variant.encode(
+                    "utf-8", "ignore"
+                ).lower()
+                if lowered:
+                    hits += data.lower().count(lowered)
+                    hits += decompressed.lower().count(lowered)
         if len(needle) >= 12:
-            half = len(needle) // 2
-            head = needle[:half].encode()
-            tail = needle[half:].encode()
-            if decompressed.count(head) and decompressed.count(tail):
-                hits += 1
+            for variant in variants:
+                half = len(variant) // 2
+                head = variant[:half].encode()
+                tail = variant[half:].encode()
+                if head and tail and decompressed.count(head) and (
+                    decompressed.count(tail)
+                ):
+                    hits += 1
+                    break
         return hits
 
     for needle, casefold, whole_word in needle_specs:

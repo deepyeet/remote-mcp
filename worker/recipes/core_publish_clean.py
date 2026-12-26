@@ -5,10 +5,20 @@ Redaction targets run the U3.3 document_redact fresh-PDF rebuild
 per PDF input (preview then apply, or direct apply for
 explicit_bboxes_only) before sanitize; the pipeline-level preview
 binding is verified Go-side against the stored preview record
-before dispatch, and any input whose redaction fails is excluded
-with an explicit gap -- never published unredacted. Sanitize is
-not redaction (U2.5).
-Static declarative step graph; document text is never executed.
+before dispatch. Targeted publish_clean is all-or-nothing: if
+any input is not a PDF, any input's redaction or sanitize fails,
+assembly fails, or verification finds a page-count change, the
+whole job fails and nothing ships -- a partial cleaned set must
+not be publishable as if it were the whole set, and an input
+that could not be redacted (image/textless pages included:
+document_redact OCR-locates them or burns them whole) must not
+be silently dropped around. Batch targets legitimately match
+in some inputs and not others, so per-input text/regex no-match
+is allowed, but a text/regex target matching in NO input fails
+the job (batch-level typo guard). Untargeted publish_clean keeps
+the general partial-batch contract. Sanitize is not redaction
+(U2.5). Static declarative step graph; document text is never
+executed.
 """
 
 from __future__ import annotations
@@ -72,8 +82,10 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
     current_ids = {inp.index: inp.artifact_id for inp in runner.inputs}
     redact_failed: set[int] = set()
     redacted_ok: set[int] = set()
+    redact_targets = params.get("redact_targets")
+    targeted = bool(redact_targets)
     with runner.step("redact") as step:
-        targets = params.get("redact_targets")
+        targets = redact_targets
         if not targets:
             step.status = "skipped"
         else:
@@ -81,8 +93,27 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                 params.get("explicit_bboxes_only")
             ) and all(t.get("kind") == "bbox" for t in targets)
             total_regions = 0
+            matched_indexes: set[int] = set()
+            failure_codes: list[str] = []
             for inp in runner.inputs:
                 if inp.media_type != "application/pdf":
+                    runner.add_gap(
+                        step_id="redact",
+                        error_code="unsupported_format",
+                        message=(
+                            "publish_clean redact_targets need a "
+                            f"PDF input; input {inp.index} is "
+                            f"{inp.media_type}; targeted "
+                            "publish_clean is all-or-nothing"
+                        ),
+                        input_index=inp.index,
+                        hint="convert images with photo_scan or "
+                        "searchable_pdf first",
+                    )
+                    runner.set_input(inp.index, status="failed")
+                    redact_failed.add(inp.index)
+                    failure_codes.append("unsupported_format")
+                    step.status = "partial"
                     continue
                 base_args: dict[str, Any] = {
                     "source": inp.artifact_id,
@@ -90,6 +121,10 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                     "scope": "affected_pages",
                     "dpi": 300,
                     "re_ocr": True,
+                    # Batch targets may match in some inputs
+                    # only; the batch-level typo guard below
+                    # replaces the per-input no-match failure.
+                    "_allow_no_match": True,
                 }
                 if runner.password_ref:
                     base_args["password_ref"] = runner.password_ref
@@ -140,14 +175,15 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                         error_code=exc.error_code,
                         message=(
                             f"redaction failed: {exc.message}; "
-                            "input excluded, never published "
-                            "unredacted"
+                            "targeted publish_clean is "
+                            "all-or-nothing, nothing ships"
                         ),
                         input_index=inp.index,
                         hint=exc.hint,
                     )
                     runner.set_input(inp.index, status="failed")
                     redact_failed.add(inp.index)
+                    failure_codes.append(exc.error_code)
                     step.status = "partial"
                     continue
                 data = result["data"]
@@ -160,17 +196,24 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                         error_code="redaction_residue",
                         message=(
                             "redaction produced no verified "
-                            "output; input excluded"
+                            "output; targeted publish_clean is "
+                            "all-or-nothing, nothing ships"
                         ),
                         input_index=inp.index,
                     )
                     runner.set_input(inp.index, status="failed")
                     redact_failed.add(inp.index)
+                    failure_codes.append("redaction_residue")
                     step.status = "partial"
                     continue
                 current_ids[inp.index] = output_id
                 redacted_ok.add(inp.index)
                 total_regions += int(data.get("redacted_regions") or 0)
+                matched_indexes.update(
+                    index for index in (
+                        data.get("_matched_target_indexes") or []
+                    ) if isinstance(index, int)
+                )
                 report = data.get("verification_report") or {}
                 runner.set_input(inp.index, extra={
                     "redact": {
@@ -185,19 +228,42 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                         "affected_pages": report.get(
                             "affected_pages"
                         ),
+                        "ocr_locate_pages": len(
+                            data.get("_ocr_pages") or []
+                        ),
+                        "ocr_whole_burn_pages": len(
+                            data.get("_ocr_whole_burn_pages") or []
+                        ),
                     },
                 })
-            pdf_inputs = [
-                inp for inp in runner.inputs
-                if inp.media_type == "application/pdf"
-            ]
-            if pdf_inputs and len(redact_failed) == len(pdf_inputs):
+            if redact_failed:
                 step.status = "failed"
-                step.error_code = "redaction_residue"
+                step.error_code = (
+                    failure_codes[0]
+                    if failure_codes else "redaction_residue"
+                )
                 raise common.StepFailure(
-                    "redaction_residue",
-                    "publish_clean redaction failed for every "
-                    "PDF input; refusing to publish unredacted",
+                    step.error_code,
+                    "publish_clean redaction failed for "
+                    f"{len(redact_failed)} of "
+                    f"{len(runner.inputs)} inputs; targeted "
+                    "publish_clean is all-or-nothing and "
+                    "nothing ships",
+                )
+            unmatched = [
+                index for index, target in enumerate(targets)
+                if target.get("kind") in ("text", "regex")
+                and index not in matched_indexes
+            ]
+            if unmatched:
+                step.status = "failed"
+                step.error_code = "validation_failed"
+                raise common.StepFailure(
+                    "validation_failed",
+                    "a text/regex redact target matched in no "
+                    "publish_clean input; refusing to publish "
+                    "on a possible typo",
+                    hint="check the target query/pattern and pages",
                 )
 
     strip = params.get("strip") or list(DEFAULT_STRIP)
@@ -279,6 +345,13 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                 )
         if len(cleaned) != len(runner.inputs):
             step.status = "partial"
+            if targeted:
+                raise common.StepFailure(
+                    runner.dominant_error(),
+                    "publish_clean sanitize failed for an "
+                    "input; targeted publish_clean is "
+                    "all-or-nothing and nothing ships",
+                )
     if not cleaned:
         runner.finish_overrides(quad_applicable=False,
                                 field_applicable=False)
@@ -340,6 +413,14 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                     label_prefix=f"input-{index}-verify",
                 )
             except common.StepFailure as exc:
+                if targeted:
+                    raise common.StepFailure(
+                        exc.error_code,
+                        f"verify inspect failed: {exc.message}; "
+                        "targeted publish_clean is "
+                        "all-or-nothing and nothing ships",
+                        hint=exc.hint,
+                    ) from None
                 runner.add_gap(
                     step_id="verify", error_code=exc.error_code,
                     message=f"verify inspect failed: {exc.message}",
@@ -376,6 +457,12 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                     input_index=index,
                 )
                 step.status = "partial"
+                if targeted:
+                    raise common.StepFailure(
+                        "validation_failed",
+                        "page count changed during targeted "
+                        "publish_clean; nothing ships",
+                    )
             if data.get("has_hidden_text") and (
                 "hidden_layers" not in strip
             ):
@@ -407,6 +494,14 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                 label="publish-clean.pdf",
             )
         except common.StepFailure as exc:
+            if targeted:
+                raise common.StepFailure(
+                    exc.error_code,
+                    f"assembly failed: {exc.message}; targeted "
+                    "publish_clean is all-or-nothing and "
+                    "nothing ships",
+                    hint=exc.hint,
+                ) from None
             runner.add_gap(
                 step_id="assemble", error_code=exc.error_code,
                 message=f"assembly failed: {exc.message}; first "

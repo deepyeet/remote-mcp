@@ -9,10 +9,25 @@ Invariants (plan v3 B-08):
 - Affected pages are rasterized (pypdfium2 at ``dpi``), burned
   with uniform black regions expanded by at least 3 pt, and
   embedded as lossless Flate RGB image XObjects. Optional
-  post-burn OCR (``re_ocr``, default true) runs ONLY on the burned
-  raster and grafts an invisible text layer; OCR of the original
-  never happens. ``re_ocr`` with affected pages and no verified
-  RapidOCR models fails closed ``model_missing``.
+  post-burn OCR (``re_ocr``, default true) grafts an invisible
+  text layer from the burned raster only. ``re_ocr`` with
+  affected pages and no verified RapidOCR models fails closed
+  ``model_missing``.
+- Image/textless pages are OCR-located before any copy decision:
+  a page that draws an image (inline, XObject, nested form/
+  pattern/soft-mask, annotation appearance) or has rendered
+  content but no extractable text is rendered and OCR'd against
+  every text/regex/PII target, burning the whole OCR line a
+  match touches (and any low-confidence line, which cannot be
+  proven clean). Page text and the residue proof cannot see
+  pixels, so without this a target matched elsewhere -- or a
+  PII target with no text-layer hit -- copied a scanned secret
+  untouched. If OCR cannot run (models missing, render/engine
+  failure) the page burns whole instead of copying blind; an
+  OCR match outside a target's ``pages`` restriction fails
+  ``redaction_residue`` like text residue there. OCR of the
+  original is location-only, in memory; the grafted text layer
+  still comes from the burned raster only.
 - Unaffected pages (``scope=affected_pages``) are foreign-copied
   into the fresh document and deep-cleaned STRUCTURALLY, by
   allowlist, not denylist: every dict/stream in the copied graph
@@ -72,14 +87,21 @@ Invariants (plan v3 B-08):
   encoded forms compose with case and whole-word semantics.
   Regex/PII detectors additionally run over a compact form
   that joins spaced digit groups, spaced email punctuation,
-  and spaced passport prefixes --
+  and spaced passport prefixes. Compatibility equivalence holds
+  everywhere: haystacks, needles, regex patterns, and detectors
+  all run in NFKC form alongside the raw form (fullwidth,
+  ligature, circled/superscript, halfwidth, and ideographic-
+  space spellings are the same text as their ASCII/composed
+  equivalents), with page/OCR spans mapped back to original
+  character coordinates --
   for every text/regex/pii target, collecting every matched
   string as a verification needle, not just the first match of an
   otherwise-unmatched target. A text/regex target that matches
   nothing anywhere and a field target naming an unknown field
   fail closed (``validation_failed`` / ``form_field_unknown``):
   a typo must not silently publish. PII targets with no detector
-  hits are a successful no-op for that target. A ``pages``
+  hits (OCR location included) are a successful no-op for that
+  target. A ``pages``
   restriction does not license residue elsewhere: the
   verification battery is global, so a match outside the
   restricted pages fails ``redaction_residue`` (remove the
@@ -179,6 +201,13 @@ _ARG_KEYS = {
     "preview_binding_hash", "explicit_bboxes_only", "scope",
     "dpi", "re_ocr", "password_ref", "idempotency_key",
     "wait_ms", "_ack",
+    # Internal only (not in the frozen schema, so the Go/proto
+    # boundary rejects it from external callers): the
+    # publish_clean recipe sets it per input, because batch
+    # targets legitimately match in some inputs and not others.
+    # The recipe enforces the batch-level typo guard itself --
+    # a text/regex target matching in no input fails the job.
+    "_allow_no_match",
 }
 _ARTIFACT_RE = re.compile(r"\Asha256:[0-9a-f]{64}\Z")
 _JOB_RE = re.compile(r"\Ajob_[A-Za-z0-9_-]{8,64}\Z")
@@ -469,6 +498,52 @@ def _pii_spans(
         occupied = end
     return out
 
+
+class _RegexFinder:
+    """A regex target compiled in raw and NFKC pattern forms.
+
+    Compatibility equivalence applies to the pattern as well as
+    the haystack: a pattern written with fullwidth literals or
+    classes must match ASCII text, and an ASCII pattern must
+    match fullwidth text (callers search the NFKC haystack form
+    alongside the raw form). The NFKC pattern is an additional
+    finder, never a replacement: if normalizing the pattern
+    makes it uncompilable (a compatibility character as a class
+    range endpoint), the raw pattern over the NFKC haystack
+    still runs.
+    """
+
+    def __init__(self, pattern: str) -> None:
+        find = _find()
+        engine = _verify_engine()
+        self._finders = [find.compile_regex(pattern)]
+        folded = engine.nfkc(pattern)
+        if folded != pattern:
+            try:
+                self._finders.append(find.compile_regex(folded))
+            except Exception:
+                pass
+
+    def begin_op(self) -> None:
+        for finder in self._finders:
+            finder.begin_op()
+
+    def finditer(self, text: str) -> list[tuple[int, int]]:
+        spans: set[tuple[int, int]] = set()
+        for finder in self._finders:
+            spans.update(finder.finditer(text))
+        return sorted(spans)
+
+
+def _compile_regex_target(target: dict[str, Any]) -> _RegexFinder:
+    pattern = target["pattern"]
+    if not target.get("case_sensitive", True):
+        pattern = "(?i)" + pattern
+    finder = _RegexFinder(pattern)
+    finder.begin_op()
+    return finder
+
+
 def _line_text_chars(line: Any) -> tuple[str, list[Any]]:
     chars = list(line.chars)
     return "".join(c.ch for c in chars), chars
@@ -562,69 +637,116 @@ def _text_spans(
         pos = found + max(1, len(needle))
 
 
-def _normalized_with_map(
+def _normalized_with_maps(
     text: str, mode: str
-) -> tuple[str, list[int]]:
-    """Whitespace-collapsed/compact form plus origin index map.
+) -> tuple[str, list[int], list[int]]:
+    """NFKC whitespace-collapsed/compact form plus origin maps.
 
     ``collapse``: dehyphenate, whitespace runs become one space.
     ``compact``: dehyphenate, whitespace removed entirely (a
-    token split across lines/strings with no space). The map
-    gives the original character behind each normalized one, so
-    a normalized match localizes to character boxes.
+    token split across lines/strings with no space). The text is
+    NFKC-normalized first (fullwidth/ligature/circled forms are
+    the same text as their ASCII/composed equivalents), and the
+    maps give the original character span behind each normalized
+    character, so a normalized match localizes to the original
+    character boxes.
     """
+    engine = _verify_engine()
+    folded, starts, ends = engine.nfkc_with_map(text)
     out: list[str] = []
-    index_map: list[int] = []
+    out_starts: list[int] = []
+    out_ends: list[int] = []
     i = 0
-    pending_space: int | None = None
-    while i < len(text):
-        ch = text[i]
+    pending_space: tuple[int, int] | None = None
+    while i < len(folded):
+        ch = folded[i]
         if ch == "\u00ad":
             i += 1
             continue
         if ch in "\u2010\u2011\u2212":
             ch = "-"
-        if ch == "-" and i + 1 < len(text) and text[i + 1].isspace():
+        if ch == "-" and i + 1 < len(folded) and (
+            folded[i + 1].isspace()
+        ):
             # End-of-line hyphenation: drop hyphen + whitespace.
             i += 1
-            while i < len(text) and text[i].isspace():
+            while i < len(folded) and folded[i].isspace():
                 i += 1
             continue
         if ch.isspace():
             if mode == "collapse" and out and pending_space is None:
-                pending_space = i
+                pending_space = (starts[i], ends[i])
             i += 1
             continue
         if pending_space is not None:
             out.append(" ")
-            index_map.append(pending_space)
+            out_starts.append(pending_space[0])
+            out_ends.append(pending_space[1])
             pending_space = None
         out.append(ch)
-        index_map.append(i)
+        out_starts.append(starts[i])
+        out_ends.append(ends[i])
         i += 1
-    return "".join(out), index_map
+    return "".join(out), out_starts, out_ends
 
 
 def _map_span(
-    index_map: list[int], start: int, end: int, text_len: int
+    index_map: list[int], start: int, end: int, text_len: int,
+    ends: list[int] | None = None,
 ) -> tuple[int, int]:
     if not index_map or start >= len(index_map):
         return (text_len, text_len)
     orig_start = index_map[max(0, start)]
-    orig_end = index_map[min(end, len(index_map)) - 1] + 1
+    last = min(end, len(index_map)) - 1
+    orig_end = ends[last] if ends is not None else index_map[last] + 1
     return (orig_start, max(orig_end, orig_start))
 
 
 def _spans_in_text(
     text: str, query: str, case_sensitive: bool, whole_word: bool
 ) -> list[tuple[int, int]]:
-    """Text-target spans: exact/casefold plus normalized forms."""
+    """Text-target spans: exact/casefold, NFKC, normalized forms.
+
+    The needle is NFKC-normalized for the NFKC/collapse/compact
+    forms and the haystack likewise, so a fullwidth query finds
+    ASCII text and an ASCII query finds fullwidth/ligatured text,
+    with spans mapped back to original character coordinates.
+    Case sensitivity still applies after NFKC.
+    """
     engine = _verify_engine()
     find = _find()
     spans = list(_text_spans(text, query, case_sensitive, whole_word))
+    folded, starts, ends = engine.nfkc_with_map(text)
+    folded_query = engine.nfkc(query)
+    if folded != text or folded_query != query:
+        if case_sensitive:
+            haystack, needle = folded, folded_query
+            fold_map = list(range(len(folded)))
+        else:
+            haystack, fold_map = find.casefold_map(folded)
+            needle = folded_query.casefold()
+        pos = 0
+        while needle:
+            found = haystack.find(needle, pos)
+            if found < 0:
+                break
+            fold_span = find.folded_span(
+                fold_map, found, found + len(needle), len(folded)
+            )
+            span = _map_span(
+                starts, fold_span[0], fold_span[1], len(text), ends
+            )
+            if span[1] > span[0] and (
+                not whole_word
+                or _word_boundary_ok(text, span[0], span[1])
+            ):
+                spans.append(span)
+            pos = found + max(1, len(needle))
     modes = ["collapse"] if whole_word else ["collapse", "compact"]
     for mode in modes:
-        normalized, index_map = _normalized_with_map(text, mode)
+        normalized, index_map, end_map = _normalized_with_maps(
+            text, mode
+        )
         needle = (
             engine.normalize_collapse(query)
             if mode == "collapse"
@@ -648,7 +770,8 @@ def _spans_in_text(
                 len(normalized),
             )
             span = _map_span(
-                index_map, norm_span[0], norm_span[1], len(text)
+                index_map, norm_span[0], norm_span[1], len(text),
+                end_map,
             )
             if span[1] > span[0] and (
                 not whole_word
@@ -663,21 +786,36 @@ def _detector_spans_in_text(
     text: str,
     finder: Any,
 ) -> list[tuple[int, int]]:
-    """Regex/PII spans over original + collapsed + compact.
+    """Regex/PII spans over original + NFKC + collapsed + compact.
 
     Compact (all whitespace removed, mapped back to character
     boxes) catches spaced digit groups and spaced email
-    punctuation on the page itself; graph/verify detector
-    re-runs use the targeted ``detector_compact`` form.
+    punctuation on the page itself; the identity-spacing NFKC
+    form catches fullwidth email/card/date/address values whose
+    spacing a collapse would change; graph/verify detector
+    re-runs use the targeted ``detector_compact`` form (also
+    NFKC-based) alongside identity and NFKC forms.
     """
+    engine = _verify_engine()
     spans = [(s, e) for s, e in finder(text) if e > s]
+    folded, starts, ends = engine.nfkc_with_map(text)
+    if folded != text:
+        for s, e in finder(folded):
+            if e > s:
+                spans.append(
+                    _map_span(starts, s, e, len(text), ends)
+                )
     for mode in ("collapse", "compact"):
-        normalized, index_map = _normalized_with_map(text, mode)
+        normalized, index_map, end_map = _normalized_with_maps(
+            text, mode
+        )
         if normalized and normalized != text:
             for s, e in finder(normalized):
                 if e > s:
                     spans.append(
-                        _map_span(index_map, s, e, len(text))
+                        _map_span(
+                            index_map, s, e, len(text), end_map
+                        )
                     )
     return sorted(set(spans))
 
@@ -734,6 +872,7 @@ def _match_graph(
     detector_texts = graph.get("detector_texts", [])
     transforms = {
         "identity": lambda t: t,
+        "nfkc": engine.nfkc,
         "collapse": engine.normalize_collapse,
         "compact": engine.normalize_compact,
     }
@@ -745,11 +884,15 @@ def _match_graph(
         seen: set[tuple[str, str]] = set()
         for text in haystacks:
             collapse = engine.normalize_collapse(text)
-            for kind, variant in (
+            entries = [
                 ("identity", text),
                 ("collapse", collapse),
                 ("compact", collapse.replace(" ", "")),
-            ):
+            ]
+            folded = engine.nfkc(text)
+            if folded != text:
+                entries.append(("nfkc", folded))
+            for kind, variant in entries:
                 if variant and (kind, variant) not in seen:
                     seen.add((kind, variant))
                     out.append((kind, variant))
@@ -763,6 +906,7 @@ def _match_graph(
                 continue
             for variant in (
                 text,
+                engine.nfkc(text),
                 engine.normalize_collapse(text),
                 engine.detector_compact(text),
             ):
@@ -937,7 +1081,17 @@ def _match_graph(
                 pattern = engine.split_needle_pattern(
                     query, whole_word, not case_sensitive
                 )
+                folded_query = engine.nfkc(query)
+                folded_pattern = (
+                    engine.split_needle_pattern(
+                        folded_query, whole_word,
+                        not case_sensitive,
+                    )
+                    if folded_query != query else pattern
+                )
                 for haystack in haystacks["needle"]:
+                    hit = None
+                    hit_text = haystack
                     if not case_sensitive and (
                         engine.casefold_expansion_risk(
                             haystack, query
@@ -947,22 +1101,28 @@ def _match_graph(
                         hit = engine.split_needle_pattern(
                             query.casefold(), whole_word, False
                         ).search(folded)
-                        if hit:
-                            matched.add(t_index)
-                            add_needle(
-                                folded[hit.start():hit.end()],
-                                whole_word, True, t_index,
-                            )
-                            add_needle(
-                                query, whole_word, True, t_index
-                            )
-                            break
-                        continue
-                    hit = pattern.search(haystack)
+                        hit_text = folded
+                    if hit is None:
+                        hit = pattern.search(haystack)
+                        hit_text = haystack
+                    if hit is None and folded_pattern is not pattern:
+                        # Query written fullwidth, stream ASCII.
+                        hit = folded_pattern.search(haystack)
+                        hit_text = haystack
+                    if hit is None and engine.compat_present(
+                        haystack
+                    ):
+                        # Stream written fullwidth/ligatured,
+                        # query ASCII: search the NFKC copy,
+                        # gated so raster bytes are not
+                        # normalized wholesale.
+                        folded_haystack = engine.nfkc(haystack)
+                        hit = folded_pattern.search(folded_haystack)
+                        hit_text = folded_haystack
                     if hit:
                         matched.add(t_index)
                         add_needle(
-                            haystack[hit.start():hit.end()]
+                            hit_text[hit.start():hit.end()]
                             if whole_word else query,
                             whole_word, not case_sensitive, t_index,
                         )
@@ -1930,10 +2090,28 @@ def _surviving_half_leak(
     scan: dict[str, Any], halves: list[tuple[str, bool]]
 ) -> bool:
     engine = _verify_engine()
-    for text in scan.get("texts", []):
+
+    def leaks(text: str) -> bool:
         for part, case_sensitive in halves:
             if _half_occurrence_leaks(text, part, case_sensitive):
                 return True
+            folded_part = engine.nfkc(part)
+            if folded_part != part and _half_occurrence_leaks(
+                text, folded_part, case_sensitive
+            ):
+                return True
+        if engine.compat_present(text):
+            folded = engine.nfkc(text)
+            for part, case_sensitive in halves:
+                if _half_occurrence_leaks(
+                    folded, engine.nfkc(part), case_sensitive
+                ):
+                    return True
+        return False
+
+    for text in scan.get("texts", []):
+        if leaks(text):
+            return True
     for stream in scan.get("raw_stream_objs", []):
         haystacks = engine.raw_stream_haystacks(
             stream, need_detector=False
@@ -1941,12 +2119,245 @@ def _surviving_half_leak(
         if haystacks is None:
             return True
         for text in haystacks["needle"]:
-            for part, case_sensitive in halves:
-                if _half_occurrence_leaks(
-                    text, part, case_sensitive
+            if leaks(text):
+                return True
+    return False
+
+
+# --- OCR location for image / textless pages --------------------------
+#
+# Page text and the object graph cannot see text that exists only
+# as pixels (a scanned page, an embedded screenshot) or as vector
+# outlines on a textless page. A text/regex/PII target that
+# matched elsewhere -- or a PII target with no text-layer hit at
+# all -- therefore used to copy such a page untouched and the
+# residue proof, which also cannot see pixels, passed it. The
+# contract now: every page that draws an image (inline, XObject,
+# nested form/pattern/soft-mask, annotation appearance) or that
+# has rendered content but no extractable text is OCR-located
+# against every text/regex/PII target before any copy/burn
+# decision, burning the whole OCR line a match touches (OCR line
+# boxes are not character boxes; proportional sub-boxes could
+# under-burn). If OCR cannot run (models missing, render or
+# engine failure), the page burns whole instead of copying blind
+# -- fail closed, visible in preview. Low-confidence OCR lines
+# burn too: a misread secret is indistinguishable from a clean
+# line at that confidence, so the proof cannot claim it clean.
+
+_OCR_LOW_SCORE = 0.5
+
+
+def _resource_entry(resources: Any, category: str, name: str) -> Any:
+    try:
+        table = resources.get("/" + category) if resources else None
+        return table.get(name) if table is not None else None
+    except Exception:
+        return None
+
+
+def _content_drawn_image(
+    stream: Any, resources: Any, visited: set, depth: int = 0
+) -> bool:
+    """True if a content stream draws image pixels anywhere.
+
+    Inline images, image XObjects, and images nested in drawn
+    form XObjects, tiling patterns, and ExtGState soft masks.
+    Unparseable content, an unresolvable Do reference, an unknown
+    XObject subtype, or a depth/step overflow all count as
+    drawn: the page then OCR-locates (or burns whole) rather
+    than trusting a scan that could not see what renders.
+    """
+    import pikepdf
+
+    if depth > 16:
+        return True
+    try:
+        og = stream.objgen
+    except Exception:
+        og = (0, 0)
+    if og != (0, 0):
+        if og in visited:
+            return False
+        visited.add(og)
+    try:
+        instructions = pikepdf.parse_content_stream(stream)
+    except Exception:
+        return True
+    for index, (operands, operator) in enumerate(instructions):
+        if index > _MAX_WALK_STEPS:
+            return True
+        op = str(operator)
+        operand_list = list(operands)
+        if op == "INLINE IMAGE":
+            return True
+        if op == "Do" and operand_list:
+            entry = _resource_entry(
+                resources, "XObject", str(operand_list[0])
+            )
+            if entry is None:
+                return True
+            try:
+                subtype = str(entry.get("/Subtype", ""))
+            except Exception:
+                return True
+            if subtype != "/Form":
+                return True
+            try:
+                own = entry.get("/Resources")
+            except Exception:
+                own = None
+            if _content_drawn_image(
+                entry, own if own is not None else resources,
+                visited, depth + 1,
+            ):
+                return True
+        elif op == "gs" and operand_list:
+            state = _resource_entry(
+                resources, "ExtGState", str(operand_list[0])
+            )
+            try:
+                mask = state.get("/SMask") if state else None
+                group = mask.get("/G") if mask else None
+            except Exception:
+                group = None
+            if group is not None:
+                try:
+                    own = group.get("/Resources")
+                except Exception:
+                    own = None
+                if _content_drawn_image(
+                    group, own if own is not None else resources,
+                    visited, depth + 1,
+                ):
+                    return True
+        elif op in ("scn", "SCN", "sh"):
+            for operand in operand_list:
+                if not isinstance(operand, pikepdf.Name):
+                    continue
+                pattern = _resource_entry(
+                    resources, "Pattern", str(operand)
+                )
+                if pattern is None:
+                    continue
+                try:
+                    own = pattern.get("/Resources")
+                    is_stream = isinstance(pattern, pikepdf.Stream)
+                except Exception:
+                    continue
+                if is_stream and _content_drawn_image(
+                    pattern,
+                    own if own is not None else resources,
+                    visited, depth + 1,
                 ):
                     return True
     return False
+
+
+def _page_needs_ocr(
+    doc: Any, page_no: int, joined_text: str
+) -> bool:
+    """True if pixels/outlines on this page could carry text.
+
+    A drawn image on any page (mixed born-digital + screenshot
+    included), or any rendered content on a page with no
+    extractable text (scanned page without an OCR layer, vector
+    outlines, Type3 glyphs). Thumbnails and unreferenced
+    resources do not render into the output and do not count.
+    """
+    import pikepdf
+
+    if doc._pdf is None:
+        return not joined_text.strip()
+    page = doc._pdf.pages[page_no - 1]
+    resources = page.get("/Resources")
+    if resources is None:
+        resources = _inherited_page_attr(page, "/Resources")
+    contents = page.get("/Contents")
+    content_streams: list[Any] = []
+    if isinstance(contents, pikepdf.Array):
+        content_streams = [
+            item for item in contents
+            if isinstance(item, pikepdf.Stream)
+        ]
+        if len(content_streams) != len(list(contents)):
+            return True
+    elif isinstance(contents, pikepdf.Stream):
+        content_streams = [contents]
+    elif contents is not None:
+        return True
+    visited: set = set()
+    for stream in content_streams:
+        if _content_drawn_image(stream, resources, visited):
+            return True
+    # Annotation appearances render into an affected page raster
+    # (and are stripped from a copied page, but OCR location runs
+    # before that decision and must not assume the copy path).
+    try:
+        annots = page.get("/Annots")
+    except Exception:
+        annots = None
+    has_appearance = False
+    if annots is not None:
+        try:
+            annot_list = list(annots)
+        except Exception:
+            return True
+        for annot in annot_list:
+            try:
+                appearance = annot.get("/AP")
+            except Exception:
+                continue
+            if appearance is None:
+                continue
+            has_appearance = True
+            stack = [appearance]
+            while stack:
+                node = stack.pop()
+                if isinstance(node, pikepdf.Stream):
+                    try:
+                        own = node.get("/Resources")
+                    except Exception:
+                        own = None
+                    if _content_drawn_image(
+                        node,
+                        own if own is not None else resources,
+                        visited,
+                    ):
+                        return True
+                elif isinstance(node, pikepdf.Dictionary):
+                    try:
+                        stack.extend(
+                            value for _key, value in node.items()
+                        )
+                    except Exception:
+                        return True
+    if not joined_text.strip() and (content_streams or has_appearance):
+        return True
+    return False
+
+
+def _ocr_engine(ctx: Any, cache: dict[str, Any]) -> Any:
+    """Cached RapidOCR engine, or None when models are unusable.
+
+    One engine per redact job, shared by OCR location and the
+    post-burn re-OCR graft; a creation failure is cached so a
+    many-page scan does not retry model loading per page.
+    """
+    if "engine" in cache:
+        return cache["engine"]
+    engine_module = _load(
+        "u33_ocr_rapid", _WORKER / "engines" / "ocr_rapid.py"
+    )
+    models_dir = Path(getattr(ctx, "models_dir", "") or "")
+    try:
+        engine = engine_module.make_engine(models_dir, "small")
+    except Exception:
+        cache["engine"] = None
+        cache["failed"] = True
+        return None
+    cache["engine"] = engine
+    cache["module"] = engine_module
+    return engine
 
 
 def _locate(
@@ -1955,19 +2366,23 @@ def _locate(
     deadline: Any,
     allow_no_match: bool = False,
     scope: str = "affected_pages",
+    ctx: Any = None,
+    dpi: int = 300,
+    ocr_cache: dict[str, Any] | None = None,
 ) -> tuple[dict[int, list[list[float]]], list[str], dict[str, Any]]:
     """Return (regions_by_page, needles, stats).
 
     Regions are canonical top-left points, already expanded.
     """
     core = _core()
-    find = _find()
     regions: dict[int, list[list[float]]] = {}
     needles: list[str] = []
     word_needles: list[str] = []
     insensitive_needles: list[str] = []
     word_insensitive_needles: list[str] = []
     carrier_pages: list[int] = []
+    ocr_pages: list[int] = []
+    ocr_whole_burn_pages: list[int] = []
     matched_targets: set[int] = set()
     field_values: list[str] = []
     # Needle -> page sets of the targets that produced it, so
@@ -2103,17 +2518,15 @@ def _locate(
     regexes: dict[int, Any] = {}
     for t_index, target in text_targets:
         if target["kind"] == "regex":
-            pattern = target["pattern"]
-            if not target.get("case_sensitive", True):
-                pattern = "(?i)" + pattern
-            regexes[t_index] = find.compile_regex(pattern)
-            regexes[t_index].begin_op()
+            regexes[t_index] = _compile_regex_target(target)
+    page_texts: dict[int, str] = {}
     if text_targets:
         for page_no in range(1, doc.page_count + 1):
             deadline.check()
             geom = doc.geometry[page_no - 1]
             lines = doc.page_lines(page_no, deadline)
             joined, origin, line_data = _joined_page(lines)
+            page_texts[page_no] = joined
             if not joined.strip():
                 continue
             for t_index, target in text_targets:
@@ -2172,6 +2585,195 @@ def _locate(
                     ):
                         add_region(page_no, bbox, _expand_pt(target))
                     matched_targets.add(t_index)
+
+    # OCR location for image / textless pages: pixels and vector
+    # outlines are invisible to page text and the graph, so a
+    # target matched elsewhere (or a PII target with no text hit)
+    # must not copy such a page blind. Every needing page is
+    # rendered and OCR'd against every text/regex/PII target;
+    # a match burns its whole OCR line. OCR unavailable or a
+    # render/engine failure burns the page whole (fail closed,
+    # visible in preview) instead of publishing unexamined
+    # pixels. A match on a page a target's pages restriction
+    # excludes fails closed like text residue outside the
+    # restriction: the restriction does not license publishing
+    # the secret from pixels.
+    if text_targets:
+        cache = ocr_cache if ocr_cache is not None else {}
+        for page_no in range(1, doc.page_count + 1):
+            deadline.check()
+            if not _page_needs_ocr(
+                doc, page_no, page_texts.get(page_no, "")
+            ):
+                continue
+            ocr_pages.append(page_no)
+            geom = doc.geometry[page_no - 1]
+            relevant = [
+                (t_index, target)
+                for t_index, target in text_targets
+                if page_no in core.parse_pages(
+                    target.get("pages"), doc.page_count
+                )
+            ]
+            image = None
+            for try_dpi in dict.fromkeys(
+                (max(dpi, 300), 300, 200, 150)
+            ):
+                scale = try_dpi / 72.0
+                pixels = (
+                    int(geom.width_pt * scale)
+                    * int(geom.height_pt * scale)
+                )
+                if pixels <= 0 or pixels > MAX_PIXELS_PER_PAGE:
+                    continue
+                try:
+                    image = _render_page(doc, page_no, try_dpi)
+                except Exception:
+                    image = None
+                break
+            lines = None
+            if image is not None and ctx is not None:
+                engine = _ocr_engine(ctx, cache)
+                if engine is not None:
+                    try:
+                        lines = cache["module"].ocr_image(
+                            engine, image, page=page_no
+                        )
+                    except Exception:
+                        lines = None
+            if lines is None:
+                if not relevant:
+                    _fail(
+                        "redaction_residue",
+                        "an image/textless page outside the "
+                        "targets pages restriction could not be "
+                        "OCR-examined; refusing to publish "
+                        "unexamined pixels",
+                        hint="restore the OCR models or remove "
+                        "the pages restriction",
+                    )
+                add_region(
+                    page_no,
+                    [0.0, 0.0, geom.width_pt, geom.height_pt],
+                    0.0,
+                )
+                ocr_whole_burn_pages.append(page_no)
+                continue
+            usable = [
+                line for line in lines
+                if str(line.get("text", "")).strip()
+            ]
+            joined_ocr = "\n".join(
+                str(line["text"]) for line in usable
+            )
+            origin: list[int | None] = []
+            for line_index, line in enumerate(usable):
+                origin.extend(
+                    [line_index] * len(str(line["text"]))
+                )
+                origin.append(None)
+            sx = geom.width_pt / max(1, image.size[0])
+            sy = geom.height_pt / max(1, image.size[1])
+
+            def burn_line(
+                line: dict[str, Any], expand: float
+            ) -> None:
+                x0, y0, x1, y1 = (
+                    float(v) for v in line["bbox"]
+                )
+                pad = max(2.0, (y1 - y0) * sy * 0.25)
+                add_region(
+                    page_no,
+                    [x0 * sx, y0 * sy, x1 * sx, y1 * sy],
+                    expand + pad,
+                )
+
+            for t_index, target in text_targets:
+                if not joined_ocr.strip():
+                    break
+                whole_word = (
+                    target["kind"] == "text"
+                    and bool(target.get("whole_word", False))
+                )
+                case_insensitive = (
+                    target["kind"] == "text"
+                    and not bool(target.get("case_sensitive", False))
+                )
+                if target["kind"] == "text":
+                    spans = _spans_in_text(
+                        joined_ocr,
+                        target["query"],
+                        bool(target.get("case_sensitive", False)),
+                        whole_word,
+                    )
+                elif target["kind"] == "regex":
+                    spans = _detector_spans_in_text(
+                        joined_ocr, regexes[t_index].finditer
+                    )
+                else:
+                    categories = _pii_categories(target)
+                    spans = _detector_spans_in_text(
+                        joined_ocr,
+                        lambda text, c=categories: [
+                            (a, b) for a, b, _cat in _pii_spans(
+                                text, c, deadline
+                            )
+                        ],
+                    )
+                if not spans:
+                    continue
+                if page_no not in core.parse_pages(
+                    target.get("pages"), doc.page_count
+                ):
+                    _fail(
+                        "redaction_residue",
+                        "a redact target matches OCR text on a "
+                        "page outside its pages restriction; "
+                        "refusing to publish it from pixels",
+                        hint="remove the pages restriction and "
+                        "retry",
+                    )
+                if target["kind"] == "text":
+                    add_needle(
+                        target["query"], whole_word,
+                        case_insensitive, t_index,
+                    )
+                for span in spans:
+                    matched = joined_ocr[span[0]:span[1]]
+                    if matched.strip():
+                        add_needle(
+                            matched, whole_word,
+                            case_insensitive, t_index,
+                        )
+                    touched = {
+                        origin[i]
+                        for i in range(
+                            span[0], min(span[1], len(origin))
+                        )
+                        if origin[i] is not None
+                    }
+                    for line_index in sorted(touched):
+                        burn_line(
+                            usable[line_index],
+                            _expand_pt(target),
+                        )
+                    matched_targets.add(t_index)
+            if relevant:
+                # A low-confidence line may be a misread secret;
+                # it cannot be proven clean, so it burns.
+                expand = max(
+                    _expand_pt(target) for _i, target in relevant
+                )
+                for line in usable:
+                    try:
+                        score = float(line.get("score", 1.0))
+                    except (TypeError, ValueError):
+                        score = 0.0
+                    if score < _OCR_LOW_SCORE and any(
+                        ch.isalnum()
+                        for ch in str(line["text"])
+                    ):
+                        burn_line(line, expand)
 
     # Always search the whole document graph for every
     # text/regex/pii target, matched on a page or not: a second
@@ -2269,11 +2871,14 @@ def _locate(
             )
     stats = {
         "matched_targets": len(matched_targets),
+        "matched_target_indexes": sorted(matched_targets),
         "field_values": field_values,
         "word_needles": word_needles,
         "insensitive_needles": insensitive_needles,
         "word_insensitive_needles": word_insensitive_needles,
         "carrier_pages": carrier_pages,
+        "ocr_pages": ocr_pages,
+        "ocr_whole_burn_pages": ocr_whole_burn_pages,
     }
     return regions, needles, stats
 
@@ -2348,21 +2953,18 @@ def _render_page(doc: Any, page_no: int, dpi: int) -> Any:
 
 
 def _ocr_lines(
-    ctx: Any, image: Any, page_no: int
+    ctx: Any, image: Any, page_no: int,
+    cache: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
-    engine_module = _load(
-        "u33_ocr_rapid", _WORKER / "engines" / "ocr_rapid.py"
-    )
-    models_dir = Path(getattr(ctx, "models_dir", "") or "")
-    try:
-        engine = engine_module.make_engine(models_dir, "small")
-    except Exception:
+    cache = cache if cache is not None else {}
+    engine = _ocr_engine(ctx, cache)
+    if engine is None:
         _fail(
             "model_missing",
             "re_ocr requires the verified RapidOCR models; "
             "retry with re_ocr=false or restore the models mount",
         )
-    return engine_module.ocr_image(engine, image, page=page_no)
+    return cache["module"].ocr_image(engine, image, page=page_no)
 
 
 def _tounicode_cmap(chars: set[str]) -> bytes:
@@ -2502,9 +3104,11 @@ def redact_document(
                 "unsupported_format",
                 "document could not be rendered for redaction",
             )
+        ocr_cache: dict[str, Any] = {}
         regions, needles, stats = _locate(
             doc, targets, deadline,
             allow_no_match=allow_no_match, scope=scope,
+            ctx=ctx, dpi=dpi, ocr_cache=ocr_cache,
         )
         merged = {
             page: _merge_regions(rects)
@@ -2613,7 +3217,9 @@ def redact_document(
                 XObject=Dictionary(Im1=image_stream)
             )
             if re_ocr:
-                lines = _ocr_lines(ctx, after, page_no)
+                lines = _ocr_lines(
+                    ctx, after, page_no, cache=ocr_cache
+                )
                 kept = []
                 for line in lines:
                     lx0, ly0, lx1, ly1 = [
@@ -2661,16 +3267,11 @@ def redact_document(
 
         # Detector re-run closures (regex + pii), respecting the
         # same semantics as location.
-        find = _find()
         regex_finders = []
         pii_categories: list[str] = []
         for target in targets:
             if target["kind"] == "regex":
-                pattern = target["pattern"]
-                if not target.get("case_sensitive", True):
-                    pattern = "(?i)" + pattern
-                compiled = find.compile_regex(pattern)
-                compiled.begin_op()
+                compiled = _compile_regex_target(target)
                 regex_finders.append(
                     lambda text, c=compiled: [
                         (s, e) for s, e in c.finditer(text) if e > s
@@ -2716,6 +3317,11 @@ def redact_document(
             "verification_report": report,
             "page_count": doc.page_count,
             "matched_targets": stats["matched_targets"],
+            "matched_target_indexes": (
+                stats["matched_target_indexes"]
+            ),
+            "ocr_pages": stats["ocr_pages"],
+            "ocr_whole_burn_pages": stats["ocr_whole_burn_pages"],
         }
 
 
@@ -2824,6 +3430,12 @@ def run(ctx: Any) -> dict[str, Any]:
             )
 
     ctx.progress(1, 3, "locate")
+    allow_no_match = args.get("_allow_no_match", False)
+    if not isinstance(allow_no_match, bool):
+        _fail(
+            "validation_failed",
+            "_allow_no_match must be boolean",
+        )
     result = redact_document(
         ctx,
         source=source,
@@ -2832,6 +3444,7 @@ def run(ctx: Any) -> dict[str, Any]:
         dpi=dpi,
         re_ocr=re_ocr,
         password_ref=args.get("password_ref"),
+        allow_no_match=allow_no_match,
     )
     ctx.progress(2, 3, "verify")
     data = result["data"]
@@ -2878,5 +3491,16 @@ def run(ctx: Any) -> dict[str, Any]:
             # after this job commits; the flag records that
             # consumption contract (verified in Go tests/store).
             payload["preview_deleted"] = True
+    if allow_no_match:
+        # Internal recipe evidence (counts/indexes only, never
+        # matched text); external outputs never carry these keys
+        # because the frozen schema rejects the flag itself.
+        payload["_matched_target_indexes"] = result[
+            "matched_target_indexes"
+        ]
+        payload["_ocr_pages"] = result["ocr_pages"]
+        payload["_ocr_whole_burn_pages"] = result[
+            "ocr_whole_burn_pages"
+        ]
     ctx.progress(3, 3, "done")
     return {"data": payload, "produced_files": [produced]}
