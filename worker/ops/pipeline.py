@@ -344,11 +344,15 @@ def _verify_resume_parent(
             parent_inputs.append(entry.get("artifact_id"))
         elif isinstance(entry, str):
             parent_inputs.append(entry)
+    # Ordered unique inputs: the Go job manifest cannot repeat an
+    # (artifact, role) ref, so duplicate batch inputs collapse to
+    # first-seen order on both sides of the comparison.
+    unique_inputs = list(dict.fromkeys(input_ids))
     if (
         manifest.get("job_id") != resume_from_job
         or manifest.get("tool") != "document_pipeline"
         or manifest.get("recipe") != recipe
-        or parent_inputs != input_ids
+        or parent_inputs != unique_inputs
     ):
         _fail("validation_failed", generic,
               hint="resume requires the same recipe and the same "
