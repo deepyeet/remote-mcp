@@ -1,0 +1,577 @@
+{
+ "schema_version": 1,
+ "kind": "u20c_heldout_v3_supp_one_shot_summary",
+ "unit": "U2.0c",
+ "split": "heldout_v3_supp",
+ "synthetic_only": true,
+ "private_data_used": false,
+ "thresholds_frozen_on": "tune",
+ "preregistration_sha256": "d8f63c88ea324dd40d0e7260e5f5bf38959bd25c1c48463965e9b39d2c1ee9d4",
+ "manifest_sha256": "79be6400e99edf041ca7df316037bdc536cd3645cce23f5143012f6d1bf8198e",
+ "base_commit": "8a1912b",
+ "pillow_commit": "c1da874",
+ "preregistration_commit": "9b84fcb",
+ "container_image_digest": "sha256:76ce9e869de17f63aca81f63757424b3031307e29f77a388089c4b489b9244d3",
+ "container_image_tag": "remote-mcp-doc-worker:u21b-73089fe",
+ "network": "none",
+ "report_sha256": "006079cb241d6e74f159f234cf8c681d86ba93f2e92f0be27a7f343f08b18b8e",
+ "run_log_sha256": "6215f5808e2849d6a37983aabf5a4202e9c42035c88bd4d06b36465c27d73927",
+ "verapdf_file_sha256": "7c981e790e6803c10b24a472843d99e00a22c77b834bafc83d6983e20f1dcecd",
+ "verapdf_version": "1.30.4",
+ "verapdf_flavour": "2b",
+ "wall_seconds": 669.6,
+ "rss": {
+  "self_mib": 401.3,
+  "children_mib": 451.0,
+  "peak_mib": 451.0
+ },
+ "gates": {
+  "docaligner_promotion": {
+   "verdict": "pass",
+   "checks": {
+    "receipt_flat": true,
+    "receipt_curled": true,
+    "receipt_pale": true,
+    "receipt_tall": true,
+    "receipt_red_stamp": true,
+    "receipt_dense_smallprint": true,
+    "zero_clipped": true,
+    "no_doc_100": true,
+    "pale_abstention": true
+   },
+   "model": "lcnet100",
+   "classes": {
+    "receipt_flat": {
+     "n": 50,
+     "passed": 50,
+     "rate": 1.0,
+     "wilson95": [
+      0.9287,
+      1.0
+     ],
+     "decisions": {
+      "accepted": 50,
+      "review": 0,
+      "no_document": 0
+     },
+     "clipped": 0,
+     "abstained": 0,
+     "silent_false_accept": 0,
+     "docaligner_valid": 50,
+     "quad_iou": {
+      "n": 50,
+      "min": 0.9738,
+      "p05": 0.9755,
+      "median": 0.9828,
+      "p95": 0.9911,
+      "max": 0.9916,
+      "mean": 0.9826
+     },
+     "docaligner_quad_iou": {
+      "n": 50,
+      "min": 0.9758,
+      "p05": 0.9815,
+      "median": 0.9884,
+      "p95": 0.9936,
+      "max": 0.9945,
+      "mean": 0.9884
+     },
+     "min_peak": {
+      "n": 50,
+      "min": 0.9014,
+      "p05": 0.9037,
+      "median": 0.9214,
+      "p95": 0.9441,
+      "max": 0.9472,
+      "mean": 0.9237
+     },
+     "mean_peak": {
+      "n": 50,
+      "min": 0.9197,
+      "p05": 0.9204,
+      "median": 0.9354,
+      "p95": 0.9509,
+      "max": 0.9567,
+      "mean": 0.9358
+     }
+    },
+    "receipt_curled": {
+     "n": 50,
+     "passed": 50,
+     "rate": 1.0,
+     "wilson95": [
+      0.9287,
+      1.0
+     ],
+     "decisions": {
+      "accepted": 50,
+      "review": 0,
+      "no_document": 0
+     },
+     "clipped": 0,
+     "abstained": 0,
+     "silent_false_accept": 0,
+     "docaligner_valid": 50,
+     "quad_iou": {
+      "n": 50,
+      "min": 0.9737,
+      "p05": 0.9744,
+      "median": 0.9804,
+      "p95": 0.9842,
+      "max": 0.9857,
+      "mean": 0.9801
+     },
+     "docaligner_quad_iou": {
+      "n": 50,
+      "min": 0.9786,
+      "p05": 0.9794,
+      "median": 0.9881,
+      "p95": 0.9919,
+      "max": 0.9934,
+      "mean": 0.987
+     },
+     "min_peak": {
+      "n": 50,
+      "min": 0.8715,
+      "p05": 0.8838,
+      "median": 0.9109,
+      "p95": 0.9244,
+      "max": 0.9298,
+      "mean": 0.9088
+     },
+     "mean_peak": {
+      "n": 50,
+      "min": 0.9102,
+      "p05": 0.9104,
+      "median": 0.9238,
+      "p95": 0.9368,
+      "max": 0.9403,
+      "mean": 0.9242
+     }
+    },
+    "receipt_pale": {
+     "n": 50,
+     "passed": 50,
+     "rate": 1.0,
+     "wilson95": [
+      0.9287,
+      1.0
+     ],
+     "decisions": {
+      "accepted": 48,
+      "review": 2,
+      "no_document": 0
+     },
+     "clipped": 0,
+     "abstained": 0,
+     "silent_false_accept": 0,
+     "docaligner_valid": 50,
+     "quad_iou": {
+      "n": 50,
+      "min": 0.9751,
+      "p05": 0.9771,
+      "median": 0.9827,
+      "p95": 0.9893,
+      "max": 0.9917,
+      "mean": 0.9828
+     },
+     "docaligner_quad_iou": {
+      "n": 50,
+      "min": 0.9798,
+      "p05": 0.9823,
+      "median": 0.9884,
+      "p95": 0.9936,
+      "max": 0.9936,
+      "mean": 0.9882
+     },
+     "min_peak": {
+      "n": 50,
+      "min": 0.8761,
+      "p05": 0.8996,
+      "median": 0.9288,
+      "p95": 0.9409,
+      "max": 0.9435,
+      "mean": 0.9249
+     },
+     "mean_peak": {
+      "n": 50,
+      "min": 0.9025,
+      "p05": 0.9122,
+      "median": 0.9375,
+      "p95": 0.9502,
+      "max": 0.951,
+      "mean": 0.9354
+     }
+    },
+    "receipt_tall": {
+     "n": 50,
+     "passed": 46,
+     "rate": 0.92,
+     "wilson95": [
+      0.8116,
+      0.9685
+     ],
+     "decisions": {
+      "accepted": 46,
+      "review": 4,
+      "no_document": 0
+     },
+     "clipped": 0,
+     "abstained": 0,
+     "silent_false_accept": 0,
+     "docaligner_valid": 50,
+     "quad_iou": {
+      "n": 50,
+      "min": 0.981,
+      "p05": 0.9814,
+      "median": 0.9873,
+      "p95": 0.9933,
+      "max": 0.9975,
+      "mean": 0.9877
+     },
+     "docaligner_quad_iou": {
+      "n": 50,
+      "min": 0.7055,
+      "p05": 0.8285,
+      "median": 0.9771,
+      "p95": 0.9886,
+      "max": 0.9918,
+      "mean": 0.9637
+     },
+     "min_peak": {
+      "n": 50,
+      "min": 0.6461,
+      "p05": 0.819,
+      "median": 0.8985,
+      "p95": 0.9204,
+      "max": 0.9273,
+      "mean": 0.8834
+     },
+     "mean_peak": {
+      "n": 50,
+      "min": 0.8207,
+      "p05": 0.8939,
+      "median": 0.9215,
+      "p95": 0.9344,
+      "max": 0.9388,
+      "mean": 0.9166
+     }
+    },
+    "receipt_red_stamp": {
+     "n": 50,
+     "passed": 50,
+     "rate": 1.0,
+     "wilson95": [
+      0.9287,
+      1.0
+     ],
+     "decisions": {
+      "accepted": 50,
+      "review": 0,
+      "no_document": 0
+     },
+     "clipped": 0,
+     "abstained": 0,
+     "silent_false_accept": 0,
+     "docaligner_valid": 50,
+     "quad_iou": {
+      "n": 50,
+      "min": 0.9763,
+      "p05": 0.9776,
+      "median": 0.983,
+      "p95": 0.9878,
+      "max": 0.9891,
+      "mean": 0.9829
+     },
+     "docaligner_quad_iou": {
+      "n": 50,
+      "min": 0.9748,
+      "p05": 0.9776,
+      "median": 0.9868,
+      "p95": 0.9928,
+      "max": 0.9945,
+      "mean": 0.9868
+     },
+     "min_peak": {
+      "n": 50,
+      "min": 0.9027,
+      "p05": 0.9079,
+      "median": 0.9274,
+      "p95": 0.944,
+      "max": 0.9547,
+      "mean": 0.9271
+     },
+     "mean_peak": {
+      "n": 50,
+      "min": 0.9251,
+      "p05": 0.9275,
+      "median": 0.9373,
+      "p95": 0.9513,
+      "max": 0.9566,
+      "mean": 0.9386
+     }
+    },
+    "receipt_dense_smallprint": {
+     "n": 50,
+     "passed": 50,
+     "rate": 1.0,
+     "wilson95": [
+      0.9287,
+      1.0
+     ],
+     "decisions": {
+      "accepted": 50,
+      "review": 0,
+      "no_document": 0
+     },
+     "clipped": 0,
+     "abstained": 0,
+     "silent_false_accept": 0,
+     "docaligner_valid": 50,
+     "quad_iou": {
+      "n": 50,
+      "min": 0.9826,
+      "p05": 0.9841,
+      "median": 0.9882,
+      "p95": 0.9929,
+      "max": 0.9943,
+      "mean": 0.9885
+     },
+     "docaligner_quad_iou": {
+      "n": 50,
+      "min": 0.9717,
+      "p05": 0.9765,
+      "median": 0.9849,
+      "p95": 0.9924,
+      "max": 0.9975,
+      "mean": 0.9848
+     },
+     "min_peak": {
+      "n": 50,
+      "min": 0.823,
+      "p05": 0.8776,
+      "median": 0.9203,
+      "p95": 0.935,
+      "max": 0.9371,
+      "mean": 0.9154
+     },
+     "mean_peak": {
+      "n": 50,
+      "min": 0.8992,
+      "p05": 0.9082,
+      "median": 0.9327,
+      "p95": 0.9436,
+      "max": 0.9466,
+      "mean": 0.9295
+     }
+    },
+    "no_doc_negative": {
+     "n": 100,
+     "passed": 100,
+     "rate": 1.0,
+     "wilson95": [
+      0.963,
+      1.0
+     ],
+     "decisions": {
+      "accepted": 0,
+      "review": 44,
+      "no_document": 56
+     },
+     "clipped": 0,
+     "abstained": 56,
+     "silent_false_accept": 0,
+     "docaligner_valid": 44,
+     "quad_iou": {
+      "n": 0
+     },
+     "docaligner_quad_iou": {
+      "n": 0
+     },
+     "min_peak": {
+      "n": 100,
+      "min": 0.0003,
+      "p05": 0.0004,
+      "median": 0.0032,
+      "p95": 0.9142,
+      "max": 0.9269,
+      "mean": 0.353
+     },
+     "mean_peak": {
+      "n": 100,
+      "min": 0.001,
+      "p05": 0.0013,
+      "median": 0.1129,
+      "p95": 0.9247,
+      "max": 0.9433,
+      "mean": 0.4064
+     }
+    }
+   }
+  },
+  "ocrmypdf_pdfa": {
+   "verdict": "fail",
+   "checks": {
+    "verapdf_pass_rate": false,
+    "zero_false_pass": true,
+    "extract_back_per_lang": false,
+    "zero_wrong_confident": true,
+    "peak_rss": true
+   },
+   "verapdf_pass_rate": 0.0,
+   "false_pass": 0,
+   "extract_back": {
+    "ja": {
+     "n": 50,
+     "passed": 0,
+     "rate": 0.0,
+     "wilson95": [
+      0.0,
+      0.0713
+     ]
+    },
+    "zh": {
+     "n": 50,
+     "passed": 0,
+     "rate": 0.0,
+     "wilson95": [
+      0.0,
+      0.0713
+     ]
+    },
+    "en": {
+     "n": 50,
+     "passed": 0,
+     "rate": 0.0,
+     "wilson95": [
+      0.0,
+      0.0713
+     ]
+    }
+   },
+   "wrong_confident": 0,
+   "pikepdf_verdicts": {
+    "pass": 0,
+    "fail": 150,
+    "not_checked": 0
+   },
+   "peak_rss_mib": 451.0
+  },
+  "tesseract_fallback": {
+   "verdict": "pass",
+   "checks": {
+    "zero_crashes": true,
+    "zero_wrong_confident_overrides": true,
+    "mean_latency": true,
+    "max_latency": true
+   },
+   "crashes": 0,
+   "latency_sec": {
+    "n": 150,
+    "min": 0.108,
+    "p05": 0.115,
+    "median": 0.1495,
+    "p95": 0.191,
+    "max": 0.208,
+    "mean": 0.1505
+   },
+   "total_date_by_class": {
+    "ocr_ja": {
+     "n": 50,
+     "passed": 47,
+     "rate": 0.94,
+     "wilson95": [
+      0.8378,
+      0.9794
+     ]
+    },
+    "ocr_zh": {
+     "n": 50,
+     "passed": 50,
+     "rate": 1.0,
+     "wilson95": [
+      0.9287,
+      1.0
+     ]
+    },
+    "ocr_en": {
+     "n": 50,
+     "passed": 50,
+     "rate": 1.0,
+     "wilson95": [
+      0.9287,
+      1.0
+     ]
+    }
+   }
+  },
+  "en_kv": {
+   "verdict": "fail",
+   "verdict_detail": "invalid merchant subcheck: corrected merchant 66/100 is below the 0.85 gate and 24/50 ocr_en ground-truth merchants are CJK rendered in a Latin font (impossible by construction), so the gate is not claimed. The as-scored harness verdict/checks/metrics are preserved below labeled as_scored; they are not the verdict of record.",
+   "verdict_as_scored": "pass",
+   "checks": {
+    "total_date": true,
+    "zero_wrong_confident": true,
+    "arithmetic_ok": true,
+    "merchant": false
+   },
+   "checks_as_scored": {
+    "total_date": true,
+    "zero_wrong_confident": true,
+    "arithmetic_ok": true,
+    "merchant": true
+   },
+   "metrics": {
+    "n": 100,
+    "total_date": {
+     "n": 100,
+     "passed": 100,
+     "rate": 1.0,
+     "wilson95": [
+      0.963,
+      1.0
+     ]
+    },
+    "wrong_confident": 0,
+    "arithmetic_ok": {
+     "n": 100,
+     "passed": 85,
+     "rate": 0.85,
+     "wilson95": [
+      0.7672,
+      0.9069
+     ]
+    },
+    "merchant": {
+     "n": 100,
+     "passed": 66,
+     "rate": 0.66,
+     "wilson95": [
+      0.5628,
+      0.7454
+     ],
+     "basis": "corrected: unicode-aware recompute from stored rows against regenerated ground truth (engines not rerun, split not rescored)"
+    },
+    "merchant_as_scored": {
+     "n": 100,
+     "passed": 90,
+     "rate": 0.9,
+     "wilson95": [
+      0.8256,
+      0.9448
+     ],
+     "basis": "as scored by the harness, whose normalization stripped non-ASCII so a missing merchant matched a CJK ground-truth merchant (both empty); preserved for provenance, not claimed"
+    }
+   }
+  },
+  "promotion": "none (E6 adjudication)"
+ },
+ "post_hoc_corrections": {
+  "en_kv_merchant": "harness normalization stripped CJK, inflating merchant to 90/100; unicode-aware recompute from stored rows = 66/100, of which 24 ocr_en fixtures carry CJK ground-truth merchants rendered in a Latin font (impossible). Merchant subcheck is therefore not a valid pass; en_kv verdict above is corrected to fail/invalid with as-scored values preserved labeled. See docs/u20c-supp-report.md.",
+  "ocrmypdf_pdfa_mechanism": "op card-digit derivative detector fires on clean OCRmyPDF PDF/A output (verified on tune), forcing masked rebuild that drops PDF/A metadata and truncates regraft; direct OCRmyPDF on tune image passes veraPDF 2b. Root cause bisected post-score on tune/synthetic only: values-projection join of page Contents Length 77 + MediaBox [0 0 134.4 172.8] (560x720@300dpi) = 770013441728, a 12-digit Luhn-valid run; plus uniform 3-digit font Widths runs and tofu-merchant letter-run tails. Detector fix on doc-u20c; fresh supplementary split required, heldout_v3_supp not rescored.",
+  "pdfa_claim_field": "harness read result data.pdfa_claim (absent) and recorded null per fixture; the op value is data.confidence_summary.components.pdfa_claim = claim_unverified. Harness field path fixed post-score; no rescoring."
+ },
+ "promotion": "none (E6 adjudication)",
+ "spent": true,
+ "rescore": "never; heldout_v3_supp is spent, heldout_v2 and U0.4 test were not rescored"
+}

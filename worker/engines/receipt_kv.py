@@ -379,13 +379,37 @@ _MASK_TAIL_RUN2 = (
     r"|" + _MASK_TAIL_SINGLE
     + r"(?:[ \t]*[*＊●•∙xXoOＸｘＯｏ])+[ \t]*)"
 )
+# A run containing a mask GLYPH (*, ●, #, ...) is unambiguous
+# partial-mask typography and may precede a 2-4 digit tail. A
+# pure-LETTER run (xx, oo, xo) is ambiguous with OCR tofu/words
+# -- U2.0c tune: a CJK merchant rendered in a Latin font OCRs as
+# "Oo000", which the 2-4 digit letter-run tail masked, forcing
+# the PDF/A derivative rebuild on a clean receipt. Pure-letter
+# runs therefore need an exactly-4 tail, like a single mask char
+# ("xx4242" still masks; "Oo000" survives). An >= 8-digit
+# candidate flanked by a letter run still masks above.
+_MASK_TAIL_RUN2_GLYPH = (
+    r"(?:[*＊●•∙#_·]{2,}"
+    # Glyph-first mixed run (*x, ●o): >= 2 mask chars total.
+    r"|[*＊●•∙](?:[ \t]*[*＊●•∙xXoOＸｘＯｏ])+[ \t]*"
+    # Letter-first mixed run (x*, xo*): a glyph must appear.
+    r"|(?<![A-Za-z])[xXoOＸｘＯｏ]"
+    + r"(?:[ \t]*[*＊●•∙xXoOＸｘＯｏ])*[ \t]*[*＊●•∙]"
+    + r"(?:[ \t]*[*＊●•∙xXoOＸｘＯｏ])*[ \t]*)"
+)
+_MASK_TAIL_RUN2_LETTER = (
+    r"(?:(?<![A-Za-z])[xXoOＸｘＯｏ]"
+    r"(?:[ \t]*[xXoOＸｘＯｏ])+[ \t]*)"
+)
 _MASK_TAIL_RUN = r"(?:" + _MASK_TAIL_RUN2 + r"|" + _MASK_TAIL_SINGLE + r")"
 _CARD_TAIL_RE = re.compile(
-    # A repeated/mixed run may precede a 2-4 digit tail; a single
-    # mask char needs exactly 4 (grouped 2+2 counts).
-    _MASK_TAIL_RUN2 + _PLACEHOLDER_GAP
+    # A repeated/mixed glyph run may precede a 2-4 digit tail; a
+    # single mask char or pure-letter run needs exactly 4
+    # (grouped 2+2 counts).
+    _MASK_TAIL_RUN2_GLYPH + _PLACEHOLDER_GAP
     + r"(?:\d{2,4}|\d{2}[^0-9A-Za-z]\d{2})(?!\d)"
-    + r"|" + _MASK_TAIL_SINGLE + _PLACEHOLDER_GAP
+    + r"|(?:" + _MASK_TAIL_RUN2_LETTER + r"|" + _MASK_TAIL_SINGLE
+    + r")" + _PLACEHOLDER_GAP
     + r"(?:\d{4}|\d{2}[^0-9A-Za-z]\d{2})(?!\d)"
     # Trailing placeholder: "4242 ****" echoes a card group.
     + r"|\d{4}" + _PLACEHOLDER_GAP + _MASK_TAIL_RUN

@@ -9,7 +9,7 @@ requires-python = ">=3.12,<3.14"
 # tiny/medium are fetched only by explicit pinned URL+SHA (see
 # benchmarks/prototypes/ocr_kv.py MODEL_PINS) into a transient cache.
 dependencies = [
-    "Pillow==12.3.0",
+    "Pillow==13.0.0",
     "pytest==9.2.0",
     "numpy==2.5.5",
     "opencv-python-headless==5.1.0.95",

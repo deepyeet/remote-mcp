@@ -2421,3 +2421,187 @@ def test_decoder_round6_pieceinfo_over_1mib_trailing_rebuilt(
         )
         assert ocr_op._output_has_card_digits(rebuilt) is False
         assert b"4242" not in rebuilt
+
+
+# -- U2.0c card-detector false-fire regressions -----------------------
+# Clean OCRmyPDF PDF/A output was rebuilt (dropping PDF/A metadata,
+# veraPDF 0/150 on heldout_v3_supp) because bare-number runs joined
+# across unrelated containers looked like PANs. Bisected on
+# tune/synthetic only; each mechanism below is pinned, and PAN
+# forms that must still detect/rebuild are pinned beside them.
+
+
+def test_u20c_geometry_and_widths_runs_not_card():
+    run = ocr_op._run_has_card
+    # Contents Length 77 + MediaBox [0 0 134.4 172.8]
+    # (560x720@300dpi) = "770013441728", 12-digit Luhn-valid.
+    assert not run([("number", "77"), ("number", "0"),
+                    ("number", "0"), ("real", "1344"),
+                    ("real", "1728")])
+    # Embedded-font Widths: uniform 3-digit glyph widths, one
+    # Luhn-valid join included.
+    assert not run([("number", w) for w in
+                    ("519", "586", "741", "566")])
+    assert not run([("number", w) for w in
+                    ("322", "572", "728", "622")])
+    # FontBBox with negative metrics: sign is not stripped into a
+    # uniform 4-digit run.
+    assert ocr_op._number_token(-1002) == ("break", "")
+    assert not ocr_op._joined_tokens_has_card(
+        [ocr_op._number_token(v)
+         for v in (-1002, -1048, 2928, 1808)])
+
+
+def test_u20c_bare_number_pan_still_detected():
+    run = ocr_op._run_has_card
+    assert run([("number", "4242")] * 4)
+    assert run([("real", "4242")] * 4)  # [42.42] * 4
+    assert run([("number", "4242424242424242")])
+    # Mixed-length integer groups, Luhn-valid (424242 424242 4242).
+    assert run([("number", "424242"), ("number", "424242"),
+                ("number", "4242")])
+
+
+def test_u20c_clean_pdfa_shaped_pdf_not_flagged_pan_flagged():
+    from decimal import Decimal
+
+    from pikepdf import Dictionary
+
+    def clean(pdf, page):
+        # PDF/A-shaped structure: fractional MediaBox, CJK
+        # FontBBox with negative metrics, glyph Widths.
+        page.MediaBox = [0, 0, Decimal("134.4"), Decimal("172.8")]
+        pdf.Root.PieceInfo = Dictionary(App=Dictionary(
+            FontBBox=[-1002, -1048, 2928, 1808],
+            Widths=[519, 586, 741, 566, 322, 572, 728, 622],
+            Private="TOTAL 8.37",
+        ))
+
+    assert ocr_op._output_has_card_digits(
+        _pdf_with_mutation(clean)) is False
+
+    def pan(pdf, page):
+        pdf.Root.PieceInfo = Dictionary(App=Dictionary(
+            Private=[4242, 4242, 4242, 4242]))
+
+    data = _pdf_with_mutation(pan)
+    assert ocr_op._output_has_card_digits(data) is True
+    rebuilt = ocr_op._rebuild_masked_pdf(
+        data, [{"text": "TOTAL 8.37", "score": 0.99, "page": 1}])
+    assert ocr_op._output_has_card_digits(rebuilt) is False
+    assert b"4242" not in rebuilt
+
+
+def test_u20c_tofu_merchant_tail_not_masked():
+    # CJK merchant in a Latin font OCRs as tofu ("Oo000"): a
+    # pure-letter placeholder run needs an exactly-4 tail, and
+    # glyph runs keep the 2-4 digit tail.
+    assert receipt_kv.mask_card_digits("Oo000") == "Oo000"
+    assert receipt_kv.mask_card_digits("xx123") == "xx123"
+    assert receipt_kv.mask_card_digits("xx4242") == "****"
+    assert receipt_kv.mask_card_digits("**** 123") == "****"
+    assert receipt_kv.mask_card_digits("*x123") == "****"
+    assert receipt_kv.mask_card_digits("Oo 4242 4242") == "****"
+
+
+def _receipt_560x720(pan: bool) -> bytes:
+    from PIL import Image, ImageDraw
+
+    font = _font(EN_FONTS, size=28)
+    if font is None:
+        pytest.skip("no suitable synthetic-fixture font")
+    img = Image.new("RGB", (560, 720), "white")
+    draw = ImageDraw.Draw(img)
+    lines = ["SUPP LANTERN CO", "2026-01-05", "Tea 3.50",
+             "Cake 4.25", "Subtotal 7.75", "Tax 0.62",
+             "TOTAL 8.37"]
+    if pan:
+        lines.append("4242 4242 4242 4242")
+    for i, text in enumerate(lines):
+        draw.text((40, 40 + i * 70), text, fill="black", font=font)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", dpi=(300, 300))
+    return buf.getvalue()
+
+
+def test_u20c_op_clean_pdfa_not_rebuilt_pan_rebuilt(tmp_path):
+    # The exact gate geometry (560x720@300dpi): clean output must
+    # keep its OCRmyPDF PDF/A structure (advisory verdict pass,
+    # XMP pdfaid claim preserved, no masked rebuild); a PAN
+    # receipt must still be detected and rebuilt/masked with no
+    # card digits in the derivative text layer.
+    models = _require_integration()
+    for engine in ("auto", "tesseract"):
+        if engine == "tesseract" and not ocr_tesseract.available():
+            continue
+        ctx = _make_ctx(
+            tmp_path / f"clean-{engine}", _receipt_560x720(False),
+            {"languages": ["en"], "engine": engine,
+             "mode": "skip_text", "output_type": "pdfa-2b",
+             "sidecars": ["json"], "extract_kv": "receipt"},
+            models_dir=models,
+        )
+        out = ocr_op.run(ctx)["data"]
+        comp = out["confidence_summary"]["components"]
+        pdf_bytes = (ctx.staging_dir / "output.pdf").read_bytes()
+        assert comp["card_text_layer_masked"] is False, engine
+        assert out["pdfa_verdict"] == "pass", engine
+        assert comp["pdfa_claim"] == "claim_unverified"
+        assert b"<pdfaid:part>2</pdfaid:part>" in pdf_bytes
+        assert out["extracted_fields"]["total"] == 8.37
+        assert out["extracted_fields"]["date"] == "2026-01-05"
+        assert any("8.37" in ln["text"] for ln in
+                   ocr_op._born_digital_lines(pdf_bytes))
+
+        ctx = _make_ctx(
+            tmp_path / f"pan-{engine}", _receipt_560x720(True),
+            {"languages": ["en"], "engine": engine,
+             "mode": "skip_text", "output_type": "pdfa-2b",
+             "sidecars": ["json"], "extract_kv": "receipt"},
+            models_dir=models,
+        )
+        out = ocr_op.run(ctx)["data"]
+        comp = out["confidence_summary"]["components"]
+        pdf_bytes = (ctx.staging_dir / "output.pdf").read_bytes()
+        lines = ocr_op._born_digital_lines(pdf_bytes)
+        # RapidOCR plugin pre-masks the graft; tesseract graft is
+        # detected and rebuilt. Either way no PAN ships.
+        assert comp["card_text_layer_masked"] is True or any(
+            "****" in ln["text"] for ln in lines), engine
+        assert not any("4242" in ln["text"] for ln in lines)
+        assert ocr_op._output_has_card_digits(pdf_bytes) is False
+
+
+def test_u20c_long_metric_array_and_encoding_cmap_not_card():
+    # CJK font /W array: ~100 CID/width values contain a
+    # Luhn-valid canonical window by chance; long stretches are
+    # metric arrays, not bare-number PAN evidence. A short
+    # stretch with the same window still detects.
+    widths = [("number", str(v)) for v in (
+        [1, 1, 224, 14, 14, 347, 17, 23, 555, 25, 26, 555]
+        + [1461, 1461, 1000, 1463, 1463, 1000, 1465, 1465, 1000]
+        + [32, 32, 0, 43, 43, 535, 49, 49, 633, 58, 58, 531])]
+    assert not ocr_op._canonical_number_subrun(widths)
+    assert ocr_op._canonical_number_subrun(
+        [("number", "4242")] * 4)
+
+    # /Encoding CMap (begincidchar table) referenced from a font
+    # is a glyph-mapping table, not text; the same table in an
+    # unreferenced/embedded stream is still scanned.
+    def encoding_cmap(pdf, page):
+        from pikepdf import Dictionary, Name
+
+        cmap = pdf.make_stream(
+            b"/CIDInit /ProcSet findresource begin\nbegincmap\n"
+            b"3 begincidchar\n<0000> 32\n<0001> 20220\n"
+            b"<0002> 9792\nendcidchar\nendcmap\n"
+        )
+        font = pdf.make_indirect(Dictionary(
+            Type=Name("/Font"), Subtype=Name("/Type0"),
+            BaseFont=Name("/X"), Encoding=cmap,
+        ))
+        page.Resources = Dictionary(Font=Dictionary(F1=font))
+        page.Contents = pdf.make_stream(b"BT (TOTAL 11.00) Tj ET")
+
+    assert ocr_op._output_has_card_digits(
+        _pdf_with_mutation(encoding_cmap)) is False

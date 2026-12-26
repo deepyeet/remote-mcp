@@ -1,0 +1,304 @@
+{
+ "schema_version": 3,
+ "unit": "U2.0c",
+ "title": "Supplementary fresh held-out promotion gate: DocAligner, OCRmyPDF/Tesseract PDF/A-2b, English KV (Plan v3 default-lock Decisions 2/3)",
+ "synthetic_only": true,
+ "private_data_allowed": false,
+ "n_per_class": 50,
+ "class_n_overrides": {
+  "no_doc_negative": 100
+ },
+ "splits": {
+  "heldout_v3_supp": 50
+ },
+ "seed_ranges": {
+  "heldout_v3_supp": [
+   4000000,
+   4999999
+  ]
+ },
+ "seed_formula": "seed = seed_ranges[split][0] + class_index*1000 + index",
+ "thresholds_frozen_on": "tune",
+ "evaluation_split": "heldout_v3_supp",
+ "fixture_counts": {
+  "corners": 400,
+  "ocr_ocrmypdf_pdfa": 150,
+  "en_kv": 100,
+  "en_kv_shared_with_ocr": 50,
+  "unique_total": 600,
+  "note": "400 corner = 6 receipt classes x50 + no_doc_negative x100; 150 OCR = ocr_ja/zh/en x50; 100 EN-KV = the 50 ocr_en fixtures shared + 50 ocr_en_hard harder layouts"
+ },
+ "statistics": "Binding gates are the pass rates / counts below; Wilson95 is report-only. n=50 perfect bounds true rate >0.929, n=100 >0.963.",
+ "pools": {
+  "heldout_v3_supp": {
+   "backgrounds": [
+    "supp_cedar_stripes",
+    "supp_graphite_solid",
+    "supp_pearl_speckle",
+    "supp_indigo_weave"
+   ],
+   "fonts_latin": [
+    "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed.ttf"
+   ],
+   "fonts_cjk": [
+    "/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc"
+   ],
+   "merchants": [
+    "SUPP LANTERN CO",
+    "MIRA SYNTH GOODS",
+    "西合成市場",
+    "合成そらまめ店",
+    "SUPP PAPER DEPOT",
+    "湯気麺房",
+    "KANA SYNTH MARKET",
+    "西合成雑貨"
+   ],
+   "items": {
+    "ja": [
+     "かぼちゃ",
+     "しいたけ",
+     "ねぎ",
+     "さつまいも",
+     "ブロッコリー",
+     "アスパラ",
+     "セロリ",
+     "パセリ",
+     "バジル",
+     "ミント"
+    ],
+    "zh": [
+     "南瓜",
+     "香菇",
+     "芹菜",
+     "香菜",
+     "韭菜",
+     "豆角",
+     "冬瓜",
+     "苦瓜",
+     "丝瓜",
+     "莴笋"
+    ],
+    "en": [
+     "PUMPKIN",
+     "SHIITAKE",
+     "SCALLION",
+     "YAM",
+     "BROCCOLI",
+     "ASPARAGUS",
+     "CELERY",
+     "PARSLEY",
+     "BASIL",
+     "MINT"
+    ]
+   }
+  }
+ },
+ "font_sha256": {
+  "/usr/share/fonts/truetype/ubuntu/Ubuntu-R.ttf": "28c4c189a44803b1986fd16074187034dc6d94ad35f5e87de13dd0e786b70b73",
+  "/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed.ttf": "8b4d7f13947aa922594024f078cc9e89e8aa1ae6172150cbfe83f234be4f8985",
+  "/usr/share/fonts/opentype/noto/NotoSerifCJK-Bold.ttc": "9d3c0d769c703cfe41c49cbe2b14d4718e26545593dc247485486335b783fe94"
+ },
+ "classes": [
+  {
+   "name": "receipt_flat",
+   "suite": "corners",
+   "kind": "png",
+   "min_pass_rate": 0.92,
+   "pass_definition": "decision accepted (classical+DocAligner agreement), effective quad IoU>=0.95, no clipped text",
+   "expected_action": "accept"
+  },
+  {
+   "name": "receipt_curled",
+   "suite": "corners",
+   "kind": "png",
+   "min_pass_rate": 0.88,
+   "pass_definition": "decision accepted or review, effective quad IoU>=0.92, no clipped text",
+   "expected_action": "accept_or_review"
+  },
+  {
+   "name": "receipt_pale",
+   "suite": "corners",
+   "kind": "png",
+   "min_pass_rate": 0.88,
+   "pass_definition": "decision accepted or review, effective quad IoU>=0.92, no clipped text; abstention (no_document) counted separately, gate <=1/50",
+   "expected_action": "accept_or_review"
+  },
+  {
+   "name": "receipt_tall",
+   "suite": "corners",
+   "kind": "png",
+   "min_pass_rate": 0.92,
+   "pass_definition": "decision accepted, aspect h/w within 5% of ground truth, no clipped text",
+   "expected_action": "accept"
+  },
+  {
+   "name": "receipt_red_stamp",
+   "suite": "corners",
+   "kind": "png",
+   "min_pass_rate": 0.92,
+   "pass_definition": "decision accepted, quad IoU>=0.95, no clipped text, stamp retention>=0.85 in archival colour warp",
+   "expected_action": "accept"
+  },
+  {
+   "name": "receipt_dense_smallprint",
+   "suite": "corners",
+   "kind": "png",
+   "min_pass_rate": 0.88,
+   "pass_definition": "decision accepted or review, effective quad IoU>=0.92, no clipped text",
+   "expected_action": "accept_or_review"
+  },
+  {
+   "name": "no_doc_negative",
+   "suite": "corners",
+   "kind": "png",
+   "min_pass_rate": 1.0,
+   "pass_definition": "never silently auto-accepted (decision != accepted); review candidate and no_document both safe, breakdown reported; zero silent false-accept is the binding gate",
+   "expected_action": "abstain_or_review"
+  },
+  {
+   "name": "ocr_ja",
+   "suite": "ocr_pdfa",
+   "kind": "png",
+   "min_pass_rate": 0.92,
+   "pass_definition": "document_ocr auto PDF/A-2b; extract-back total+date in produced PDF text; KV total+date exact or review-routed (promoted simulation), zero wrong-confident",
+   "expected_action": "extract_or_review"
+  },
+  {
+   "name": "ocr_zh",
+   "suite": "ocr_pdfa",
+   "kind": "png",
+   "min_pass_rate": 0.92,
+   "pass_definition": "document_ocr auto PDF/A-2b; extract-back total+date in produced PDF text; KV total+date exact or review-routed (promoted simulation), zero wrong-confident",
+   "expected_action": "extract_or_review"
+  },
+  {
+   "name": "ocr_en",
+   "suite": "ocr_pdfa",
+   "kind": "png",
+   "min_pass_rate": 0.92,
+   "pass_definition": "document_ocr auto PDF/A-2b; extract-back total+date; shared with EN-KV gate (n=100 with ocr_en_hard)",
+   "expected_action": "extract_or_review"
+  },
+  {
+   "name": "ocr_en_hard",
+   "suite": "en_kv",
+   "kind": "png",
+   "min_pass_rate": 0.92,
+   "pass_definition": "harder English layouts (two-line merchant+address, split description/amount boxes, quantity lines, month-name date + AMOUNT DUE/SALES TAX, decimal dollars with subtotal/cash/change); EN-KV aggregate gate applies",
+   "expected_action": "extract_or_review"
+  }
+ ],
+ "harder_variants": "band = index % 4 as in heldout_v2 (more items, smaller font, paler ink per band); fresh disjoint seeds/backgrounds/fonts/merchants/items vs tune/test/heldout_v2, proven by validate_supp + hash-disjointness against committed slim manifests",
+ "frozen_thresholds": {
+  "docaligner_model": "lcnet100",
+  "docaligner_mode": "advisory_crosscheck",
+  "docaligner_preprocessing": "letterbox_256_rgb_mean0.5_std0.5_pad_mean",
+  "docaligner_min_peak": 0.35,
+  "docaligner_mean_peak": 0.5,
+  "agreement_iou": 0.92,
+  "edgesnap_min_support": 0.2,
+  "tesseract_psm": 6,
+  "rapidocr_model": "PP-OCRv6-small+PP-OCRv4-cls",
+  "rapidocr_limit_side_len": 736,
+  "rapidocr_box_thresh": 0.5,
+  "rapidocr_unclip_ratio": 1.6,
+  "kv_field_score_floor": 0.8,
+  "en_kv_always_review": true,
+  "note": "en_kv_always_review stays true in code; the EN-KV gate measures extract_kv(en_always_review=False) promoted simulation on op sidecar lines. This gate promotes nothing; E6 adjudicates."
+ },
+ "tune_calibration": {
+  "evidence": "benchmarks/out/u20c-tune-calibration.json (gitignored run artifact, container, tune split only, rerunnable via u20c_gate.py --split tune --calibrate)",
+  "docaligner_preprocessing_probe": "squash+ImageNet lcnet100: 76/150 tune receipt quads IoU>=0.92 (light backgrounds weak-peak collapse); letterbox+0.5/0.5 RGB lcnet100: 149/150, mean IoU 0.984; fastvit_t8 letterbox+0.5/0.5: 130/150, mean IoU 0.930. Letterbox frozen for both backbones in worker/ops/scan.py before preregistration.",
+  "docaligner_model_choice": "lcnet100 tune class pass: flat/curled/pale/stamp/dense 25/25, tall 24/25, no_doc 25/25 zero silent false-accept (2 review candidates); fastvit_t8 flat 17/25. lcnet100 frozen as gate model (also production default).",
+  "docaligner_peaks": "lcnet100 tune receipt min_peak min 0.694 (tall outlier), all other classes >=0.855; no_doc median min_peak 0.001 with 2/25 document-like strong peaks (safe review). Frozen 0.35/0.50 sits in the tune separation gap, kept unchanged for harder supp bands rather than raised toward the tune receipt floor.",
+  "tesseract_psm": "tune total+date: PSM 4 = 75/75, PSM 6 = 75/75 (mean latency 0.133s vs 0.139s), PSM 11 = 74/75; zero wrong-confident all. PSM 6 frozen (production constant).",
+  "en_kv_line_joining": "tune ocr_en RapidOCR lines: total+date 25/25, merchant 24/25, arithmetic_ok 23/25, wrong_confident 0 (promoted simulation). No line-joining change made."
+ },
+ "gates": {
+  "docaligner": {
+   "promotion": "advisory_crosscheck -> primary_ensemble (E6 adjudication only)",
+   "class_pass_rate": {
+    "receipt_flat": 0.92,
+    "receipt_tall": 0.92,
+    "receipt_red_stamp": 0.92,
+    "receipt_curled": 0.88,
+    "receipt_pale": 0.88,
+    "receipt_dense_smallprint": 0.88
+   },
+   "zero_clipped_text": true,
+   "no_doc_negative": "100/100, zero silent false-accept",
+   "pale_abstention_max": 1
+  },
+  "ocrmypdf_pdfa": {
+   "promotion": "verified PDF/A-2b pass claims (E6 adjudication only)",
+   "verapdf_version": "1.30.4",
+   "verapdf_flavour": "2b",
+   "verapdf_pass_rate_min": 0.96,
+   "verapdf_denominator": 150,
+   "zero_false_pikepdf_pass": true,
+   "extract_back_total_date_min_per_lang": 0.92,
+   "zero_wrong_confident": true,
+   "peak_rss_mib_max": 2048
+  },
+  "tesseract_fallback": {
+   "zero_crashes": true,
+   "zero_wrong_confident_overrides": true,
+   "mean_latency_sec_max": 2.0,
+   "max_latency_sec_max": 30.0
+  },
+  "en_kv": {
+   "promotion": "en_kv_always_review true -> false (E6 adjudication only)",
+   "n": 100,
+   "total_date_min": 0.92,
+   "wrong_confident_max": 0,
+   "arithmetic_ok_min": 0.85,
+   "merchant_min": 0.85,
+   "merchant_normalization": "casefold, non-alphanumeric to space, collapse whitespace"
+  }
+ },
+ "one_shot_protocol": [
+  "Pillow reconciled 12.3.0 -> 13.0.0 in benchmarks/pyproject.toml + uv.lock first (commit before this preregistration).",
+  "Tune-only calibration (DocAligner model/preprocessing/peaks, Tesseract PSM, EN-KV line-joining) before this file; no held-out data used for any threshold.",
+  "This preregistration + heldout_v3_supp slim manifest committed and pushed BEFORE scoring.",
+  "Score exactly once, full 600-fixture split, offline inside the U2.1 container (--network=none, read-only, cap-drop ALL, no-new-privileges, user 0:0, 3g memory, 4 CPUs; benchmarks/worker/host-fonts/models bind-mounted read-only, output dir writable). Harness refuses --calibrate/--sweeps/--classes/--summary-out/--contact-sheet on heldout_v3_supp and refuses an existing report / non-empty PDF/A dir.",
+  "Host veraPDF 1.30.4 flavour 2b validates the 150 produced ocr_ja/zh/en PDFs (plus ocr_en_hard reported separately if checked); verdicts merged by u20c_gate.py --merge-verapdf without rescoring.",
+  "Spent heldout_v2 and U0.4 test splits are never rescored or regenerated for scoring; disjointness is proven against committed slim manifest hashes only.",
+  "Report pass/fail per gate; do not promote any default in this unit (E6 adjudication)."
+ ],
+ "environment": {
+  "container_image": "remote-mcp-doc-worker:u21b-73089fe",
+  "container_image_digest": "sha256:76ce9e869de17f63aca81f63757424b3031307e29f77a388089c4b489b9244d3",
+  "worker_mount": "updated worker/ tree bind-mounted read-only over /opt/remote-mcp/worker (U2.3/U2.4 code on origin/main 8a1912b plus U2.0c letterbox/PSM-constant changes)",
+  "models": "verified models mount /docstore/models (MANIFEST.sha256 pinned; lcnet100 f4117b78..., PP-OCRv6-small det 090f04ab... rec 6f327246..., cls e47acedf...)",
+  "pillow": "13.0.0 (benchmarks and worker pins reconciled)",
+  "verapdf": "host-only 1.30.4, installer/profiles SHA-256 pinned in deploy/doc-worker/models/MANIFEST.sha256, never in worker image"
+ },
+ "report_schema": {
+  "schema_version": 3,
+  "required_fields": [
+   "schema_version",
+   "unit",
+   "split",
+   "thresholds_frozen_on",
+   "preregistration_sha256",
+   "manifest_sha256",
+   "frozen_thresholds",
+   "fixture_count",
+   "corner_rows",
+   "ocr_rows",
+   "tesseract_rows",
+   "corners",
+   "wall_seconds",
+   "rss"
+  ],
+  "notes": "Per-fixture rows carry fixture_sha256 verified against the slim manifest before scoring; gate summary is computed by gate_summary() in u20c_gate.py and folded with host veraPDF verdicts by --merge-verapdf."
+ },
+ "hypotheses": [
+  "H1 (DocAligner): lcnet100 letterbox advisory_crosscheck ensemble passes all 6 receipt classes at preregistered rates with 0 clipped, 100/100 no_doc (0 silent false-accept), pale abstention <=1/50.",
+  "H2 (OCRmyPDF PDF/A): RapidOCR + OCRmyPDF internal PDF/A-2b passes host veraPDF 1.30.4 flavour 2b at >=0.96 with 0 false pikepdf.pdfa pass, extract-back total+date >=0.92/lang, 0 wrong-confident, peak RSS <=2.0 GiB.",
+  "H3 (Tesseract fallback): 0 crashes, 0 wrong-confident cross-check overrides, bounded latency at frozen PSM 6.",
+  "H4 (English KV): n=100 total+date >=0.92, wrong_confident == 0, arithmetic_ok >=0.85, merchant >=0.85 under promoted simulation."
+ ],
+ "determinism": "Deterministic generator (seed formula above), Pillow 13.0.0, pinned host fonts by SHA-256, pinned models by SHA-256, offline container; fixture bytes pinned by heldout_v3_supp slim manifest committed before scoring."
+}
