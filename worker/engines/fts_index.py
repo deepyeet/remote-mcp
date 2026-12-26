@@ -46,7 +46,10 @@ Schema v2 added ``content_hash`` and normalized FTS/folded text.
 A v1 database is migrated in place on the next open, including a
 read-only search open (folded text and FTS rebuilt normalized,
 content hashes backfilled from stored rows, generation bumped);
-if migration cannot run, the open fails closed.
+if migration cannot run, the open fails closed. Only v1 is
+migrated: an unknown or future schema version fails closed with
+``worker_unavailable`` on both read-write and read-only opens and
+is never relabelled or downgraded to v2.
 
 This module is storage only: document parsing, OCR, PII masking and
 cursor encoding live in ``worker/ops/corpus.py``.
@@ -278,18 +281,26 @@ class CorpusIndex:
         conn = self._conn
         assert conn is not None
         # Read the stored version before creating anything: a v1
-        # database must be migrated, not silently relabelled v2.
+        # database must be migrated, not silently relabelled v2,
+        # and an unknown/future version must fail closed before
+        # any write can downgrade or relabel it. Only an exact
+        # "1" migrates; only an exact "2" opens as current.
         stored_version = self._stored_version()
         if stored_version is None:
             existing = conn.execute(
                 "SELECT COUNT(*) FROM sqlite_master "
-                "WHERE type='table' AND name='documents'"
+                "WHERE type='table'"
             ).fetchone()[0]
             if existing:
                 _fail(
                     "worker_unavailable",
                     "corpus index schema version is missing",
                 )
+        elif stored_version not in ("1", str(SCHEMA_VERSION)):
+            _fail(
+                "worker_unavailable",
+                "corpus index schema version is not supported",
+            )
         with conn:
             conn.executescript(
                 """
@@ -346,7 +357,7 @@ class CorpusIndex:
                     "VALUES ('schema_version', ?)",
                     (str(SCHEMA_VERSION),),
                 )
-            elif stored_version != str(SCHEMA_VERSION):
+            elif stored_version == "1":
                 self._migrate(conn)
         self._check_schema()
 

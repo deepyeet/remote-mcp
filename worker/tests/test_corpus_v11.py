@@ -541,6 +541,147 @@ def test_schema_v1_migration_normalizes_and_hashes(
         assert changed is False
 
 
+@pytest.mark.parametrize(
+    "version",
+    ["0", "3", "999", "garbage", "", " 1", "01", "2.0", b"1"],
+)
+def test_schema_unknown_or_future_version_fails_closed(
+    tmp_path: Path, version: Any,
+) -> None:
+    # Only an exact v1 migrates. An unknown/future version must
+    # fail worker_unavailable on read-write and read-only opens
+    # alike, and must never be downgraded/relabelled to v2 (the
+    # stored version and content survive both attempts).
+    import sqlite3
+
+    cache = tmp_path / "cache"
+    artifact = "sha256:" + "6" * 64
+    with fts.CorpusIndex(cache, PRINCIPAL_A) as index:
+        index.upsert_document(
+            artifact_id=artifact, media_type="application/pdf",
+            page_count=1, discovered_pages=1, basis="native",
+            skip_reason=None, findings=[],
+            pages=[{
+                "page": 1, "section": "", "bbox": [0, 0, 100, 100],
+                "basis": "native", "text": "guard needle",
+                "lines": [],
+            }],
+        )
+    db = cache / f"corpus_{PRINCIPAL_A}.sqlite"
+
+    def stored_version() -> Any:
+        conn = sqlite3.connect(db)
+        try:
+            row = conn.execute(
+                "SELECT value FROM meta "
+                "WHERE key='schema_version'").fetchone()
+            return row[0] if row else None
+        finally:
+            conn.close()
+
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "UPDATE meta SET value=? WHERE key='schema_version'",
+        (version,))
+    conn.commit()
+    conn.close()
+    assert stored_version() == version
+
+    for read_only in (False, True):
+        with pytest.raises(fts.IndexError_) as exc:
+            fts.CorpusIndex(cache, PRINCIPAL_A, read_only=read_only)
+        assert exc.value.error_code == "worker_unavailable"
+        assert stored_version() == version
+
+    # Content untouched: restoring the v2 label (as a newer
+    # worker would leave it) makes the corpus searchable again.
+    conn = sqlite3.connect(db)
+    conn.execute(
+        "UPDATE meta SET value='2' WHERE key='schema_version'")
+    conn.commit()
+    conn.close()
+    with fts.CorpusIndex(cache, PRINCIPAL_A, read_only=True) as index:
+        assert index.search("guard needle", offset=0, limit=10)[0] == 1
+
+
+def test_schema_missing_version_fails_closed(tmp_path: Path) -> None:
+    # Tables without a schema_version row are an unknown schema,
+    # not a fresh database to adopt and label v2.
+    import sqlite3
+
+    cache = tmp_path / "cache"
+    with fts.CorpusIndex(cache, PRINCIPAL_A):
+        pass
+    db = cache / f"corpus_{PRINCIPAL_A}.sqlite"
+    conn = sqlite3.connect(db)
+    conn.execute("DELETE FROM meta WHERE key='schema_version'")
+    # Even without the documents table, leftover tables are an
+    # unknown schema, not a fresh database to adopt.
+    conn.execute("DROP TABLE documents")
+    conn.commit()
+    conn.close()
+
+    for read_only in (False, True):
+        with pytest.raises(fts.IndexError_) as exc:
+            fts.CorpusIndex(cache, PRINCIPAL_A, read_only=read_only)
+        assert exc.value.error_code == "worker_unavailable"
+    conn = sqlite3.connect(db)
+    try:
+        assert conn.execute(
+            "SELECT value FROM meta WHERE key='schema_version'"
+        ).fetchone() is None
+    finally:
+        conn.close()
+
+
+def test_hangul_lv_plus_t_jamo_normalization(store: Store) -> None:
+    # A precomposed LV syllable + T jamo composes under NFC
+    # (U+AC00 U+11A8 -> U+AC01). The cluster-wise excerpt map
+    # must agree with whole-text index/query normalization, or
+    # the excerpt scan cannot locate a hit the index counted.
+    for text in (
+        "\uac00\u11a8", "x\uac00\u11a8y", "\u1100\u1161\u11a8",
+        "\uac01\u11a8", "\uac00\u0301\u11a8", "\ud788\u11c2",
+    ):
+        mapped, spans = corpus._normalized_map(text)
+        assert mapped == fts.normalize_text(text), text
+        assert len(spans) == len(mapped), text
+    mapped, spans = corpus._normalized_map("\uac00\u11a8")
+    assert mapped == "\uac01"
+    assert spans == [(0, 2)]
+    # An LVT syllable + T jamo does not compose; no join.
+    mapped, spans = corpus._normalized_map("\uac01\u11a8")
+    assert mapped == "\uac01\u11a8"
+    assert spans == [(0, 1), (1, 2)]
+
+    # End to end: composed, LV+T, and L+V+T queries all hit,
+    # and the excerpt window is anchored on the original LV+T
+    # sequence (long padding makes the page-start fallback
+    # excerpt unable to contain it).
+    text = "p" * 200 + " \uac00\u11a8 " + "s" * 200
+    cache = store.root / "cache"
+    with fts.CorpusIndex(cache, PRINCIPAL_A) as index:
+        index.upsert_document(
+            artifact_id="sha256:" + "7" * 64,
+            media_type="application/pdf", page_count=1,
+            discovered_pages=1, basis="native", skip_reason=None,
+            findings=[],
+            pages=[{
+                "page": 1, "section": "", "bbox": [0, 0, 100, 100],
+                "basis": "native", "text": text,
+                "lines": [{
+                    "text": text, "bbox": [0, 0, 100, 20],
+                    "section": "",
+                }],
+            }],
+        )
+    for query in ("\uac01", "\uac00\u11a8", "\u1100\u1161\u11a8"):
+        hits = search(store, query)
+        assert hits["hit_count"] == 1, query
+        assert len(hits["results"]) == 1, query
+        assert "\uac00\u11a8" in hits["results"][0]["excerpt"], query
+
+
 def test_search_cursor_pagination_and_staleness(
     store: Store,
 ) -> None:

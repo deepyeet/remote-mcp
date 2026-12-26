@@ -201,6 +201,17 @@ def _normalized_map(
                 and clusters[-1][1] == index
                 and "\u1100" <= text[clusters[-1][0]] <= "\u11ff"
             )
+            # Hangul: a precomposed LV syllable (no trailing
+            # jamo) + T jamo also composes under NFC, although
+            # the LV syllable is not itself a jamo. Without the
+            # join, cluster-wise normalization diverges from the
+            # whole-text index/query normalization.
+            or (
+                "\u11a8" <= char <= "\u11c2"
+                and clusters[-1] == (index - 1, index)
+                and "\uac00" <= text[index - 1] <= "\ud7a3"
+                and (ord(text[index - 1]) - 0xAC00) % 28 == 0
+            )
         )
         if joins:
             clusters[-1] = (clusters[-1][0], index + 1)
