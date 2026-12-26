@@ -398,7 +398,7 @@ def _collect_fields(pdf: Any) -> tuple[list[Field], bool, bool]:
         roots = []
     visited: set[tuple[Any, str, str]] = set()
     stack: list[tuple[Any, str, str, int, str, int, Any]] = [
-        (f, "", "", 0, acro_da, 0, None) for f in roots
+        (f, "", "", 0, acro_da, 0, None) for f in reversed(roots)
     ]
     while stack and len(fields) < _MAX_FIELDS:
         node, prefix, inh_ft, inh_ff, inh_da, inh_q, inh_v = stack.pop()
@@ -497,7 +497,6 @@ def _collect_fields(pdf: Any) -> tuple[list[Field], bool, bool]:
             fields.append(fld)
         for kid in reversed(field_kids):
             stack.append((kid, name, ft, ff, da, align, value))
-    fields.reverse()
     return fields, has_xfa, has_js_calc
 
 
@@ -980,18 +979,15 @@ def _verify_render(
                 sx = image.width / max(geom["width_pt"], 1.0)
                 sy = image.height / max(geom["height_pt"], 1.0)
                 gray = image.convert("L")
-                pixels = gray.load()
                 for check in by_page[page_index]:
                     bbox = _canonical_bbox(check["rect"], geom)
                     x0 = max(int(bbox[0] * sx), 0)
                     y0 = max(int(bbox[1] * sy), 0)
                     x1 = min(int(bbox[2] * sx), image.width)
                     y1 = min(int(bbox[3] * sy), image.height)
-                    ink = 0
-                    for yy in range(y0, y1):
-                        for xx in range(x0, x1):
-                            if pixels[xx, yy] < 160:
-                                ink += 1
+                    ink = sum(
+                        gray.crop((x0, y0, x1, y1)).histogram()[:160]
+                    ) if x1 > x0 and y1 > y0 else 0
                     ok = ink > 20
                     # Widget appearance text is not page text for
                     # PDFium; extraction round-trip is only checked
