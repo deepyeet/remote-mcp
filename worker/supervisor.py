@@ -126,6 +126,11 @@ class OpContext:
     cache_dir: Path
     deadline_ms: int
     _progress: Callable[[int, int, str], None] = field(repr=False)
+    # Go-computed per-principal hash from the request frame (U3.4).
+    # Empty when the frame carried none; principal-scoped ops
+    # (corpus ingest/search) must fail closed on empty/malformed
+    # rather than falling back to a shared index.
+    principal_hash: str = ""
 
     def progress(self, done: int, total: int, stage: str) -> None:
         self._progress(int(done), int(total), str(stage)[:64])
@@ -903,6 +908,7 @@ class Supervisor:
             "models_dir": str(self.cfg.models_dir),
             "cache_dir": str(self.cfg.cache_dir),
             "deadline_ms": frame["deadline_ms"],
+            "principal_hash": frame.get("principal_hash") or "",
         }
         child_req_payload = json.dumps(child_req).encode("utf-8") + b"\n"
         if len(child_req_payload) > MAX_CHILD_REQUEST_BYTES:
@@ -1500,6 +1506,7 @@ def _child_main() -> int:
         models_dir=Path(req["models_dir"]),
         cache_dir=Path(req["cache_dir"]),
         deadline_ms=int(req["deadline_ms"]),
+        principal_hash=str(req.get("principal_hash") or ""),
         _progress=lambda done, total, stage: emit(
             {"kind": "progress", "done": done, "total": total, "stage": stage}
         ),

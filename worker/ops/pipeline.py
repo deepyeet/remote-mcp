@@ -1,9 +1,12 @@
-"""document_pipeline op (U2.6): core 5 recipes + review-resume.
+"""document_pipeline op (U2.6 core 5 + U3.4 v1.1 5 recipes).
 
-Thin dispatcher over ``worker/recipes/core_*.py``. Each recipe is a
-strictly static declarative step graph composing the verified
-U2.2-U2.5 ops; document text is data only and is never executed,
-interpreted as a step, or used to select parameters.
+Thin dispatcher over ``worker/recipes/core_*.py`` and
+``worker/recipes/v11_*.py``. Each recipe is a strictly static
+declarative step graph composing verified ops; document text is
+data only and is never executed, interpreted as a step, or used to
+select parameters. Recipes whose step tools have not landed in
+this worker build (image_stitch/form_fill until U3.1/U3.2 merge)
+gap/fail ``missing_dependency`` explicitly, never silently.
 
 Review-resume: ``resume_from_job`` must name a completed parent
 ``document_pipeline`` job whose manifest recipe and ordered input
@@ -13,8 +16,6 @@ against the parent manifest in the artifacts dir because the worker
 never trusts its caller. ``overrides`` (quad/field) are applied by
 the recipe and anything not consumed becomes an explicit gap.
 
-v1.1 recipes (book_scan, stitch_and_ocr, form_fill_batch,
-image_batch, filing_proposal) fail closed missing_dependency.
 publish_clean redact_targets fail closed in the recipe (U3.3/U3.5).
 Synthetic fixtures only in tests; private receipts stay post-U2.7.
 """
@@ -119,6 +120,59 @@ _PARAM_SPECS: dict[str, dict[str, tuple[str, Any, Any]]] = {
         "preview_binding_hash": ("binding", None, None),
         "explicit_bboxes_only": ("bool", False, None),
     },
+    # v1.1 recipes (U3.4); defaults mirror proto.py
+    # _PIPELINE_PARAMS_DEFAULTS.
+    "book_scan": {
+        "languages": ("languages", None, None),
+        "dewarp": ("enum", "auto", {"auto", "off", "force"}),
+        "split_two_up": ("bool", False, None),
+        "detect_blank_pages": ("bool", True, None),
+        "variants": ("variants", None, None),
+        "output_type": ("enum", "pdfa-2b", {"pdfa-2b", "pdf"}),
+    },
+    "stitch_and_ocr": {
+        "stitch_mode": ("enum", "long_receipt",
+                        {"long_receipt", "document_tile", "panorama"}),
+        "ordered": ("bool", True, None),
+        "stitch_engine": ("enum", "constrained",
+                          {"constrained", "opencv_scans"}),
+        "languages": ("languages", None, None),
+        "extract_kv": ("enum", "receipt", {"none", "receipt"}),
+        "output_type": ("enum", "pdfa-2b", {"pdfa-2b", "pdf"}),
+    },
+    "form_fill_batch": {
+        "template_artifact_id": ("artifact", None, None),
+        "records": ("records", None, None),
+        "appearance_strategy": (
+            "enum", None,
+            {"auto_cjk", "overlay_flatten", "need_appearances"},
+        ),
+        "flatten": ("bool", False, None),
+        "allow_invalidate_signatures": ("bool", False, None),
+        "render_verify": ("bool", True, None),
+    },
+    "image_batch": {
+        "ops": ("image_ops", None, None),
+        "preserve_icc": ("bool", True, None),
+        "contact_sheet": ("bool", False, None),
+    },
+    "filing_proposal": {
+        "languages": ("languages", None, None),
+        "existing_folders": ("folders", None, None),
+        "naming_pattern": ("pattern", None, None),
+        "check_duplicates": ("bool", True, None),
+        "ocr_as_needed": ("bool", True, None),
+    },
+}
+
+_IMAGE_OPS = {
+    "convert", "resize", "crop", "rotate", "thumbnail",
+    "contact_sheet", "phash", "blur_region", "strip_metadata",
+    "optimize_for_llm",
+}
+_REQUIRED_PARAMS = {
+    "form_fill_batch": ("records",),
+    "image_batch": ("ops",),
 }
 
 
@@ -150,11 +204,12 @@ def _common() -> Any:
 
 
 def _recipe_module(recipe: str) -> Any:
+    prefix = "v11" if recipe in V11_RECIPES else "core"
     path = (
         Path(__file__).resolve().parent.parent
-        / "recipes" / f"core_{recipe}.py"
+        / "recipes" / f"{prefix}_{recipe}.py"
     )
-    return _load(f"u26_core_{recipe}", path)
+    return _load(f"u26_{prefix}_{recipe}", path)
 
 
 def _validate_params(
@@ -231,6 +286,62 @@ def _validate_params(
             ):
                 _fail("validation_failed",
                       "params.preview_binding_hash must be a sha256 hex")
+        elif kind == "records":
+            if (
+                not isinstance(value, list)
+                or not 1 <= len(value) <= 500
+                or any(not isinstance(r, dict) or not r
+                       or len(r) > 500 for r in value)
+            ):
+                _fail("validation_failed",
+                      "params.records must be 1..500 non-empty "
+                      "field-value objects")
+            for record in value:
+                for field_name, field_value in record.items():
+                    if (
+                        not isinstance(field_name, str)
+                        or not 1 <= len(field_name) <= 256
+                        or not isinstance(
+                            field_value,
+                            (str, int, float, bool, type(None)))
+                        or (isinstance(field_value, str)
+                            and len(field_value) > 4096)
+                        or (isinstance(field_value, float)
+                            and not math.isfinite(field_value))
+                    ):
+                        _fail("validation_failed",
+                              "params.records values must be "
+                              "scalars (strings up to 4096 chars)")
+        elif kind == "image_ops":
+            if (
+                not isinstance(value, list)
+                or not 1 <= len(value) <= 32
+                or any(not isinstance(o, dict)
+                       or o.get("op") not in _IMAGE_OPS
+                       for o in value)
+            ):
+                _fail("validation_failed",
+                      "params.ops must be 1..32 image ops")
+        elif kind == "folders":
+            if (
+                not isinstance(value, list) or len(value) > 500
+                or any(not isinstance(v, str)
+                       or not 1 <= len(v) <= 256 for v in value)
+            ):
+                _fail("validation_failed",
+                      "params.existing_folders must be up to 500 "
+                      "folder names")
+            value = list(value)
+        elif kind == "pattern":
+            if (
+                not isinstance(value, str)
+                or not 1 <= len(value) <= 128
+                or any(c in value for c in "/\\\x00")
+                or ".." in value
+            ):
+                _fail("validation_failed",
+                      "params.naming_pattern must be a plain "
+                      "filename pattern without path separators")
         elif kind == "redact_targets":
             if not isinstance(value, list) or not value or len(value) > 256:
                 _fail("validation_failed",
@@ -243,6 +354,10 @@ def _validate_params(
                           "redact target kind must be "
                           "text|regex|pii|bbox")
         params[key] = value
+    for required in _REQUIRED_PARAMS.get(recipe, ()):
+        if required not in params:
+            _fail("validation_failed",
+                  f"params.{required} is required for {recipe}")
     if recipe == "tax_evidence_pack":
         if params.get("date_from") and params.get("date_to") and (
             params["date_from"] > params["date_to"]
@@ -269,6 +384,28 @@ def _validate_params(
         public["redact_targets"] = minimized
     if isinstance(public.get("label"), str):
         public["label"] = _common().clean_text(public["label"], 256)
+    if isinstance(public.get("records"), list):
+        # Record values are caller data; the manifest keeps only
+        # the count and field names, never the values.
+        field_names = sorted({
+            name for record in public["records"]
+            for name in record
+        })[:128]
+        public["records"] = {
+            "count": len(public["records"]),
+            "field_names": [
+                _common().clean_text(name, 128)
+                for name in field_names
+            ],
+        }
+    if isinstance(public.get("existing_folders"), list):
+        public["existing_folders"] = [
+            _common().clean_text(name, 256)
+            for name in public["existing_folders"][:500]
+        ]
+    if isinstance(public.get("naming_pattern"), str):
+        public["naming_pattern"] = _common().clean_text(
+            public["naming_pattern"], 128)
     return params, public
 
 
@@ -397,13 +534,7 @@ def run(ctx: Any) -> dict[str, Any]:
         _fail("validation_failed",
               f"document_pipeline does not accept: {', '.join(unknown)}")
     recipe = args.get("recipe")
-    if recipe in V11_RECIPES:
-        _fail(
-            "missing_dependency",
-            f"recipe {recipe} is v1.1 and not implemented in U2.6",
-            hint="core v1.0 recipes: " + ", ".join(CORE_RECIPES),
-        )
-    if recipe not in CORE_RECIPES:
+    if recipe not in CORE_RECIPES and recipe not in V11_RECIPES:
         _fail("validation_failed", f"unknown recipe {recipe!r}")
     inputs = args.get("inputs")
     if not isinstance(inputs, list) or not inputs:

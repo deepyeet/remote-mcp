@@ -1,8 +1,8 @@
 """document_search op (U2.2): document-scope search.
 
-Corpus scope is U3.4 (per-principal FTS5); until it lands, corpus
-search fails closed with ``missing_dependency`` rather than
-returning an empty result set that looks like "no matches".
+Corpus scope (U3.4) delegates to ``worker/ops/corpus.py``:
+per-principal FTS5 trigram index, snapshot-bound cursors, visible
+text only.
 Hidden text follows ``hidden_text_policy`` (strip_and_flag default).
 Signed documents are allowed (reads; mutation-only refusal per
 plan Q-06/M-12). Section labels and excerpts are PII-masked
@@ -43,11 +43,8 @@ def run(ctx: Any) -> dict[str, Any]:
     deadline = core.Deadline(ctx)
     scope = args.get("scope", "document")
     if scope == "corpus":
-        raise OpError(
-            "missing_dependency",
-            "corpus search is not available until the corpus index "
-            "lands (U3.4); use scope=document",
-        )
+        corpus = _load_sibling("corpus.py", "u34_op_corpus")
+        return corpus.corpus_search(ctx, args)
     if scope != "document":
         raise OpError("validation_failed", "scope must be document or corpus")
     if not args.get("source"):
