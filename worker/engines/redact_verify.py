@@ -20,23 +20,37 @@ the frozen VerificationReport enum) by four independent routes:
    form, plus a split-halves check for long needles (a token split
    across two TJ strings must not survive as halves) and
    split-form patterns (whitespace / line-break hyphenation
-   between characters). Hex/octal runs in stream bytes, string
+   between characters). Encoded runs in stream bytes, string
    values, and the decompressed serialization are decoded in
-   place, so encoded forms compose with case-insensitive and
-   whole-word semantics instead of needing exact encoded forms
-   of every case variant. Needle haystacks include string
-   values, Name values, dict keys, sibling-joined container
-   strings/names/keys, content operands, and every stream's
+   place as a backstop -- hex/octal, base64/base32, percent,
+   quoted-printable, HTML entities, unicode escapes, separated
+   hex, decimal/U+ code lists; the decoder families branch
+   (one run can be several encodings at once) and iterate, so
+   double encoding unwraps -- and encoded forms compose with
+   case-insensitive and whole-word semantics instead of needing
+   exact encoded forms of every case variant. Needle haystacks
+   include string values, Name values, dict keys, sibling- and
+   recursively-joined container strings/names/keys (plus a
+   distinctive join dropping structural vocabulary, so a token
+   split across nested containers or DeviceN colorant names is
+   contiguous), numeric code-point arrays, content operands,
+   and every stream's
    binary bytes whole, one stream at a time; a stream or walk
    that cannot be scanned whole is truncation residue.
 3. Detector re-run: caller-supplied regex patterns and PII
    detector over the extracted text AND over every string/Name/
-   key/sibling-joined haystack and content operand in the
+   key/joined haystack and content operand in the
    reachable graph, and over every stream's binary bytes whole
    (text-like decodings whole; binary decodings via their
    plausible text runs, so pixel/font byte digit runs do not
    read as PII), in original and whitespace-collapsed/
-   dehyphenated form. The graph walk follows /Parent, /P, /Pg
+   dehyphenated form and a compact form joining spaced digit
+   groups, spaced email punctuation, and spaced passport
+   prefixes. The structural exemption is narrow: only exact
+   /Registry (Adobe) and known /Ordering values inside a
+   CIDSystemInfo dict are detector-exempt; /Lang, /DA, /ID and
+   arbitrary Registry/Ordering values are haystacks. The graph
+   walk follows /Parent, /P, /Pg
    back-references: an orphan structure parent or page
    reachable only through one is still residue.
 4. Clean object inventory: no document-level hidden channel keys
@@ -46,6 +60,12 @@ the frozen VerificationReport enum) by four independent routes:
    PieceInfo/Metadata/OC/ActualText/Alt/E/OPI (or the other
    hidden-channel keys in ``_ANY_FORBIDDEN``) anywhere in the
    reachable graph or in inline marked-content property dicts,
+   AND allowlist enforcement over the same classification the
+   builder uses: an unclassifiable dict/stream kind, a
+   non-allowlisted (unknown/custom) key in a known kind, or an
+   invalid structural value (unknown enum, external stream
+   reference) is residue, so a builder strip bug cannot pass
+   verification by carrying an unknown custom channel,
    plus a single-revision check (exactly one %%EOF / startxref
    tail, i.e. no incremental history).
 
@@ -59,6 +79,8 @@ are never logged, and the report carries counts only.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import io
 import math
 import re
@@ -153,11 +175,522 @@ _MAX_WALK_STEPS = 500_000
 # truncated haystack proves nothing about the unscanned tail.
 _MAX_STREAM_BYTES = 128 << 20
 _MAX_GRAPH_TEXT_CHARS = 16 << 20
-# String values under these keys are structural (font CID system,
-# language tag, default appearance, binary id), not document text:
-# detectors do not run over them, or every Type0 font's
-# Registry/Ordering would be a regex/PII hit.
-_STRUCTURAL_STRING_KEYS = {"/Registry", "/Ordering", "/Lang", "/DA", "/ID"}
+# Structural string exemption, narrowed to exact values in exact
+# context: only a CIDSystemInfo Registry of "Adobe" and a known
+# CID Ordering are exempt from detectors. /Lang, /DA, /ID and any
+# other Registry/Ordering value are ordinary haystacks (and the
+# copied-page allowlist strips /Lang, /DA, /ID outright; an
+# unknown Ordering promotes its page to raster). A blanket
+# key-based exemption let a card number hide in /Ordering or /DA.
+_KNOWN_CID_ORDERINGS = {
+    "Identity", "UCS", "Adobe-Identity",
+    "GB1", "GB-EUC", "GBpc-EUC", "GBK-EUC", "GBKp-EUC", "GBK2K",
+    "UniGB-UCS2", "UniGB-UTF16", "UniGB-UTF32",
+    "CNS1", "B5pc", "ETen-B5", "ETenms-B5", "CNS-EUC",
+    "UniCNS-UCS2", "UniCNS-UTF16", "UniCNS-UTF32",
+    "Japan1", "90ms-RKSJ", "90msp-RKSJ", "90pv-RKSJ", "Add-RKSJ",
+    "Add-H", "Add-V", "EUC-H", "EUC-V", "Ext-RKSJ", "Ext-H",
+    "Ext-V", "H", "V", "UniJIS-UCS2", "UniJIS-UTF16",
+    "UniJIS-UTF32", "UniJIS2004-UTF16", "UniJIS2004-UTF32",
+    "Korea1", "KSC-EUC", "KSCms-UHC", "KSCms-UHC-HW",
+    "UniKS-UCS2", "UniKS-UTF16", "UniKS-UTF32",
+}
+
+
+def structural_string(parent_kind: str, key: str, value: Any) -> bool:
+    """True only for exact structural values in exact context."""
+    if parent_kind != "cid_system_info" or not isinstance(value, str):
+        return False
+    if key == "/Registry":
+        return value == "Adobe"
+    if key == "/Ordering":
+        return value in _KNOWN_CID_ORDERINGS
+    return False
+
+
+# --- copied-page allowlist -------------------------------------------
+#
+# Structural fix for the denylist treadmill: a copied page graph
+# keeps only known PDF dict/stream kinds and, per kind, only the
+# standard keys that kind needs to render. Unknown custom keys
+# (vendor dicts, /Lang, /DA, /ID, /CharSet, /Style, /Name,
+# /HalftoneName, /Alternates, /Ref, dates, ...) are stripped by
+# the builder and counted as residue by the verifier inventory;
+# an unknown dict/stream kind in a surviving slot, an external
+# stream file (/F), or an invalid enum/structural value promotes
+# the page to raster in the builder (rendering preserved) and is
+# residue in the verifier. Arbitrary entry names are allowed only
+# where the spec makes the dict a name table (resource categories,
+# CharProcs, DeviceN Colorants, mixing-hint tables); entry names
+# remain needle/detector haystacks.
+
+_STREAM_KEYS = {"/Length", "/Filter", "/DecodeParms"}
+_FONT_SUBTYPES = {
+    "/Type1", "/MMType1", "/Type3", "/TrueType", "/Type0",
+    "/CIDFontType0", "/CIDFontType2",
+}
+_RESOURCE_CATEGORY_KEYS = {
+    "/Font", "/XObject", "/ExtGState", "/ColorSpace", "/Pattern",
+    "/Shading", "/Properties",
+}
+_ARBITRARY_ENTRY_KINDS = {
+    "resource_category", "charprocs", "colorants", "solidities",
+    "dotgain",
+}
+_KIND_KEYS: dict[str, set[str]] = {
+    "catalog": {"/Type", "/Pages"},
+    "pages": {
+        "/Type", "/Parent", "/Kids", "/Count", "/MediaBox",
+        "/CropBox", "/Resources", "/Rotate",
+    },
+    "page": {
+        "/Type", "/Parent", "/Contents", "/Resources", "/MediaBox",
+        "/CropBox", "/BleedBox", "/TrimBox", "/ArtBox", "/Rotate",
+        "/UserUnit", "/Group",
+    },
+    "resources": _RESOURCE_CATEGORY_KEYS | {"/ProcSet"},
+    "font": {
+        "/Type", "/Subtype", "/BaseFont", "/Encoding", "/FirstChar",
+        "/LastChar", "/Widths", "/FontDescriptor", "/ToUnicode",
+        "/DescendantFonts", "/CIDSystemInfo", "/DW", "/DW2", "/W",
+        "/W2", "/CIDToGIDMap", "/FontBBox", "/FontMatrix",
+        "/CharProcs", "/Resources",
+    },
+    "font_descriptor": {
+        "/Type", "/FontName", "/FontWeight", "/Flags", "/FontBBox",
+        "/ItalicAngle", "/Ascent", "/Descent", "/Leading",
+        "/CapHeight", "/XHeight", "/StemV", "/StemH", "/AvgWidth",
+        "/MaxWidth", "/MissingWidth", "/FontFile", "/FontFile2",
+        "/FontFile3",
+    },
+    "cid_system_info": {"/Registry", "/Ordering", "/Supplement"},
+    "encoding": {"/Type", "/BaseEncoding", "/Differences"},
+    "cmap": _STREAM_KEYS | {
+        "/Type", "/CIDSystemInfo", "/WMode", "/UseCMap",
+    },
+    "content": _STREAM_KEYS | {
+        "/Type", "/Subtype", "/FormType", "/BBox", "/Matrix",
+        "/Resources", "/Group",
+    },
+    "form": _STREAM_KEYS | {
+        "/Type", "/Subtype", "/FormType", "/BBox", "/Matrix",
+        "/Resources", "/Group",
+    },
+    "image": _STREAM_KEYS | {
+        "/Type", "/Subtype", "/Width", "/Height", "/ColorSpace",
+        "/BitsPerComponent", "/Intent", "/ImageMask", "/Mask",
+        "/SMask", "/SMaskInData", "/Decode", "/Interpolate",
+    },
+    "pattern_tiling": _STREAM_KEYS | {
+        "/Type", "/PatternType", "/TilingType", "/BBox", "/XStep",
+        "/YStep", "/Resources", "/Matrix",
+    },
+    "shading_pattern": {
+        "/Type", "/PatternType", "/Shading", "/Matrix", "/ExtGState",
+    },
+    "shading": _STREAM_KEYS | {
+        "/ShadingType", "/ColorSpace", "/Background", "/BBox",
+        "/AntiAlias", "/Coords", "/Domain", "/Extend", "/Function",
+        "/VerticesPerRow", "/BitsPerCoordinate", "/BitsPerComponent",
+        "/BitsPerFlag", "/Decode",
+    },
+    "extgstate": {
+        "/Type", "/LW", "/LC", "/LJ", "/ML", "/D", "/RI", "/OP",
+        "/op", "/OPM", "/Font", "/BG", "/BG2", "/UCR", "/UCR2",
+        "/TR", "/TR2", "/HT", "/HTP", "/FL", "/SM", "/SA", "/BM",
+        "/SMask", "/CA", "/ca", "/AIS", "/TK", "/UseBlackPtComp",
+    },
+    "colorspace_dict": {
+        "/WhitePoint", "/BlackPoint", "/Gamma", "/Matrix", "/Range",
+    },
+    "icc": _STREAM_KEYS | {"/Type", "/N", "/Alternate", "/Range"},
+    "devicen_attrs": {
+        "/Subtype", "/Colorants", "/Process", "/MixingHints",
+    },
+    "process": {"/ColorSpace", "/Components"},
+    "mixing_hints": {"/Solidities", "/PrintingOrder", "/DotGain"},
+    "function": _STREAM_KEYS | {
+        "/FunctionType", "/Domain", "/Range", "/C0", "/C1", "/N",
+        "/Encode", "/Decode", "/Size", "/BitsPerSample", "/Order",
+        "/Bounds", "/Functions",
+    },
+    "halftone": _STREAM_KEYS | {
+        "/Type", "/HalftoneType", "/Frequency", "/Angle",
+        "/SpotFunction", "/Width", "/Height", "/Thresholds",
+        "/Xsquare", "/Ysquare",
+    },
+    "smask": {"/Type", "/S", "/BC", "/G", "/TR"},
+    "group": {"/Type", "/S", "/CS", "/I", "/K"},
+    "decodeparms": {
+        "/Predictor", "/Colors", "/BitsPerComponent", "/Columns",
+        "/EarlyChange", "/K", "/EndOfLine", "/EncodedByteAlign",
+        "/Rows", "/EndOfBlock", "/DamagedRowsBeforeError",
+        "/BlackIs1", "/ColorTransform", "/JBIG2Globals",
+    },
+    "property_list": {"/MCID", "/Type", "/BBox", "/Attached"},
+    "font_file": _STREAM_KEYS | {
+        "/Type", "/Subtype", "/Length1", "/Length2", "/Length3",
+    },
+    "generic_stream": set(_STREAM_KEYS),
+}
+_INTENTS = {
+    "/AbsoluteColorimetric", "/RelativeColorimetric", "/Saturation",
+    "/Perceptual",
+}
+_BLEND_MODES = {
+    "/Normal", "/Compatible", "/Multiply", "/Screen", "/Overlay",
+    "/Darken", "/Lighten", "/ColorDodge", "/ColorBurn", "/HardLight",
+    "/SoftLight", "/Difference", "/Exclusion", "/Hue", "/Saturation",
+    "/Color", "/Luminosity",
+}
+_COLORSPACE_NAMES = {
+    "/DeviceGray", "/DeviceRGB", "/DeviceCMYK", "/CalGray",
+    "/CalRGB", "/Lab", "/ICCBased", "/Indexed", "/Separation",
+    "/DeviceN", "/Pattern",
+}
+_ENCODING_NAMES = {
+    "/WinAnsiEncoding", "/MacRomanEncoding", "/MacExpertEncoding",
+    "/StandardEncoding", "/PDFDocEncoding", "/Identity-H",
+    "/Identity-V", "/GB-EUC-H", "/GB-EUC-V", "/GBpc-EUC-H",
+    "/GBpc-EUC-V", "/GBK-EUC-H", "/GBK-EUC-V", "/GBKp-EUC-H",
+    "/GBKp-EUC-V", "/GBK2K-H", "/GBK2K-V", "/UniGB-UCS2-H",
+    "/UniGB-UCS2-V", "/UniGB-UTF16-H", "/UniGB-UTF16-V",
+    "/UniGB-UTF32-H", "/UniGB-UTF32-V", "/B5pc-H", "/B5pc-V",
+    "/HKscs-B5-H", "/HKscs-B5-V", "/ETen-B5-H", "/ETen-B5-V",
+    "/ETenms-B5-H", "/ETenms-B5-V", "/CNS-EUC-H", "/CNS-EUC-V",
+    "/UniCNS-UCS2-H", "/UniCNS-UCS2-V", "/UniCNS-UTF16-H",
+    "/UniCNS-UTF16-V", "/UniCNS-UTF32-H", "/UniCNS-UTF32-V",
+    "/83pv-RKSJ-H", "/90ms-RKSJ-H", "/90ms-RKSJ-V", "/90msp-RKSJ-H",
+    "/90msp-RKSJ-V", "/90pv-RKSJ-H", "/90pv-RKSJ-V", "/Add-RKSJ-H",
+    "/Add-RKSJ-V", "/Add-H", "/Add-V", "/EUC-H", "/EUC-V",
+    "/Ext-RKSJ-H", "/Ext-RKSJ-V", "/Ext-H", "/Ext-V", "/H", "/V",
+    "/UniJIS-UCS2-H", "/UniJIS-UCS2-V", "/UniJIS-UCS2-HW-H",
+    "/UniJIS-UCS2-HW-V", "/UniJIS-UTF16-H", "/UniJIS-UTF16-V",
+    "/UniJIS-UTF32-H", "/UniJIS-UTF32-V", "/UniJIS2004-UTF16-H",
+    "/UniJIS2004-UTF16-V", "/UniJIS2004-UTF32-H",
+    "/UniJIS2004-UTF32-V", "/KSC-EUC-H", "/KSC-EUC-V",
+    "/KSCms-UHC-H", "/KSCms-UHC-V", "/KSCms-UHC-HW-H",
+    "/KSCms-UHC-HW-V", "/UniKS-UCS2-H", "/UniKS-UCS2-V",
+    "/UniKS-UTF16-H", "/UniKS-UTF16-V", "/UniKS-UTF32-H",
+    "/UniKS-UTF32-V",
+}
+_ENUM_NAME_VALUES: dict[tuple[str, str], set[str]] = {
+    ("catalog", "/Type"): {"/Catalog"},
+    ("pages", "/Type"): {"/Pages"},
+    ("page", "/Type"): {"/Page"},
+    ("font", "/Type"): {"/Font"},
+    ("font", "/Subtype"): set(_FONT_SUBTYPES),
+    ("font_descriptor", "/Type"): {"/FontDescriptor"},
+    ("encoding", "/Type"): {"/Encoding"},
+    ("encoding", "/BaseEncoding"): {
+        "/WinAnsiEncoding", "/MacRomanEncoding", "/MacExpertEncoding",
+        "/StandardEncoding",
+    },
+    ("cmap", "/Type"): {"/CMap"},
+    ("form", "/Type"): {"/XObject"},
+    ("form", "/Subtype"): {"/Form"},
+    ("content", "/Type"): {"/XObject"},
+    ("content", "/Subtype"): {"/Form"},
+    ("image", "/Type"): {"/XObject"},
+    ("image", "/Subtype"): {"/Image"},
+    ("image", "/Intent"): set(_INTENTS),
+    ("pattern_tiling", "/Type"): {"/Pattern"},
+    ("shading_pattern", "/Type"): {"/Pattern"},
+    ("extgstate", "/Type"): {"/ExtGState"},
+    ("extgstate", "/RI"): set(_INTENTS),
+    ("extgstate", "/BM"): set(_BLEND_MODES),
+    ("group", "/Type"): {"/Group"},
+    ("group", "/S"): {"/Transparency"},
+    ("smask", "/Type"): {"/Mask"},
+    ("smask", "/S"): {"/Alpha", "/Luminosity"},
+    ("halftone", "/Type"): {"/Halftone"},
+    ("devicen_attrs", "/Subtype"): {"/DeviceN"},
+    ("font_file", "/Subtype"): {
+        "/Type1C", "/CIDFontType0C", "/OpenType",
+    },
+    ("property_list", "/Attached"): {"/Top", "/Bottom"},
+}
+_ENUM_INT_VALUES: dict[tuple[str, str], set[int]] = {
+    ("pattern_tiling", "/PatternType"): {1},
+    ("shading_pattern", "/PatternType"): {2},
+    ("pattern_tiling", "/TilingType"): {1, 2, 3},
+    ("form", "/FormType"): {1},
+    ("content", "/FormType"): {1},
+    ("shading", "/ShadingType"): {1, 2, 3, 4, 5, 6, 7},
+    ("function", "/FunctionType"): {0, 2, 3, 4},
+    ("halftone", "/HalftoneType"): {1, 5, 6, 10, 16},
+    ("image", "/SMaskInData"): {0, 1, 2},
+    ("cmap", "/WMode"): {0, 1},
+}
+_BOOL_KEYS = {
+    ("image", "/ImageMask"), ("image", "/Interpolate"),
+    ("shading", "/AntiAlias"), ("extgstate", "/OP"),
+    ("extgstate", "/op"), ("extgstate", "/SA"),
+    ("extgstate", "/AIS"), ("extgstate", "/TK"),
+    ("group", "/I"), ("group", "/K"),
+    ("decodeparms", "/EndOfLine"),
+    ("decodeparms", "/EncodedByteAlign"),
+    ("decodeparms", "/EndOfBlock"),
+    ("decodeparms", "/BlackIs1"),
+}
+_NAME_VALUE_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9+._-]{0,127}\Z")
+
+
+def allowed_keys(kind: str | None) -> set[str] | None:
+    """Allowlisted keys for ``kind``; None = arbitrary entry names."""
+    if kind in _ARBITRARY_ENTRY_KINDS:
+        return None
+    return _KIND_KEYS.get(kind or "", set())
+
+
+def classify_dict(
+    obj: Any, context_key: str = "", parent_kind: str = ""
+) -> str | None:
+    """Allowlist kind of a dict/stream, or None if unknown/custom.
+
+    ``context_key`` is the key (or pseudo-context from
+    :func:`array_element_context`) the object hangs under;
+    ``parent_kind`` is the containing dict's kind. Context wins
+    for typeless standard dicts (Resources, CIDSystemInfo,
+    DecodeParms, shading/function/halftone, property lists);
+    Type/Subtype classify the rest. An unknown Type/Subtype in a
+    surviving slot is None: the builder promotes the page to
+    raster rather than copying a carrier it cannot classify.
+    """
+    import pikepdf
+
+    is_stream = isinstance(obj, pikepdf.Stream)
+    obj_type = str(obj.get("/Type", ""))
+    subtype = str(obj.get("/Subtype", ""))
+    pseudo = {
+        "/__colorspace_dict": "colorspace_dict",
+        "/__icc": "icc",
+        "/__lookup_stream": "generic_stream",
+        "/__tint_function": "function",
+        "/__devicen_attrs": "devicen_attrs",
+        "/__alt_colorspace": None,
+        "/__base_colorspace": None,
+    }
+    if context_key in pseudo:
+        return pseudo[context_key]
+    if context_key == "/Resources":
+        return "resources"
+    if parent_kind == "resources" and (
+        context_key in _RESOURCE_CATEGORY_KEYS
+    ):
+        return "resource_category"
+    if context_key == "/CharProcs":
+        return "charprocs"
+    if context_key == "/Colorants":
+        return "colorants"
+    if context_key == "/Solidities":
+        return "solidities"
+    if context_key == "/DotGain":
+        return "dotgain"
+    if context_key == "/CIDSystemInfo":
+        return "cid_system_info"
+    if context_key == "/FontDescriptor":
+        return "font_descriptor"
+    if context_key == "/Encoding":
+        return "cmap" if is_stream else "encoding"
+    if context_key == "/ToUnicode":
+        return "cmap" if is_stream else None
+    if context_key == "/UseCMap":
+        return "cmap" if is_stream else None
+    if context_key == "/Group":
+        return "group"
+    if context_key == "/SMask":
+        return "image" if is_stream else "smask"
+    if context_key == "/Mask":
+        return "image" if is_stream else None
+    if context_key == "/DecodeParms":
+        return "decodeparms"
+    if context_key == "/Contents":
+        return "content" if is_stream else None
+    if parent_kind == "charprocs":
+        return "content" if is_stream else None
+    if context_key in ("/FontFile", "/FontFile2", "/FontFile3"):
+        return "font_file" if is_stream else None
+    if context_key in ("/JBIG2Globals", "/Thresholds", "/CIDToGIDMap"):
+        return "generic_stream" if is_stream else None
+    if context_key == "/G" and parent_kind == "smask":
+        return "form" if is_stream else None
+    if context_key in (
+        "/TR", "/TR2", "/BG", "/BG2", "/UCR", "/UCR2",
+        "/SpotFunction", "/Function", "/Functions",
+    ):
+        return "function"
+    if context_key == "/HT":
+        return "halftone"
+    if context_key == "/Shading":
+        return "shading"
+    if context_key == "/ExtGState" and parent_kind == "shading_pattern":
+        return "extgstate"
+    if context_key == "/Process":
+        return "process"
+    if context_key == "/MixingHints":
+        return "mixing_hints"
+    if parent_kind == "resource_category":
+        if context_key == "/Font":
+            return "font"
+        if context_key == "/XObject":
+            if subtype == "/Form":
+                return "form"
+            if subtype == "/Image":
+                return "image"
+            return None
+        if context_key == "/ExtGState":
+            return "extgstate"
+        if context_key == "/ColorSpace":
+            return "icc" if is_stream else "colorspace_dict"
+        if context_key == "/Pattern":
+            return "pattern_tiling" if is_stream else "shading_pattern"
+        if context_key == "/Shading":
+            return "shading"
+        if context_key == "/Properties":
+            return "property_list"
+    if context_key == "/DescendantFonts":
+        return "font"
+    if context_key == "/Font" and parent_kind == "extgstate":
+        return "font"
+    if context_key == "/Kids":
+        return "page" if obj_type in ("", "/Page") else "pages"
+    if context_key == "/Pages":
+        return "pages"
+    if obj_type == "/Catalog":
+        return "catalog"
+    if obj_type == "/Pages":
+        return "pages"
+    if obj_type == "/Page":
+        return "page"
+    if obj_type == "/Font" or subtype in _FONT_SUBTYPES:
+        return "font"
+    if obj_type == "/FontDescriptor":
+        return "font_descriptor"
+    if obj_type == "/ExtGState":
+        return "extgstate"
+    if obj_type == "/Group":
+        return "group"
+    if obj_type == "/Mask":
+        return "smask"
+    if obj_type == "/Halftone":
+        return "halftone"
+    if obj_type == "/Pattern":
+        return "pattern_tiling" if is_stream else "shading_pattern"
+    if obj_type == "/XObject" or subtype in ("/Form", "/Image"):
+        if subtype == "/Form":
+            return "form"
+        if subtype == "/Image":
+            return "image"
+        return None
+    if obj_type == "/CMap":
+        return "cmap"
+    if obj_type == "/Encoding":
+        return "encoding"
+    return None
+
+
+def array_element_context(
+    parent_kind: str, context_key: str, array_obj: Any, index: int
+) -> tuple[str, str]:
+    """(context_key, parent_kind) for one array element.
+
+    Most arrays pass their key through (Contents streams,
+    DescendantFonts, Function/TR/HT/DecodeParms elements, Kids).
+    ColorSpace arrays are positional: the first element names the
+    family and later elements are a dict, ICC/lookup stream, tint
+    function, DeviceN attrs, or an alternate/base colorspace.
+    """
+    if context_key in (
+        "/ColorSpace", "/CS", "/Alternate", "/__alt_colorspace",
+        "/__base_colorspace",
+    ) or (
+        parent_kind in ("process",) and context_key == "/ColorSpace"
+    ):
+        try:
+            family = str(array_obj[0]) if len(array_obj) else ""
+        except Exception:
+            family = ""
+        if index == 0:
+            return context_key, parent_kind
+        if family in ("/CalGray", "/CalRGB", "/Lab"):
+            return "/__colorspace_dict", "colorspace_array"
+        if family == "/ICCBased":
+            return "/__icc", "colorspace_array"
+        if family == "/Indexed":
+            if index == 1:
+                return "/__base_colorspace", "colorspace_array"
+            return "/__lookup_stream", "colorspace_array"
+        if family in ("/Separation", "/DeviceN"):
+            if index == 2:
+                return "/__alt_colorspace", "colorspace_array"
+            if index == 3:
+                return "/__tint_function", "colorspace_array"
+            if index == 4:
+                return "/__devicen_attrs", "colorspace_array"
+            return context_key, parent_kind
+        if family == "/Pattern":
+            return "/__base_colorspace", "colorspace_array"
+        return context_key, parent_kind
+    return context_key, parent_kind
+
+
+def value_ok(kind: str, key: str, value: Any) -> bool:
+    """False for external-stream refs and invalid enum/structural
+    values in an allowlisted slot (builder: promote to raster;
+    verifier: residue). Ordinary values are True."""
+    import pikepdf
+
+    if key in ("/F", "/FFilter", "/FDecodeParms"):
+        return False
+    enum_names = _ENUM_NAME_VALUES.get((kind, key))
+    if enum_names is not None:
+        if isinstance(value, pikepdf.Array):
+            # e.g. /BM may be an array of blend-mode names;
+            # every element must be a known enum name.
+            return all(
+                isinstance(item, pikepdf.Name)
+                and str(item) in enum_names
+                for item in value
+            )
+        return (
+            isinstance(value, pikepdf.Name)
+            and str(value) in enum_names
+        )
+    enum_ints = _ENUM_INT_VALUES.get((kind, key))
+    if enum_ints is not None:
+        return (
+            isinstance(value, int) and not isinstance(value, bool)
+            and value in enum_ints
+        )
+    if (kind, key) in _BOOL_KEYS:
+        return isinstance(value, bool)
+    if kind == "cid_system_info" and key in ("/Registry", "/Ordering"):
+        text = scalar_text(value) if not isinstance(value, str) else value
+        if key == "/Registry":
+            return text == "Adobe"
+        return text in _KNOWN_CID_ORDERINGS
+    if key in ("/BaseFont", "/FontName") and isinstance(
+        value, pikepdf.Name
+    ):
+        return bool(_NAME_VALUE_RE.match(str(value)[1:]))
+    if key in ("/ColorSpace", "/CS", "/Alternate") and isinstance(
+        value, pikepdf.Name
+    ):
+        return str(value) in _COLORSPACE_NAMES
+    if key == "/Encoding" and isinstance(value, pikepdf.Name):
+        return str(value) in _ENCODING_NAMES
+    if key == "/CIDToGIDMap" and isinstance(value, pikepdf.Name):
+        return str(value) == "/Identity"
+    if key in ("/TR", "/TR2", "/BG", "/BG2", "/UCR", "/UCR2") and (
+        isinstance(value, pikepdf.Name)
+    ):
+        return str(value) in ("/Identity", "/Default")
+    if key == "/UseBlackPtComp" and isinstance(value, pikepdf.Name):
+        return str(value) in ("/ON", "/OFF", "/Default")
+    return True
+
+
 # Parent/page back-references (/Parent, /P, /Pg) are followed by
 # the verifier (an orphan structure parent or page reachable only
 # through one is still residue; the visited-objgen set breaks
@@ -291,6 +824,45 @@ def normalize_compact(text: str) -> str:
     if not _WS_RUN_RE.search(text):
         return text
     return _WS_RUN_RE.sub("", text)
+
+
+_DETECTOR_COMPACT_SUBS = (
+    # Spaced digit groups: "4 1 1 1 ...", "4111 1111", SSN/phone
+    # groups, and digit separators a regex/PII pattern written for
+    # the compact form would otherwise miss.
+    (re.compile(r"(?<=[0-9])[\s_-]+(?=[0-9])"), ""),
+    (re.compile(r"(?<=\+)\s+(?=[0-9])"), ""),
+    (re.compile(r"(?<=[0-9])\s+(?=[.)])"), ""),
+    (re.compile(r"(?<=[(])\s+(?=[0-9])"), ""),
+    # Spaced email: "john @ example . com".
+    (re.compile(r"(?<=[0-9A-Za-z._%+-])\s+(?=@)"), ""),
+    (re.compile(r"(?<=@)\s+(?=[0-9A-Za-z])"), ""),
+    (re.compile(r"(?<=[0-9A-Za-z])\s+(?=\.\s*[A-Za-z]{2,}\b)"), ""),
+    (re.compile(r"(?<=\.)\s+(?=[A-Za-z]{2,}\b)"), ""),
+    # Spaced passport: "AB 1234567" (boundary kept so a preceding
+    # word is not glued onto the value).
+    (re.compile(r"(?<![0-9A-Za-z])([A-Z]{1,2})\s+(?=[0-9]{6,9}(?![0-9]))"),
+     r"\1"),
+)
+
+
+def detector_compact(text: str) -> str:
+    """Compact form for detector re-runs (regex/PII).
+
+    Targeted, not all-whitespace removal: digit groups, spaced
+    email punctuation, and a spaced passport prefix join, while
+    ordinary word spacing (which address/name patterns need, and
+    which keeps unrelated numbers in different words apart) is
+    preserved. Identity and collapse forms still run alongside.
+    """
+    text = dehyphenate(text)
+    for _ in range(3):
+        before = text
+        for pattern, replacement in _DETECTOR_COMPACT_SUBS:
+            text = pattern.sub(replacement, text)
+        if text == before:
+            break
+    return text
 
 
 def decode_variants(raw: bytes) -> list[str]:
@@ -528,61 +1100,423 @@ def _escape_decode(text: str) -> tuple[str, bool]:
     return text, changed
 
 
+# Transport encodings beyond hex/octal, decoded in place as a
+# backstop behind the copied-page allowlist: a needle/PII value
+# stashed base64/base32, percent- or quoted-printable-encoded,
+# as HTML/unicode escapes, separated hex bytes, or decimal/U+
+# code points in a surviving carrier (content string, glyph
+# names, lookup string, stream bytes) must still match. Every
+# transform is plausibility-gated (decoded bytes must read as
+# text; base64/base32 must re-encode canonically) and the
+# pipeline iterates, so double encoding (base64 of hex, percent
+# of base64, ...) unwraps layer by layer.
+_PERCENT_RUN_RE = re.compile(r"(?:%[0-9A-Fa-f]{2}){2,}")
+_PERCENT_SINGLE_RE = re.compile(
+    r"(?<=[0-9A-Za-z])%([0-9A-Fa-f]{2})(?=[0-9A-Za-z])"
+    r"|(?<![0-9A-Za-z])%([0-9A-Fa-f]{2})(?=[0-9A-Za-z]{2,})"
+)
+_QP_RUN_RE = re.compile(r"(?:=[0-9A-Fa-f]{2}){2,}")
+_QP_SINGLE_RE = re.compile(
+    r"(?<=[0-9A-Za-z])=([0-9A-Fa-f]{2})(?=[0-9A-Za-z])"
+)
+_HTML_ENTITY_RE = re.compile(
+    r"(?:&#(?:[0-9]{1,7}|[xX][0-9A-Fa-f]{1,6});){2,}"
+)
+_UNICODE_ESCAPE_RE = re.compile(
+    r"(?:\\u[0-9A-Fa-f]{4}|\\U[0-9A-Fa-f]{8}"
+    r"|\\x[0-9A-Fa-f]{2}){2,}"
+)
+_UNICODE_SINGLE_RE = re.compile(
+    r"(?<=[0-9A-Za-z])(?:\\u([0-9A-Fa-f]{4})"
+    r"|\\x([0-9A-Fa-f]{2}))(?=[0-9A-Za-z])"
+)
+_HEX_SEPARATED_RE = re.compile(
+    r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}[:\-_.]){3,}"
+    r"[0-9A-Fa-f]{2}(?![0-9A-Fa-f])"
+)
+_HEX_0X_RE = re.compile(
+    r"(?:0[xX][0-9A-Fa-f]{2}(?:\s*,\s*|\s+)){3,}"
+    r"0[xX][0-9A-Fa-f]{2}"
+)
+_DECIMAL_CODES_RE = re.compile(
+    r"(?<![0-9])(?:[0-9]{2,3}(?:\s*,\s*|\s+)){4,}"
+    r"[0-9]{2,3}(?![0-9])"
+)
+_UPLUS_CODES_RE = re.compile(
+    r"(?:U\+[0-9A-Fa-f]{4,6}(?:\s+|$)){3,}"
+    r"U\+[0-9A-Fa-f]{4,6}"
+)
+_BASE64_BLOCK_RE = re.compile(
+    r"(?<![A-Za-z0-9+/=])(?:[A-Za-z0-9+/]{16,}={0,2}[ \t]*\r?\n){1,}"
+    r"[A-Za-z0-9+/]{4,}={0,2}(?![A-Za-z0-9+/=])"
+)
+_BASE64_TOKEN_RE = re.compile(
+    r"(?<![A-Za-z0-9+/=_-])[A-Za-z0-9+/=_-]{8,}"
+    r"(?![A-Za-z0-9+/=_-])"
+)
+_BASE32_TOKEN_RE = re.compile(
+    r"(?<![A-Z2-7=])[A-Z2-7]{16,}={0,6}(?![A-Z2-7=])"
+)
+
+
+def _decoded_bytes_text(raw: bytes) -> str | None:
+    return _plausible_decoded_text(raw)
+
+
+def _base64_decoded(token: str) -> str | None:
+    compact = re.sub(r"\s+", "", token)
+    if len(compact) < 8 or len(compact) % 4 == 1:
+        return None
+    if compact.count("=") > 2 or (
+        "=" in compact and not compact.endswith("=")
+        and not compact.endswith("==")
+    ):
+        return None
+    normalized = compact.replace("-", "+").replace("_", "/")
+    padded = normalized + "=" * (-len(normalized) % 4)
+    try:
+        raw = base64.b64decode(padded, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    if len(raw) < 4:
+        return None
+    # Canonical re-encode: an ordinary word that happens to use
+    # the base64 alphabet rarely round-trips to plausible text.
+    if base64.b64encode(raw).decode("ascii").rstrip("=") != (
+        normalized.rstrip("=")
+    ):
+        return None
+    return _decoded_bytes_text(raw)
+
+
+def _base32_decoded(token: str) -> str | None:
+    compact = token.strip()
+    if len(compact) < 16:
+        return None
+    padded = compact + "=" * (-len(compact) % 8)
+    try:
+        raw = base64.b32decode(padded)
+    except (binascii.Error, ValueError):
+        return None
+    if len(raw) < 4:
+        return None
+    if base64.b32encode(raw).decode("ascii").rstrip("=") != (
+        compact.rstrip("=")
+    ):
+        return None
+    return _decoded_bytes_text(raw)
+
+
+def _transport_decode(text: str) -> tuple[str, bool]:
+    """One pass of transport-encoding decoders, in place."""
+    changed = False
+
+    def byte_run_sub(pattern: re.Pattern[str], group: int = 0):
+        def sub(match: re.Match[str]) -> str:
+            nonlocal changed
+            hex_text = re.sub(
+                r"[^0-9A-Fa-f]", "", match.group(group)
+            )
+            if len(hex_text) % 2:
+                return match.group(0)
+            try:
+                raw = bytes.fromhex(hex_text)
+            except ValueError:
+                return match.group(0)
+            decoded = _decoded_bytes_text(raw)
+            if decoded is None:
+                return match.group(0)
+            changed = True
+            return decoded
+
+        return sub
+
+    def html_sub(match: re.Match[str]) -> str:
+        nonlocal changed
+        chars: list[str] = []
+        for entity in re.findall(
+            r"&#([0-9]{1,7}|[xX][0-9A-Fa-f]{1,6});", match.group(0)
+        ):
+            code = (
+                int(entity[1:], 16)
+                if entity[:1] in ("x", "X") else int(entity)
+            )
+            if code > 0x10FFFF or not (
+                chr(code).isprintable() or chr(code) in "\r\n\t"
+            ):
+                return match.group(0)
+            chars.append(chr(code))
+        changed = True
+        return "".join(chars)
+
+    text = _HTML_ENTITY_RE.sub(html_sub, text)
+
+    def unicode_sub(match: re.Match[str]) -> str:
+        nonlocal changed
+        chars: list[str] = []
+        for esc in re.findall(
+            r"\\u([0-9A-Fa-f]{4})|\\U([0-9A-Fa-f]{8})"
+            r"|\\x([0-9A-Fa-f]{2})",
+            match.group(0),
+        ):
+            code = int(next(g for g in esc if g), 16)
+            if code > 0x10FFFF or not (
+                chr(code).isprintable() or chr(code) in "\r\n\t"
+            ):
+                return match.group(0)
+            chars.append(chr(code))
+        changed = True
+        return "".join(chars)
+
+    text = _UNICODE_ESCAPE_RE.sub(unicode_sub, text)
+
+    def unicode_single_sub(match: re.Match[str]) -> str:
+        nonlocal changed
+        code = int(match.group(1) or match.group(2), 16)
+        char = chr(code)
+        if not (char.isprintable() or char in "\r\n\t"):
+            return match.group(0)
+        changed = True
+        return char
+
+    text = _UNICODE_SINGLE_RE.sub(unicode_single_sub, text)
+    text = _PERCENT_RUN_RE.sub(byte_run_sub(_PERCENT_RUN_RE), text)
+
+    def percent_single_sub(match: re.Match[str]) -> str:
+        nonlocal changed
+        raw = bytes([int(match.group(1) or match.group(2), 16)])
+        decoded = _decoded_bytes_text(raw)
+        if decoded is None:
+            return match.group(0)
+        changed = True
+        return decoded
+
+    text = _PERCENT_SINGLE_RE.sub(percent_single_sub, text)
+    text = _QP_RUN_RE.sub(byte_run_sub(_QP_RUN_RE), text)
+
+    def qp_single_sub(match: re.Match[str]) -> str:
+        nonlocal changed
+        raw = bytes([int(match.group(1), 16)])
+        decoded = _decoded_bytes_text(raw)
+        if decoded is None:
+            return match.group(0)
+        changed = True
+        return decoded
+
+    text = _QP_SINGLE_RE.sub(qp_single_sub, text)
+
+    def separated_sub(match: re.Match[str]) -> str:
+        nonlocal changed
+        hex_text = re.sub(r"[^0-9A-Fa-f]", "", match.group(0))
+        try:
+            raw = bytes.fromhex(hex_text)
+        except ValueError:
+            return match.group(0)
+        decoded = _decoded_bytes_text(raw)
+        if decoded is None:
+            return match.group(0)
+        changed = True
+        return decoded
+
+    text = _HEX_SEPARATED_RE.sub(separated_sub, text)
+
+    def hex0x_sub(match: re.Match[str]) -> str:
+        nonlocal changed
+        raw = bytes(
+            int(part, 16)
+            for part in re.findall(
+                r"0[xX]([0-9A-Fa-f]{2})", match.group(0)
+            )
+        )
+        decoded = _decoded_bytes_text(raw)
+        if decoded is None:
+            return match.group(0)
+        changed = True
+        return decoded
+
+    text = _HEX_0X_RE.sub(hex0x_sub, text)
+
+    def base64_sub(match: re.Match[str]) -> str:
+        nonlocal changed
+        decoded = _base64_decoded(match.group(0))
+        if decoded is None:
+            return match.group(0)
+        changed = True
+        return decoded
+
+    text = _BASE64_BLOCK_RE.sub(base64_sub, text)
+    text = _BASE64_TOKEN_RE.sub(base64_sub, text)
+
+    def base32_sub(match: re.Match[str]) -> str:
+        nonlocal changed
+        decoded = _base32_decoded(match.group(0))
+        if decoded is None:
+            return match.group(0)
+        changed = True
+        return decoded
+
+    text = _BASE32_TOKEN_RE.sub(base32_sub, text)
+    return text, changed
+
+
+def _decimal_decode(text: str) -> tuple[str, bool]:
+    """Decimal / U+ code-point lists, decoded in place.
+
+    Separate branch from hex decoding: a spaced hex-pair run is
+    also a list of decimal-looking numbers, and destructively
+    applying one interpretation first would erase the other.
+    """
+    changed = False
+
+    def decimal_sub(match: re.Match[str]) -> str:
+        nonlocal changed
+        codes = [
+            int(part)
+            for part in re.findall(r"[0-9]{2,3}", match.group(0))
+        ]
+        if len(codes) < 5 or any(
+            code < 32 or code > 126 for code in codes
+        ):
+            return match.group(0)
+        decoded = "".join(chr(code) for code in codes)
+        if not any(ch.isalpha() for ch in decoded):
+            return match.group(0)
+        changed = True
+        return decoded
+
+    text = _DECIMAL_CODES_RE.sub(decimal_sub, text)
+
+    def uplus_sub(match: re.Match[str]) -> str:
+        nonlocal changed
+        chars: list[str] = []
+        for part in re.findall(
+            r"U\+([0-9A-Fa-f]{4,6})", match.group(0)
+        ):
+            code = int(part, 16)
+            if code > 0x10FFFF or not chr(code).isprintable():
+                return match.group(0)
+            chars.append(chr(code))
+        changed = True
+        return "".join(chars)
+
+    text = _UPLUS_CODES_RE.sub(uplus_sub, text)
+    return text, changed
+
+
+def _hex_escape_decode(text: str) -> tuple[str, bool]:
+    changed = False
+    if "\\" in text:
+        text, escape_changed = _escape_decode(text)
+        changed = changed or escape_changed
+
+    def hex_sub(hex_match: re.Match[str]) -> str:
+        nonlocal changed
+        hex_text = (
+            hex_match.group("hexstr")
+            or hex_match.group("spaced")
+            or hex_match.group("bare")
+        )
+        if hex_match.group("bare") and len(hex_text) % 2:
+            return hex_match.group(0)
+        decoded = _decoded_hex_text(hex_text)
+        if decoded is None:
+            return hex_match.group(0)
+        changed = True
+        return decoded
+
+    text = _HEX_RUN_RE.sub(hex_sub, text)
+    return text, changed
+
+
+def _transform_printable_runs(
+    text: str, transform: Callable[[str], tuple[str, bool]]
+) -> str:
+    parts: list[str] = []
+    cursor = 0
+    changed = False
+    for match in _PRINTABLE_RUN_RE.finditer(text):
+        run = match.group(0)
+        if len(run) < 6:
+            continue
+        transformed, run_changed = transform(run)
+        if not run_changed:
+            continue
+        changed = True
+        parts.append(text[cursor:match.start()])
+        parts.append(transformed)
+        cursor = match.end()
+    if not changed:
+        return text
+    parts.append(text[cursor:])
+    return "".join(parts)
+
+
 def _decoded_runs_from_text(text: str) -> list[str]:
-    """In-place decoded variants of hex/octal runs in ``text``.
+    """In-place decoded variants of encoded runs in ``text``.
 
     Encoded forms are printable ASCII, so transforms run only
     inside printable runs (binary bytes around them are copied
     through untouched, and a stream with no plausible encoded
-    run produces no variant at all).
+    run produces no variant at all). Three decoder families --
+    hex/octal, transport (base64/base32/percent/QP/entities/
+    unicode escapes/separated hex), decimal/U+ codes -- branch
+    instead of applying destructively in sequence, because one
+    run can be several encodings at once (spaced hex pairs are
+    also decimal-looking numbers); each branch then iterates,
+    so double encoding unwraps layer by layer. Variant count
+    is capped.
     """
+    if len(text) > 262_144:
+        # Large binary haystack (raster/font bytes): whole-text
+        # variants would copy megabytes per branch. An encoded
+        # carrier is an encoded-looking printable run; decode
+        # those runs alone and return them as haystacks. Plain
+        # whole-byte needle search still runs over the original
+        # stream variant, so nothing is truncated.
+        out: list[str] = []
+        seen: set[str] = set()
+        total = 0
+        for match in _PRINTABLE_RUN_RE.finditer(text):
+            run = match.group(0).strip()
+            if len(run) < 12:
+                continue
+            encoded_chars = sum(
+                1 for ch in run
+                if ch.isalnum() or ch in "+/=_%\\&#;:.,- \t"
+            )
+            if encoded_chars < 0.85 * len(run):
+                continue
+            for variant in _decoded_runs_from_text(run):
+                if variant not in seen:
+                    seen.add(variant)
+                    out.append(variant)
+                    total += len(variant)
+                    if len(out) >= 64 or total > (1 << 20):
+                        return out
+        return out
     out: list[str] = []
-    current = text
-    for _ in range(3):
-        parts: list[str] = []
-        cursor = 0
-        changed = False
-        for match in _PRINTABLE_RUN_RE.finditer(current):
-            run = match.group(0)
-            if len(run) < 6:
-                continue
-            transformed = run
-            run_changed = False
-            if "\\" in transformed:
-                transformed, escape_changed = _escape_decode(
-                    transformed
+    seen = {text}
+    frontier = [text]
+    transforms = (_hex_escape_decode, _transport_decode, _decimal_decode)
+    max_variants = 24 if len(text) <= 65_536 else 8
+    for _depth in range(5):
+        next_frontier: list[str] = []
+        for current in frontier:
+            for transform in transforms:
+                candidate = _transform_printable_runs(
+                    current, transform
                 )
-                run_changed = run_changed or escape_changed
-
-            def hex_sub(hex_match: re.Match[str]) -> str:
-                nonlocal run_changed
-                hex_text = (
-                    hex_match.group("hexstr")
-                    or hex_match.group("spaced")
-                    or hex_match.group("bare")
-                )
-                if hex_match.group("bare") and len(hex_text) % 2:
-                    return hex_match.group(0)
-                decoded = _decoded_hex_text(hex_text)
-                if decoded is None:
-                    return hex_match.group(0)
-                run_changed = True
-                return decoded
-
-            transformed = _HEX_RUN_RE.sub(hex_sub, transformed)
-            if not run_changed:
-                continue
-            changed = True
-            parts.append(current[cursor:match.start()])
-            parts.append(transformed)
-            cursor = match.end()
-        if not changed:
+                if candidate != current and candidate not in seen:
+                    seen.add(candidate)
+                    out.append(candidate)
+                    next_frontier.append(candidate)
+                    if len(out) >= max_variants:
+                        return out
+        if not next_frontier:
             break
-        parts.append(current[cursor:])
-        current = "".join(parts)
-        if current not in out:
-            out.append(current)
+        frontier = next_frontier
     return out
+
 
 def decoded_run_texts(raw: bytes) -> list[str]:
     """Decoded hex/octal-run variants of raw bytes (latin-1 base)."""
@@ -835,6 +1769,110 @@ def sibling_join_texts(
     return out
 
 
+_RECURSIVE_JOIN_MAX_CHARS = 256 << 10
+_RECURSIVE_JOIN_CHUNK_CHARS = 64 << 10
+_RECURSIVE_JOIN_OVERLAP = 32
+# Structural vocabulary filtered out of the distinctive join
+# variant: dict keys, enum/standard names, and single characters
+# sit between the halves of a token split across nested
+# containers (DeviceN colorants: /Separation /SEC /DeviceCMYK
+# ... /Separation /RET), so the all-elements join never has the
+# halves contiguous. The distinctive join keeps only scalars
+# that are not PDF structure, where the halves are adjacent.
+_DISTINCTIVE_STOPWORDS = (
+    {key[1:] for keys in _KIND_KEYS.values() for key in keys}
+    | {name[1:] for names in _ENUM_NAME_VALUES.values()
+       for name in names}
+    | {name[1:] for name in _COLORSPACE_NAMES}
+    | {name[1:] for name in _ENCODING_NAMES}
+    | {name[1:] for name in _BLEND_MODES}
+    | {name[1:] for name in _INTENTS}
+    | {name[1:] for name in _FONT_SUBTYPES}
+    | set(_KNOWN_CID_ORDERINGS)
+    | {
+        "Adobe", "All", "None", "Identity", "Default", "True",
+        "False", "PDF", "Text", "ImageB", "ImageC", "ImageI",
+        "Helvetica", "Helvetica-Bold", "Helvetica-Oblique",
+        "Helvetica-BoldOblique", "Times-Roman", "Times-Bold",
+        "Times-Italic", "Times-BoldItalic", "Courier",
+        "Courier-Bold", "Courier-Oblique", "Courier-BoldOblique",
+        "Symbol", "ZapfDingbats", "WinAnsiEncoding",
+        "MacRomanEncoding", "StandardEncoding", "PDFDocEncoding",
+        "Separation", "DeviceN", "ICCBased", "Indexed", "Pattern",
+        "CalGray", "CalRGB", "Lab", "Transparency", "Alpha",
+        "Luminosity", "Artifact", "Span", "Figure", "Top",
+        "Bottom", "Length", "Filter", "DecodeParms", "FlateDecode",
+        "ASCIIHexDecode", "ASCII85Decode", "LZWDecode",
+        "RunLengthDecode", "CCITTFaxDecode", "JBIG2Decode",
+        "DCTDecode", "JPXDecode", "Crypt",
+    }
+)
+
+
+def join_texts_from_sequences(
+    sequences: Iterable[Sequence[str]],
+) -> list[str]:
+    """Recursive joined haystacks from flattened scalar sequences.
+
+    Each sequence is a container subtree's scalar texts (keys,
+    string/Name values, content operands) in depth-first order.
+    A token split across nested containers -- [[SEC],[RET]],
+    {A:{X:SEC},B:{Y:RET}}, DeviceN colorant names -- is in no
+    single string and no one-level sibling join; the flattened
+    join is. A distinctive variant (structural vocabulary and
+    single characters filtered out) joins halves separated by
+    intervening keys/enum names. Long sequences join in
+    overlapping chunks so a split crossing a chunk boundary is
+    still one haystack without materializing an unbounded join.
+    """
+    out: list[str] = []
+    seen: set[str] = set()
+    variants: list[list[str]] = []
+    for sequence in sequences:
+        variants.append(list(sequence))
+        distinctive = [
+            text for text in sequence
+            if len(text) > 1 and text not in _DISTINCTIVE_STOPWORDS
+        ]
+        if 2 <= len(distinctive) < len(sequence):
+            variants.append(distinctive)
+    for sequence in variants:
+        seq = [text for text in sequence if text]
+        if len(seq) < 2:
+            continue
+        total = sum(len(text) for text in seq)
+        chunks: list[list[str]] = []
+        if total <= _RECURSIVE_JOIN_MAX_CHARS:
+            chunks.append(seq)
+        else:
+            start = 0
+            while start < len(seq):
+                end = start
+                size = 0
+                while end < len(seq) and (
+                    size + len(seq[end])
+                    <= _RECURSIVE_JOIN_CHUNK_CHARS
+                    or end == start
+                ):
+                    size += len(seq[end])
+                    end += 1
+                chunks.append(seq[start:end])
+                if end >= len(seq):
+                    break
+                start = max(start + 1, end - _RECURSIVE_JOIN_OVERLAP)
+        for chunk in chunks:
+            if len(chunk) < 2:
+                continue
+            # No space-joined variant: collapse/compact haystack
+            # forms and detector_compact already cover spaced
+            # splits, and the extra join doubles haystack volume.
+            joined = "".join(chunk)
+            if joined and joined not in seen:
+                seen.add(joined)
+                out.append(joined)
+    return out
+
+
 def _operand_strings(obj: Any, out: list[str], names: set[str],
                      carrier: list[bool],
                      name_texts: list[str] | None = None) -> None:
@@ -896,7 +1934,7 @@ def content_stream_info(stream: Any) -> dict[str, Any]:
 
     info: dict[str, Any] = {
         "names": set(), "texts": [], "strings": [],
-        "carrier": False, "parse_failed": False,
+        "name_texts": [], "carrier": False, "parse_failed": False,
     }
     try:
         instructions = pikepdf.parse_content_stream(stream)
@@ -920,6 +1958,9 @@ def content_stream_info(stream: Any) -> dict[str, Any]:
             )
     info["carrier"] = carrier[0]
     info["strings"] = [s for s in strings if s]
+    info["name_texts"] = list(
+        dict.fromkeys(t for t in name_texts if t)
+    )
     texts = list(dict.fromkeys(s for s in strings if s))
     if len(texts) > 1:
         texts.append("".join(texts))
@@ -1021,9 +2062,12 @@ def extract_graph_texts(start_nodes: Sequence[Any]) -> dict[str, Any]:
         if len(flat) >= 2:
             add_text("".join(flat), True)
             add_text(" ".join(flat), True)
-    # Stack entries: (obj, context_key, is_content_stream)
-    stack: list[tuple[Any, str, bool]] = [
-        (node, "", False) for node in start_nodes if node is not None
+    # Stack entries: (obj, context_key, is_content_stream,
+    # parent_kind). Parent kind drives the narrowed structural
+    # exemption and allowlist classification of children.
+    stack: list[tuple[Any, str, bool, str]] = [
+        (node, "", False, "")
+        for node in start_nodes if node is not None
     ]
     steps = 0
     while stack:
@@ -1032,7 +2076,7 @@ def extract_graph_texts(start_nodes: Sequence[Any]) -> dict[str, Any]:
             truncated = True
             text_truncated = True
             break
-        obj, context_key, is_content = stack.pop()
+        obj, context_key, is_content, parent_kind = stack.pop()
         try:
             og = obj.objgen
         except Exception:
@@ -1043,7 +2087,9 @@ def extract_graph_texts(start_nodes: Sequence[Any]) -> dict[str, Any]:
             seen_objgens.add(og)
         try:
             if isinstance(obj, pikepdf.String):
-                structural = context_key in _STRUCTURAL_STRING_KEYS
+                structural = structural_string(
+                    parent_kind, context_key, str(obj)
+                )
                 try:
                     add_text(str(obj), not structural)
                 except Exception:
@@ -1061,6 +2107,7 @@ def extract_graph_texts(start_nodes: Sequence[Any]) -> dict[str, Any]:
                     add_text(text, True)
                     add_text("/" + text, True)
             elif isinstance(obj, (pikepdf.Stream, pikepdf.Dictionary)):
+                kind = classify_dict(obj, context_key, parent_kind) or ""
                 if isinstance(obj, pikepdf.Stream):
                     if id(obj) not in seen_stream_ids:
                         seen_stream_ids.add(id(obj))
@@ -1085,10 +2132,11 @@ def extract_graph_texts(start_nodes: Sequence[Any]) -> dict[str, Any]:
                     )
                     add_text(key_text, True)
                     add_text(key, True)
+                    scalar = scalar_text(value)
                     pairs.append((
                         key_text,
-                        scalar_text(value),
-                        key not in _STRUCTURAL_STRING_KEYS,
+                        scalar,
+                        not structural_string(kind, key, scalar),
                     ))
                 add_siblings(pairs)
                 add_sibling_stream_joins([
@@ -1100,10 +2148,26 @@ def extract_graph_texts(start_nodes: Sequence[Any]) -> dict[str, Any]:
                     for key, value in items
                 ])
                 for key, value in items:
+                    if kind == "resource_category":
+                        # Entry value: context stays the category.
+                        child_context, child_parent = (
+                            context_key, kind,
+                        )
+                    elif kind == "colorants":
+                        child_context, child_parent = (
+                            "/ColorSpace", kind,
+                        )
+                    elif kind == "dotgain":
+                        child_context, child_parent = (
+                            "/Function", kind,
+                        )
+                    else:
+                        child_context, child_parent = key, kind
                     stack.append((
-                        value, key,
+                        value, child_context,
                         key == "/Contents"
-                        or context_key == "/CharProcs",
+                        or kind == "charprocs",
+                        child_parent,
                     ))
             elif isinstance(obj, pikepdf.Array):
                 children = list(obj)
@@ -1118,14 +2182,221 @@ def extract_graph_texts(start_nodes: Sequence[Any]) -> dict[str, Any]:
                     )
                     for child in children
                 ])
-                for value in children:
-                    stack.append((value, context_key, is_content))
+                for index, value in enumerate(children):
+                    child_context, child_parent = (
+                        array_element_context(
+                            parent_kind, context_key, obj, index
+                        )
+                    )
+                    stack.append((
+                        value, child_context, is_content,
+                        child_parent,
+                    ))
         except Exception:
             # An unreadable node means the haystack set is
             # incomplete: truncation, not a clean bill.
             truncated = True
             text_truncated = True
             continue
+
+    # Recursive joins backstop: flattened scalar sequences per
+    # container subtree (stored / key-sorted / reverse orders),
+    # plus numeric-code arrays decoded as text. This catches a
+    # token split across nested containers or encoded as code
+    # points in a carrier the allowlist kept, where one-level
+    # sibling joins cannot see it.
+    join_cache: dict[
+        tuple[int, int],
+        tuple[list[tuple[str, bool]], list[int]],
+    ] = {}
+    join_visiting: set[tuple[int, int]] = set()
+    join_steps = 0
+
+    def cap_sequence(
+        seq: list[tuple[str, bool]],
+    ) -> list[tuple[str, bool]]:
+        if len(seq) > 8192:
+            return seq[:4096] + seq[-4096:]
+        return seq
+
+    def collect(
+        obj: Any, context_key: str, parent_kind: str,
+        is_content: bool, depth: int,
+    ) -> tuple[list[tuple[str, bool]], list[int]]:
+        nonlocal join_steps, truncated, text_truncated
+        if depth > 100:
+            truncated = True
+            text_truncated = True
+            return [], []
+        join_steps += 1
+        if join_steps > _MAX_WALK_STEPS:
+            truncated = True
+            text_truncated = True
+            return [], []
+        try:
+            og = obj.objgen
+        except Exception:
+            og = (0, 0)
+        if og != (0, 0):
+            if og in join_cache:
+                return join_cache[og]
+            if og in join_visiting:
+                return [], []
+            join_visiting.add(og)
+        seq: list[tuple[str, bool]] = []
+        nums: list[int] = []
+        try:
+            if isinstance(obj, pikepdf.String):
+                text = str(obj)
+                seq = [(
+                    text,
+                    not structural_string(
+                        parent_kind, context_key, text
+                    ),
+                )]
+            elif isinstance(obj, pikepdf.Name):
+                text = scalar_text(obj)
+                seq = [(text, True)] if text else []
+            elif isinstance(obj, bool):
+                seq = []
+            elif isinstance(obj, int):
+                nums = [obj]
+            elif isinstance(obj, pikepdf.Array):
+                child_seqs: list[list[tuple[str, bool]]] = []
+                for index, child in enumerate(list(obj)):
+                    child_context, child_parent = (
+                        array_element_context(
+                            parent_kind, context_key, obj, index
+                        )
+                    )
+                    child_seq, child_nums = collect(
+                        child, child_context, child_parent,
+                        is_content, depth + 1,
+                    )
+                    child_seqs.append(child_seq)
+                    nums.extend(child_nums)
+                if (
+                    len(nums) >= 4
+                    and all(32 <= n <= 126 for n in nums)
+                    and not any(child_seqs)
+                ):
+                    decoded = "".join(chr(n) for n in nums)
+                    if any(ch.isalpha() for ch in decoded):
+                        add_text(decoded, True)
+                        seq = [(decoded, True)]
+                    else:
+                        seq = []
+                else:
+                    seq = [
+                        entry
+                        for child_seq in child_seqs
+                        for entry in child_seq
+                    ]
+                    for joined in join_texts_from_sequences([
+                        [text for text, _d in seq],
+                    ]):
+                        add_text(joined, False)
+                    for joined in join_texts_from_sequences([
+                        [text for text, det in seq if det],
+                    ]):
+                        add_text(joined, True)
+            elif isinstance(obj, (pikepdf.Stream, pikepdf.Dictionary)):
+                kind = classify_dict(obj, context_key, parent_kind) or ""
+                content_seq: list[tuple[str, bool]] = []
+                if isinstance(obj, pikepdf.Stream):
+                    subtype = str(obj.get("/Subtype", ""))
+                    obj_type = str(obj.get("/Type", ""))
+                    if is_content or subtype in (
+                        "/Form", "/Pattern",
+                    ) or obj_type == "/Pattern":
+                        info = cached_content_info(obj)
+                        content_seq = [
+                            (text, True)
+                            for text in (
+                                info["strings"] + info["name_texts"]
+                            )
+                        ]
+                keyed: list[
+                    tuple[str, list[tuple[str, bool]]]
+                ] = []
+                for key, value in [
+                    (str(k), v) for k, v in obj.items()
+                ]:
+                    key_text = (
+                        key[1:] if key.startswith("/") else key
+                    )
+                    if kind == "resource_category":
+                        child_context, child_parent = (
+                            context_key, kind,
+                        )
+                    elif kind == "colorants":
+                        child_context, child_parent = (
+                            "/ColorSpace", kind,
+                        )
+                    elif kind == "dotgain":
+                        child_context, child_parent = (
+                            "/Function", kind,
+                        )
+                    else:
+                        child_context, child_parent = key, kind
+                    child_seq, _child_nums = collect(
+                        value, child_context, child_parent,
+                        key == "/Contents" or kind == "charprocs",
+                        depth + 1,
+                    )
+                    keyed.append((
+                        key_text,
+                        [(key_text, True)] + child_seq,
+                    ))
+                orders = [
+                    keyed,
+                    sorted(keyed, key=lambda entry: entry[0]),
+                    list(reversed(keyed)),
+                    list(reversed(
+                        sorted(keyed, key=lambda entry: entry[0])
+                    )),
+                ]
+                sequences: list[list[tuple[str, bool]]] = []
+                seen_orders: set[tuple[str, ...]] = set()
+                for order in orders:
+                    order_key = tuple(k for k, _s in order)
+                    if order_key in seen_orders:
+                        continue
+                    seen_orders.add(order_key)
+                    flat = [
+                        entry
+                        for _k, entry_seq in order
+                        for entry in entry_seq
+                    ]
+                    sequences.append(content_seq + flat)
+                    if content_seq:
+                        sequences.append(flat + content_seq)
+                for sequence in sequences:
+                    for joined in join_texts_from_sequences([
+                        [text for text, _d in sequence],
+                    ]):
+                        add_text(joined, False)
+                    for joined in join_texts_from_sequences([
+                        [text for text, det in sequence if det],
+                    ]):
+                        add_text(joined, True)
+                seq = sequences[0] if sequences else content_seq
+                nums = []
+        except Exception:
+            truncated = True
+            text_truncated = True
+            seq, nums = [], []
+        finally:
+            if og != (0, 0):
+                join_visiting.discard(og)
+        seq = cap_sequence(seq)
+        if og != (0, 0):
+            join_cache[og] = (seq, nums)
+        return seq, nums
+
+    for node in start_nodes:
+        if node is not None:
+            collect(node, "", "", False, 0)
     return {
         "texts": texts,
         "detector_texts": detector_texts,
@@ -1271,20 +2542,26 @@ def object_inventory(data: bytes) -> dict[str, int]:
             for key, channel in _PAGE_FORBIDDEN.items():
                 if key in page:
                     counts[channel] += 1
-        # Reachable-graph walk for anywhere-forbidden keys and
-        # typed hidden-channel streams/dicts. Content streams are
-        # also parsed: inline marked-content property dicts
-        # (ActualText/Alt/E) and /OC operators live inside stream
-        # bytes, invisible to the dict walk.
+        # Reachable-graph walk for anywhere-forbidden keys, typed
+        # hidden-channel streams/dicts, and the copied-page
+        # allowlist: an unknown dict/stream kind, a non-allowlisted
+        # (custom) key in a known kind, an external stream file,
+        # or an invalid enum/structural value is residue, so the
+        # proof does not depend on enumerating carrier keys.
+        # Content streams are also parsed: inline marked-content
+        # property dicts (ActualText/Alt/E) and /OC operators live
+        # inside stream bytes, invisible to the dict walk.
         seen: set[tuple[int, int]] = set()
-        stack: list[tuple[Any, str, bool]] = [(root, "", False)]
+        stack: list[tuple[Any, str, bool, str]] = [
+            (root, "", False, "")
+        ]
         steps = 0
         while stack:
             steps += 1
             if steps > _MAX_WALK_STEPS:
                 counts["body_text"] += 1
                 break
-            obj, context_key, is_content = stack.pop()
+            obj, context_key, is_content, parent_kind = stack.pop()
             try:
                 og = obj.objgen
             except Exception:
@@ -1296,6 +2573,10 @@ def object_inventory(data: bytes) -> dict[str, int]:
             if isinstance(obj, (pikepdf.Dictionary, pikepdf.Stream)):
                 obj_type = str(obj.get("/Type", ""))
                 subtype = str(obj.get("/Subtype", ""))
+                kind = classify_dict(obj, context_key, parent_kind)
+                if kind is None:
+                    counts["body_text"] += 1
+                allowed = allowed_keys(kind)
                 if obj_type == "/Metadata" or subtype == "/XML":
                     counts["xmp_metadata"] += 1
                 if obj_type == "/EmbeddedFile":
@@ -1321,28 +2602,54 @@ def object_inventory(data: bytes) -> dict[str, int]:
                         counts["body_text"] += 1
                 for key, value in obj.items():
                     key = str(key)
-                    # Resource entry names are arbitrary names, not
-                    # hidden-channel keys: a font named /E inside
-                    # /Resources/Font is not expansion text.
-                    if not context_key.startswith("/Resources/"):
+                    # Name-table entry names are arbitrary names,
+                    # not hidden-channel keys: a font named /E
+                    # inside /Resources/Font is not expansion text.
+                    if allowed is not None:
                         channel = _ANY_FORBIDDEN.get(key)
                         if channel:
                             counts[channel] += 1
+                        elif kind is not None and key not in allowed:
+                            counts["body_text"] += 1
+                        elif kind is not None and not value_ok(
+                            kind, key, value
+                        ):
+                            counts["body_text"] += 1
                     # /Parent, /P, /Pg are followed, not skipped:
                     # an orphan structure parent / page reachable
                     # only through a back-reference is still
                     # residue (visited set breaks cycles).
-                    child_context = key
-                    if context_key == "/Resources":
-                        child_context = "/Resources" + key
+                    if kind == "resource_category":
+                        child_context, child_parent = (
+                            context_key, kind,
+                        )
+                    elif kind == "colorants":
+                        child_context, child_parent = (
+                            "/ColorSpace", kind,
+                        )
+                    elif kind == "dotgain":
+                        child_context, child_parent = (
+                            "/Function", kind,
+                        )
+                    else:
+                        child_context, child_parent = key, kind or ""
                     stack.append((
                         value, child_context,
                         key == "/Contents"
-                        or context_key == "/CharProcs",
+                        or kind == "charprocs",
+                        child_parent,
                     ))
             elif isinstance(obj, pikepdf.Array):
-                for value in obj:
-                    stack.append((value, context_key, is_content))
+                for index, value in enumerate(list(obj)):
+                    child_context, child_parent = (
+                        array_element_context(
+                            parent_kind, context_key, obj, index
+                        )
+                    )
+                    stack.append((
+                        value, child_context, is_content,
+                        child_parent,
+                    ))
     # Incremental history: a fresh single-revision file has exactly
     # one %%EOF and one startxref. Extra revisions mean superseded
     # objects (the incremental_update sentinel channel) survive.
@@ -1565,7 +2872,11 @@ def verify_output(
         for text in texts:
             if not text or text in seen:
                 continue
-            for variant in (text, normalize_collapse(text)):
+            for variant in (
+                text,
+                normalize_collapse(text),
+                detector_compact(text),
+            ):
                 if not variant or variant in seen:
                     continue
                 seen.add(variant)
@@ -1612,17 +2923,20 @@ def verify_output(
                     needle, whole_word, casefold
                 )
                 for haystack in haystacks["needle"]:
+                    # Boolean per haystack: exact occurrence
+                    # counts in a multi-megabyte raster stream
+                    # are not worth a full findall scan; any
+                    # hit is residue.
                     if casefold and casefold_expansion_risk(
                         haystack, needle
                     ):
                         folded_pattern = split_needle_pattern(
                             needle.casefold(), whole_word, False
                         )
-                        raw_residue += len(folded_pattern.findall(
-                            haystack.casefold()
-                        ))
-                    else:
-                        raw_residue += len(pattern.findall(haystack))
+                        if folded_pattern.search(haystack.casefold()):
+                            raw_residue += 1
+                    elif pattern.search(haystack):
+                        raw_residue += 1
             if need_detector:
                 raw_detector_hits += detector_count(
                     haystacks["detector"]
@@ -1678,8 +2992,8 @@ def verify_output(
                 + rb"(?![0-9A-Za-z_])",
                 re.IGNORECASE if casefold else 0,
             )
-            hits += len(split_pattern.findall(data))
-            hits += len(split_pattern.findall(decompressed))
+            hits += bool(split_pattern.search(data))
+            hits += bool(split_pattern.search(decompressed))
             for encoding in ("utf-16-be", "utf-16-le"):
                 form = needle.encode(encoding, "ignore")
                 if not form:
@@ -1689,8 +3003,8 @@ def verify_output(
                     + rb"(?![0-9A-Za-z_])",
                     re.IGNORECASE if casefold else 0,
                 )
-                hits += len(pattern.findall(data))
-                hits += len(pattern.findall(decompressed))
+                hits += bool(pattern.search(data))
+                hits += bool(pattern.search(decompressed))
             return hits
         if len(needle) < 2:
             return hits
@@ -1703,7 +3017,7 @@ def verify_output(
                 rb"(?:\s|-\s+)*".join(compact_chars),
                 re.IGNORECASE if casefold else 0,
             )
-            hits += len(split_pattern.findall(decompressed))
+            hits += bool(split_pattern.search(decompressed))
         for form in needle_byte_forms(needle):
             hits += data.count(form)
             hits += decompressed.count(form)

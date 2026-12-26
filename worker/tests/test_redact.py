@@ -447,13 +447,17 @@ def test_regex_and_pii_targets_detector_rerun(tmp_path):
     ] == 0
     out = produced_bytes(ctx, result)
     for needle in (
-        b"synthetic.user@example.com", b"4111", b"123-45-6789",
+        # Not bare b"4111": it is a substring of /Length values.
+        b"synthetic.user@example.com", b"4111 1111", b"123-45-6789",
         b"1990-01-15", b"X1234567", b"ZX-98765",
     ):
         assert needle not in out
         assert needle not in verify_engine.decompressed_bytes(
             out, tmp_path
         )
+    assert "4111" not in "\n".join(
+        verify_engine.extract_text_pdfium(out)
+    )
 
 
 def test_pii_all_and_address(tmp_path):
@@ -923,8 +927,15 @@ def _custom_string_pdf(page1_lines, custom_value: str) -> bytes:
 
 def test_probe2_locate_always_searches_graph(tmp_path):
     """Regex/PII/text second occurrences in the graph are found
-    even when page text already matched (or never did)."""
-    # Regex: page match + different graph-only match on copied page.
+    even when page text already matched (or never did).
+
+    Structural round: the graph-only occurrence sits in a
+    custom form-dict key, so the allowlist strips it and the
+    page copies instead of burning whole; absence is still
+    proved. A graph-only text target still counts as matched
+    (no typo failure) even though its carrier is stripped.
+    """
+    # Regex: page match + different graph-only match, stripped.
     data = _custom_string_pdf(["Ref ZX-11111 here"], "note ZX-22222")
     ctx, _ = make_ctx(tmp_path / "regex", data, {
         "mode": "preview",
@@ -934,12 +945,12 @@ def test_probe2_locate_always_searches_graph(tmp_path):
     result = redact.run(ctx)
     assert result["data"]["verification_report"][
         "affected_pages"
-    ] == [1, 2]
+    ] == [1]
     _assert_absent_everywhere(
         produced_bytes(ctx, result), ["ZX-11111", "ZX-22222"],
         tmp_path,
     )
-    # PII: graph-only email, no page-text hit at all.
+    # PII: graph-only email, no page-text hit at all; stripped.
     data = _custom_string_pdf(
         ["Only public text"], "mail graph.only@example.org"
     )
@@ -951,12 +962,12 @@ def test_probe2_locate_always_searches_graph(tmp_path):
     result = redact.run(ctx)
     assert result["data"]["verification_report"][
         "affected_pages"
-    ] == [2]
+    ] == []
     _assert_absent_everywhere(
         produced_bytes(ctx, result), ["graph.only@example.org"],
         tmp_path,
     )
-    # Text: case-variant second occurrence in the graph.
+    # Text: case-variant second occurrence in the graph, stripped.
     data = _custom_string_pdf(
         ["Secret GRAPHSECRET99 here"], "graphsecret99"
     )
@@ -968,20 +979,51 @@ def test_probe2_locate_always_searches_graph(tmp_path):
     result = redact.run(ctx)
     assert result["data"]["verification_report"][
         "affected_pages"
-    ] == [1, 2]
+    ] == [1]
     out = produced_bytes(ctx, result)
     assert b"graphsecret99" not in out.lower()
+    # Text only in the stripped graph carrier: matched, not a typo.
+    data = _custom_string_pdf(
+        ["Only public text"], "GRAPHONLYTOKEN5"
+    )
+    ctx, _ = make_ctx(tmp_path / "graphonly", data, {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "GRAPHONLYTOKEN5"}],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == []
+    _assert_absent_everywhere(
+        produced_bytes(ctx, result), ["GRAPHONLYTOKEN5"], tmp_path
+    )
 
 
 def _carrier_doc(payload: bytes | str, *, stream: bool) -> bytes:
+    """Payload in an allowlisted carrier (image XObject stream
+    bytes, or an Indexed colorspace lookup string), so verify
+    tests exercise needle/detector detection rather than the
+    inventory allowlist rejecting a custom key."""
     import pikepdf
+    from pikepdf import Array, Dictionary, Name
 
     pdf = pikepdf.new()
     page = _text_page(pdf, ["Only public text"])
     if stream:
-        page.CustomStream = pdf.make_stream(payload)  # type: ignore[arg-type]
+        image = pdf.make_stream(payload)  # type: ignore[arg-type]
+        image.Type = Name("/XObject")
+        image.Subtype = Name("/Image")
+        image.Width = 10
+        image.Height = 3
+        image.ColorSpace = Name("/DeviceRGB")
+        image.BitsPerComponent = 8
+        page.Resources.XObject = Dictionary(Im1=image)
     else:
-        page.CustomNote = payload
+        page.Resources.ColorSpace = Dictionary(CS1=Array([
+            Name("/Indexed"), Name("/DeviceRGB"), 255,
+            pikepdf.String(str(payload).encode("latin-1")),
+        ]))
     buf = io.BytesIO()
     pdf.save(buf, compress_streams=False)
     return buf.getvalue()
@@ -1267,7 +1309,8 @@ def test_round2_sibling_string_joined_haystacks(tmp_path):
     import pikepdf
     from pikepdf import Array, Dictionary
 
-    # Text token split across sibling strings in an array.
+    # Text token split across sibling strings in a custom array:
+    # allowlist strips the carrier, page copies, token absent.
     pdf = pikepdf.new()
     _text_page(pdf, ["Page one SIBLINGTOKEN7"])
     page2 = _text_page(pdf, ["Page two public"])
@@ -1282,7 +1325,7 @@ def test_round2_sibling_string_joined_haystacks(tmp_path):
     result = redact.run(ctx)
     assert result["data"]["verification_report"][
         "affected_pages"
-    ] == [1, 2]
+    ] == [1]
     _assert_absent_everywhere(
         produced_bytes(ctx, result), ["SIBLINGTOKEN7"], tmp_path
     )
@@ -1293,7 +1336,7 @@ def test_round2_sibling_string_joined_haystacks(tmp_path):
             tmp_dir=tmp_path,
         )
 
-    # Regex value split across sibling dict string values.
+    # Regex value split across sibling custom dict values: stripped.
     pdf = pikepdf.new()
     _text_page(pdf, ["Ref ZX-11111 here"])
     page2 = _text_page(pdf, ["Page two public"])
@@ -1308,7 +1351,7 @@ def test_round2_sibling_string_joined_haystacks(tmp_path):
     result = redact.run(ctx)
     assert result["data"]["verification_report"][
         "affected_pages"
-    ] == [1, 2]
+    ] == [1]
     _assert_absent_everywhere(
         produced_bytes(ctx, result), ["ZX-11111", "ZX-22222"],
         tmp_path,
@@ -1319,7 +1362,7 @@ def test_round2_name_values_and_keys_haystacks(tmp_path):
     import pikepdf
     from pikepdf import Dictionary, Name
 
-    # Token as a Name value and as a dict key on the copied page.
+    # Token as a custom Name value and dict key: stripped, copied.
     pdf = pikepdf.new()
     _text_page(pdf, ["Page one NAMETOKEN8"])
     page2 = _text_page(pdf, ["Page two public"])
@@ -1340,7 +1383,7 @@ def test_round2_name_values_and_keys_haystacks(tmp_path):
     result = redact.run(ctx)
     assert result["data"]["verification_report"][
         "affected_pages"
-    ] == [1, 2]
+    ] == [1]
     _assert_absent_everywhere(
         produced_bytes(ctx, result),
         ["NAMETOKEN8", "KEYTOKEN9"], tmp_path,
@@ -1351,7 +1394,7 @@ def test_round2_name_values_and_keys_haystacks(tmp_path):
             tmp_dir=tmp_path,
         )
 
-    # Regex value as a Name operand/value.
+    # Regex value as a custom Name value: stripped, copied.
     pdf = pikepdf.new()
     _text_page(pdf, ["Ref ZX-11111 here"])
     page2 = _text_page(pdf, ["Page two public"])
@@ -1366,7 +1409,7 @@ def test_round2_name_values_and_keys_haystacks(tmp_path):
     result = redact.run(ctx)
     assert result["data"]["verification_report"][
         "affected_pages"
-    ] == [1, 2]
+    ] == [1]
 
 
 def test_round2_encoded_forms_compose_case_whole_word(tmp_path):
@@ -1424,16 +1467,29 @@ def test_round2_encoded_forms_compose_case_whole_word(tmp_path):
     assert report["residue_count"] == 0
 
     # Location: whole-word case-insensitive target whose only
-    # copied-page occurrence is hex-encoded lower case.
+    # copied-page occurrence is hex-encoded lower case in an
+    # allowlisted image stream: the page burns whole.
     import pikepdf
+    from pikepdf import Dictionary, Name
 
     pdf = pikepdf.new()
     _text_page(pdf, ["Page one public"])
     page2 = _text_page(pdf, ["Page two public"])
     token = "WHOLEHEXTOKEN5"
-    page2.CustomStream = pdf.make_stream(
+    image = pdf.make_stream(
         b"\x00\xff <" + token.lower().encode().hex().encode()
         + b"> \xff\x00"
+    )
+    image.Type = Name("/XObject")
+    image.Subtype = Name("/Image")
+    image.Width = 10
+    image.Height = 3
+    image.ColorSpace = Name("/DeviceRGB")
+    image.BitsPerComponent = 8
+    page2.Resources.XObject = Dictionary(Im1=image)
+    page2.Contents = pdf.make_stream(
+        b"q 10 0 0 3 72 600 cm /Im1 Do Q "
+        b"BT /F1 14 Tf 72 720 Td (Page two public) Tj ET"
     )
     buf = io.BytesIO()
     pdf.save(buf, compress_streams=False)
@@ -1595,3 +1651,546 @@ def test_round2_sibling_streams_and_encoded_string_value(tmp_path):
             buf.getvalue(), needles=["STRINGTOKEN4"],
             tmp_dir=tmp_path,
         )
+
+
+# --- U3.3 structural round regressions -------------------------------
+#
+# Allowlist copied page dicts/streams (strip unknown custom),
+# narrow structural exemption, compact detectors, recursive
+# joins / encoded decoders as backstop. Each case is a leak the
+# denylist round allowed: unknown custom carriers copied
+# verbatim, card numbers exempted by /Ordering//DA, spaced PII
+# invisible to detectors, tokens split across nested containers
+# or transport-encoded in surviving carriers.
+
+
+def _lookup_carrier_pdf(page1_lines, payload: str) -> bytes:
+    """Page 2 with ``payload`` in an allowlisted Indexed
+    colorspace lookup string, referenced from content."""
+    import pikepdf
+    from pikepdf import Array, Dictionary, Name
+
+    pdf = pikepdf.new()
+    _text_page(pdf, page1_lines)
+    page2 = _text_page(pdf, ["Page two public"])
+    page2.Resources.ColorSpace = Dictionary(CS1=Array([
+        Name("/Indexed"), Name("/DeviceRGB"), 255,
+        pikepdf.String(payload.encode("latin-1")),
+    ]))
+    page2.Contents = pdf.make_stream(
+        b"/CS1 cs 0 scn BT /F1 14 Tf 72 720 Td "
+        b"(Page two public) Tj ET"
+    )
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    return buf.getvalue()
+
+
+def test_structural_allowlist_strips_unknown_custom(tmp_path):
+    import pikepdf
+    from pikepdf import Array, Dictionary, Name
+
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one ALLOWTOKEN1"])
+    page2 = _text_page(pdf, ["Page two public"])
+    # Unknown custom keys at every level of the copied graph,
+    # carrying the target and unrelated hidden text alike.
+    page2.VendorData = Dictionary(
+        Note="ALLOWTOKEN1", Deep=Dictionary(Note2="UNRELATEDHIDDEN1")
+    )
+    page2.Lang = "UNRELATEDHIDDEN2"
+    font = page2.Resources.Font.F1
+    font.CustomNote = "UNRELATEDHIDDEN3"
+    font.DA = "UNRELATEDHIDDEN4"
+    font.CharSet = "UNRELATEDHIDDEN5"
+    page2.Resources.CustomCategory = Dictionary(
+        X="UNRELATEDHIDDEN6"
+    )
+    form = pdf.make_stream(b"BT /F1 12 Tf 0 20 Td (form) Tj ET")
+    form.Type = Name("/XObject")
+    form.Subtype = Name("/Form")
+    form.BBox = Array([0, 0, 100, 50])
+    form.Resources = Dictionary(Font=Dictionary(F1=_font(pdf)))
+    form.CustomNote = "UNRELATEDHIDDEN7"
+    form.Name = Name("/UNRELATEDHIDDEN8")
+    image = pdf.make_stream(b"\xff\x00\x00" * 4)
+    image.Type = Name("/XObject")
+    image.Subtype = Name("/Image")
+    image.Width = 2
+    image.Height = 2
+    image.ColorSpace = Name("/DeviceRGB")
+    image.BitsPerComponent = 8
+    image.CustomNote = "UNRELATEDHIDDEN9"
+    image.Alternates = Array([Dictionary(
+        Image=image, DefaultForPrinting=True,
+    )])
+    extgstate = Dictionary(
+        Type=Name("/ExtGState"), CA=0.5,
+        BM=Array([Name("/Normal"), Name("/Multiply")]),
+        CustomNote="UNRELATEDHIDDEN10",
+    )
+    page2.Resources.XObject = Dictionary(
+        UsedForm=form, Im1=image,
+    )
+    page2.Resources.ExtGState = Dictionary(GS1=extgstate)
+    page2.Contents = pdf.make_stream(
+        b"/GS1 gs BT /F1 14 Tf 72 720 Td (Page two public) Tj ET "
+        b"q 100 0 0 50 72 600 cm /UsedForm Do Q "
+        b"q 2 0 0 2 72 500 cm /Im1 Do Q"
+    )
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    ctx, _ = make_ctx(tmp_path, buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "ALLOWTOKEN1"}],
+        "re_ocr": False, "dpi": 150,
+    })
+    result = redact.run(ctx)
+    # Stripped, not burned: page 2 copies with its text layer.
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1]
+    out = produced_bytes(ctx, result)
+    assert "Page two public" in verify_engine.extract_text_pdfium(
+        out
+    )[1]
+    _assert_absent_everywhere(
+        out,
+        ["ALLOWTOKEN1"] + [
+            f"UNRELATEDHIDDEN{i}" for i in range(1, 11)
+        ],
+        tmp_path,
+    )
+    with pikepdf.open(io.BytesIO(out)) as out_pdf:
+        page = out_pdf.pages[1]
+        assert "/VendorData" not in page
+        assert "/Lang" not in page
+        assert "/CustomCategory" not in page.Resources
+        assert "/CustomNote" not in page.Resources.Font.F1
+        assert "/DA" not in page.Resources.Font.F1
+        form_out = page.Resources.XObject.UsedForm
+        assert "/CustomNote" not in form_out
+        assert "/Name" not in form_out
+        image_out = page.Resources.XObject.Im1
+        assert "/CustomNote" not in image_out
+        assert "/Alternates" not in image_out
+        assert "/CustomNote" not in page.Resources.ExtGState.GS1
+    # Verifier inventory alone flags unknown custom keys/kinds.
+    inventory = verify_engine.object_inventory(buf.getvalue())
+    assert sum(inventory.values()) > 0
+    with pytest.raises(verify_engine.ResidueError):
+        verify_engine.verify_output(
+            buf.getvalue(), needles=[], tmp_dir=tmp_path,
+        )
+
+
+def test_structural_exemption_narrowed(tmp_path):
+    import pikepdf
+    from pikepdf import Dictionary
+
+    # Unit: only exact Registry/Ordering in CIDSystemInfo exempt.
+    assert verify_engine.structural_string(
+        "cid_system_info", "/Registry", "Adobe"
+    )
+    assert verify_engine.structural_string(
+        "cid_system_info", "/Ordering", "Identity"
+    )
+    for kind, key, value in (
+        ("cid_system_info", "/Ordering", "4111111111111111"),
+        ("cid_system_info", "/Registry", "4111111111111111"),
+        ("font", "/DA", "4111111111111111"),
+        ("page", "/Lang", "4111111111111111"),
+        ("font", "/ID", "4111111111111111"),
+        ("", "/Ordering", "Identity"),
+    ):
+        assert not verify_engine.structural_string(kind, key, value)
+
+    card = "4111111111111111"
+    # Card only in /Ordering: invalid structural value promotes
+    # the page to raster; the card does not copy.
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one public"])
+    page2 = _text_page(pdf, ["Page two public"])
+    page2.Resources.Font.F1.CIDSystemInfo = Dictionary(
+        Registry="Adobe", Ordering=card, Supplement=0,
+    )
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    ctx, _ = make_ctx(tmp_path / "ordering", buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "pii", "categories": ["card_number"]}],
+        "re_ocr": False, "dpi": 150,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [2]
+    _assert_absent_everywhere(
+        produced_bytes(ctx, result), [card], tmp_path
+    )
+    # Card in /DA//Lang//ID custom slots: stripped, page copies.
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one public"])
+    page2 = _text_page(pdf, ["Page two public"])
+    page2.Lang = card
+    page2.Resources.Font.F1.DA = card
+    page2.Resources.Font.F1.ID = card
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    ctx, _ = make_ctx(tmp_path / "custom", buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "pii", "categories": ["card_number"]}],
+        "re_ocr": False, "dpi": 150,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == []
+    _assert_absent_everywhere(
+        produced_bytes(ctx, result), [card], tmp_path
+    )
+    # Legit CIDSystemInfo copies untouched.
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one STRUCTTOKEN1"])
+    page2 = _text_page(pdf, ["Page two public"])
+    page2.Resources.Font.F1.CIDSystemInfo = Dictionary(
+        Registry="Adobe", Ordering="Identity", Supplement=0,
+    )
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    ctx, _ = make_ctx(tmp_path / "legit", buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "STRUCTTOKEN1"}],
+        "re_ocr": False, "dpi": 150,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1]
+    assert "Page two public" in verify_engine.extract_text_pdfium(
+        produced_bytes(ctx, result)
+    )[1]
+
+
+def test_structural_compact_detectors(tmp_path):
+    # Unit: targeted compact form joins spaced PII shapes.
+    assert verify_engine.detector_compact(
+        "john @ example . com"
+    ) == "john@example.com"
+    assert verify_engine.detector_compact(
+        "1 2 3 - 4 5 - 6 7 8 9"
+    ) == "123456789"
+    assert "AB1234567" in verify_engine.detector_compact(
+        "ref AB 1234567 end"
+    )
+    assert verify_engine.detector_compact(
+        "2026 - 01 - 15"
+    ) == "20260115"
+    # Spaced PII in an allowlisted carrier on the copied page:
+    # detector compact form matches, page burns whole.
+    data = _lookup_carrier_pdf(
+        ["Page one public"],
+        "mail john @ example . com ssn 1 2 3 - 4 5 - 6 7 8 9",
+    )
+    ctx, _ = make_ctx(tmp_path / "carrier", data, {
+        "mode": "preview",
+        "targets": [{"kind": "pii", "categories": ["email", "ssn"]}],
+        "re_ocr": False, "dpi": 150,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [2]
+    _assert_absent_everywhere(
+        produced_bytes(ctx, result),
+        ["john @ example", "john@example.com"],
+        tmp_path,
+    )
+    # Regex over spaced digits in the carrier.
+    data = _lookup_carrier_pdf(
+        ["Ref ZX-11111 here"], "code 4 1 1 1 1 1 1 1",
+    )
+    ctx, _ = make_ctx(tmp_path / "regex", data, {
+        "mode": "preview",
+        "targets": [
+            {"kind": "regex", "pattern": r"ZX-\d+"},
+            {"kind": "regex", "pattern": r"\d{8}"},
+        ],
+        "re_ocr": False, "dpi": 150,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1, 2]
+    # Verifier detector re-run alone sees the compact form.
+    with pytest.raises(verify_engine.ResidueError):
+        verify_engine.verify_output(
+            _lookup_carrier_pdf(
+                ["Page one public"], "john @ example . com",
+            ),
+            needles=[],
+            pii_detector=lambda text: [
+                (m.start(), m.end(), "email")
+                for m in re.finditer(
+                    r"[\w.]+@example\.com", text
+                )
+            ],
+            tmp_dir=tmp_path,
+        )
+
+
+def test_structural_recursive_joins_backstop(tmp_path):
+    import pikepdf
+    from pikepdf import Array, Dictionary, Name
+
+    # Token split across DeviceN colorant names (nested arrays
+    # and dicts, structural names intervening): recursive
+    # distinctive join matches, copied page burns.
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one SECRETTOKEN9x7"])
+    page2 = _text_page(pdf, ["Page two public"])
+    tint = Dictionary(
+        FunctionType=2, Domain=Array([0, 1]),
+        C0=Array([0, 0, 0, 0]), C1=Array([1, 0, 0, 0]), N=1,
+    )
+    colorspace = Array([
+        Name("/DeviceN"), Array([Name("/All")]),
+        Name("/DeviceCMYK"), tint,
+        Dictionary(Colorants=Dictionary(
+            A=Array([
+                Name("/Separation"), Name("/SECRETTO"),
+                Name("/DeviceCMYK"), tint,
+            ]),
+            B=Array([
+                Name("/Separation"), Name("/KEN9x7"),
+                Name("/DeviceCMYK"), tint,
+            ]),
+        )),
+    ])
+    page2.Resources.ColorSpace = Dictionary(CS1=colorspace)
+    page2.Contents = pdf.make_stream(
+        b"/CS1 cs 0.5 scn BT /F1 14 Tf 72 720 Td "
+        b"(Page two public) Tj ET"
+    )
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    ctx, _ = make_ctx(tmp_path / "devicen", buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "SECRETTOKEN9x7"}],
+        "re_ocr": False, "dpi": 150,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1, 2]
+    _assert_absent_everywhere(
+        produced_bytes(ctx, result),
+        ["SECRETTOKEN9x7", "SECRETTO", "KEN9x7"],
+        tmp_path,
+    )
+    # Numeric code-point array in an allowlisted slot (/Decode).
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one SECRETTOKEN9x7"])
+    page2 = _text_page(pdf, ["Page two public"])
+    image = pdf.make_stream(b"\xff\x00\x00" * 4)
+    image.Type = Name("/XObject")
+    image.Subtype = Name("/Image")
+    image.Width = 2
+    image.Height = 2
+    image.ColorSpace = Name("/DeviceRGB")
+    image.BitsPerComponent = 8
+    image.Decode = Array(list(b"SECRETTOKEN9x7"))
+    page2.Resources.XObject = Dictionary(Im1=image)
+    page2.Contents = pdf.make_stream(
+        b"BT /F1 14 Tf 72 720 Td (Page two public) Tj ET "
+        b"q 2 0 0 2 72 500 cm /Im1 Do Q"
+    )
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    ctx, _ = make_ctx(tmp_path / "numeric", buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "SECRETTOKEN9x7"}],
+        "re_ocr": False, "dpi": 150,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1, 2]
+    # Verifier alone: nested custom split + numeric codes.
+    pdf = pikepdf.new()
+    page = _text_page(pdf, ["Only public text"])
+    page.VendorData = Dictionary(
+        A=Dictionary(X="SECRETTO"),
+        B=Array([Array(["KEN9x7"])]),
+    )
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    with pytest.raises(verify_engine.ResidueError):
+        verify_engine.verify_output(
+            buf.getvalue(), needles=["SECRETTOKEN9x7"],
+            tmp_dir=tmp_path,
+        )
+    # Surviving half in a glyph name, other half stripped with
+    # its custom carrier: page burns rather than leaking half.
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one SECRETTOKEN9x7"])
+    page2 = _text_page(pdf, ["Page two public"])
+    page2.Resources.Font.F1.Encoding = Dictionary(
+        Type=Name("/Encoding"),
+        Differences=Array([0, Name("/SECRETTO")]),
+    )
+    page2.VendorData = Dictionary(B="KEN9x7")
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    ctx, _ = make_ctx(tmp_path / "half", buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "SECRETTOKEN9x7"}],
+        "re_ocr": False, "dpi": 150,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1, 2]
+    _assert_absent_everywhere(
+        produced_bytes(ctx, result), ["SECRETTO"], tmp_path
+    )
+
+
+def test_structural_encoded_decoders_backstop(tmp_path):
+    import base64
+
+    secret = "SECRETTOKEN9x7"
+    raw = secret.encode()
+    cases = {
+        "base64": base64.b64encode(raw).decode(),
+        "double_base64": base64.b64encode(
+            base64.b64encode(raw)
+        ).decode(),
+        "base32": base64.b32encode(raw).decode(),
+        "percent": "".join(f"%{byte:02X}" for byte in raw),
+        "quoted_printable": "".join(
+            f"={byte:02X}" for byte in raw
+        ),
+        "html_entities": "".join(f"&#{byte};" for byte in raw),
+        "unicode_escapes": "".join(
+            f"\\u{byte:04x}" for byte in raw
+        ),
+        "hex_separated": ":".join(f"{byte:02x}" for byte in raw),
+        "decimal_codes": " ".join(str(byte) for byte in raw),
+        "base64_of_hex": base64.b64encode(
+            raw.hex().encode()
+        ).decode(),
+    }
+    for name, payload in cases.items():
+        # Allowlisted carrier: decoder backstop matches, page
+        # burns, encoded form absent from the output.
+        data = _lookup_carrier_pdf(
+            [f"Page one {secret}"], payload,
+        )
+        ctx, _ = make_ctx(tmp_path / name, data, {
+            "mode": "preview",
+            "targets": [{"kind": "text", "query": secret}],
+            "re_ocr": False, "dpi": 150,
+        })
+        result = redact.run(ctx)
+        assert result["data"]["verification_report"][
+            "affected_pages"
+        ] == [1, 2], name
+        _assert_absent_everywhere(
+            produced_bytes(ctx, result), [secret, payload],
+            tmp_path,
+        )
+        # Verifier alone also decodes it.
+        with pytest.raises(verify_engine.ResidueError):
+            verify_engine.verify_output(
+                data, needles=[secret], tmp_dir=tmp_path,
+            )
+    # Base64 split across sibling strings joins, then decodes.
+    import pikepdf
+    from pikepdf import Array, Dictionary, Name
+
+    encoded = base64.b64encode(raw).decode()
+    half = len(encoded) // 2
+    pdf = pikepdf.new()
+    _text_page(pdf, [f"Page one {secret}"])
+    page2 = _text_page(pdf, ["Page two public"])
+    page2.Resources.ColorSpace = Dictionary(CS1=Array([
+        Name("/Indexed"), Name("/DeviceRGB"), 255,
+        pikepdf.String(encoded[:half].encode()),
+    ]))
+    page2.Resources.ExtGState = Dictionary(GS1=Dictionary(
+        Type=Name("/ExtGState"), CA=0.5,
+    ))
+    page2.VendorData = Dictionary(B=encoded[half:])
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    # Second half is in a stripped custom carrier; the surviving
+    # base64 half alone must not copy either (half-token burn
+    # via the decoded needle halves is not applicable, so this
+    # asserts the strip + absence of the full encoded form).
+    ctx, _ = make_ctx(tmp_path / "split", buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": secret}],
+        "re_ocr": False, "dpi": 150,
+    })
+    result = redact.run(ctx)
+    out = produced_bytes(ctx, result)
+    assert encoded.encode() not in out
+    assert secret.encode() not in out
+
+
+def test_structural_unknown_stream_and_enum_promote(tmp_path):
+    import pikepdf
+    from pikepdf import Dictionary, Name
+
+    # Unknown XObject subtype referenced from content: raster
+    # promotion preserves rendering, payload does not copy.
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one STREAMTOKEN8"])
+    page2 = _text_page(pdf, ["Page two public"])
+    stream = pdf.make_stream(b"payload STREAMTOKEN8")
+    stream.Type = Name("/XObject")
+    stream.Subtype = Name("/CustomThing")
+    page2.Resources.XObject = Dictionary(X1=stream)
+    page2.Contents = pdf.make_stream(
+        b"q /X1 Do Q BT /F1 14 Tf 72 720 Td "
+        b"(Page two public) Tj ET"
+    )
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    ctx, _ = make_ctx(tmp_path / "subtype", buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "STREAMTOKEN8"}],
+        "re_ocr": False, "dpi": 150,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1, 2]
+    _assert_absent_everywhere(
+        produced_bytes(ctx, result), ["STREAMTOKEN8"], tmp_path
+    )
+    # Invalid enum value in an allowlisted slot (blend mode).
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one ENUMTOKEN9"])
+    page2 = _text_page(pdf, ["Page two public"])
+    page2.Resources.ExtGState = Dictionary(GS1=Dictionary(
+        Type=Name("/ExtGState"), BM=Name("/ENUMTOKEN9"),
+    ))
+    page2.Contents = pdf.make_stream(
+        b"/GS1 gs BT /F1 14 Tf 72 720 Td (Page two public) Tj ET"
+    )
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    ctx, _ = make_ctx(tmp_path / "enum", buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "ENUMTOKEN9"}],
+        "re_ocr": False, "dpi": 150,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1, 2]
+    _assert_absent_everywhere(
+        produced_bytes(ctx, result), ["ENUMTOKEN9"], tmp_path
+    )
