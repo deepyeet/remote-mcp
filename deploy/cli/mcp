@@ -3124,7 +3124,13 @@ def _main(argv):
         print(SUBHELP.get(cmd) or __doc__)
         return 0
     data = mcp_lib.load_repos()
-    target = mcp_lib.resolve_target(host, at_repo, cwd_arg, data)
+    # repos/tools are the discovery/recovery commands the teaching
+    # errors point at; resolving @repo/VM_CWD first would make the
+    # recommended command fail with the same unknown-repo error.
+    if cmd in ("repos", "tools"):
+        target = mcp_lib.Target(host)
+    else:
+        target = mcp_lib.resolve_target(host, at_repo, cwd_arg, data)
     ctx = Ctx(target=target, data=data, **opts)
     check = RepoCheck(ctx, cmd)
     ctx._repo_check = check

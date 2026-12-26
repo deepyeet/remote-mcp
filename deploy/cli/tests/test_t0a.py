@@ -116,12 +116,67 @@ class TestResolve(T0aBase):
         self.assertIn("..", err)
         self.assertEqual(fake.calls, [])
 
-    def test_unknown_repo_lists_known(self):
-        self.seed_repo()
-        code, out, err, fake = self.run_main(["vm", "@nope", "x", "pwd"])
+    def seed_repos(self, names):
+        data = {"schema_version": 1, "hosts": {"vm": {
+            "default_env": {}, "repos": {
+                n: {"path": f"~/workspace/dev/repos/{n}", "env": {},
+                    "pinned": True} for n in names}}}}
+        mcp_lib.save_repos(data)
+
+    def test_unknown_repo_closest_and_repos_list_hint(self):
+        self.seed_repos(["ansible", "deskgw", "remote-mcp",
+                         "remote-mcp-u01", "slot-sniper-go"])
+        code, out, err, fake = self.run_main(
+            ["vm", "@remot-mcp", "exec", "pwd"])
         self.assertEqual(code, 2)
-        self.assertIn("remote-mcp", err)
+        self.assertIn("closest: @remote-mcp,", err)
+        self.assertIn("run `vm repos list` for all @names", err)
+        # Closest only: the whole registry is not dumped.
+        self.assertNotIn("ansible", err)
+        self.assertNotIn("deskgw", err)
         self.assertEqual(fake.calls, [])
+
+    def test_unknown_repo_prefix_and_no_match(self):
+        self.seed_repos(["remote-mcp", "slot-sniper-go"])
+        # Typed prefix surfaces despite difflib under-ranking it.
+        code, _, err, _ = self.run_main(["vm", "@slot", "exec", "pwd"])
+        self.assertEqual(code, 2)
+        self.assertIn("closest: @slot-sniper-go", err)
+        # No close match: hint still names where to look.
+        code, _, err, fake = self.run_main(["vm", "@nope", "exec", "pwd"])
+        self.assertEqual(code, 2)
+        self.assertNotIn("closest:", err)
+        self.assertIn("run `vm repos list` for all @names", err)
+        self.assertEqual(fake.calls, [])
+
+    def test_repos_list_recovers_from_bad_vm_cwd(self):
+        # The hint's own command must not resolve the bad @name:
+        # repos/tools skip target resolution entirely.
+        self.seed_repos(["remote-mcp"])
+        os.environ["VM_CWD"] = "@remot-mcp"
+        code, out, err, fake = self.run_main(["vm", "repos", "list"])
+        self.assertEqual(code, 0)
+        self.assertIn("@remote-mcp", out)
+        self.assertEqual(fake.calls, [])
+
+    def test_unknown_repo_colliding_parent_and_case(self):
+        self.seed_repos(["dev/remote-mcp", "remote-mcp"])
+        code, _, err, _ = self.run_main(
+            ["vm", "@dve/remote-mcp", "exec", "pwd"])
+        self.assertEqual(code, 2)
+        self.assertIn("@dve/remote-mcp: unknown repo", err)
+        self.assertIn("closest: @dev/remote-mcp", err)
+        code, _, err, _ = self.run_main(
+            ["vm", "@REMOTE-MCP", "exec", "pwd"])
+        self.assertEqual(code, 2)
+        self.assertIn("closest: @remote-mcp", err)
+
+    def test_unknown_repo_none_registered(self):
+        self.seed_repos([])
+        code, _, err, _ = self.run_main(["vm", "@nope", "exec", "pwd"])
+        self.assertEqual(code, 2)
+        self.assertIn("none registered", err)
+        self.assertIn("vm repos sync", err)
 
     def test_vm_cwd_env_and_explicit_precedence(self):
         self.seed_repo()

@@ -20,7 +20,7 @@ vm @repo atomic-edit --dry-run <<'MCP_EOF'   # multi-file (atomic_edit); drop --
 {"files":[{"path":"a.go","expected_sha256":"<from read --sha>","edits":[{"old_string":"old","new_string":"new"}]}]}
 MCP_EOF
 vm @repo git status                   # structured; also git log|diff
-vm tools NAME                         # schema + example for any other tool
+vm tools NAME                         # schema/example; vm repos list = @names
 ```
 Where/how questions: code-search. Exact text: search -F. Symbols/
 rename/diagnostics: lsp. Several files together: atomic-edit. Shell

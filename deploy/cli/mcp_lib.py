@@ -5,6 +5,7 @@ MCP_CLI_STATE_DIR). No sticky cwd: every invocation resolves
 @repo[/sub] / --cwd / VM_CWD|PI_CWD|MCP_CWD / host default afresh.
 """
 import copy
+import difflib
 import hashlib
 import json
 import os
@@ -479,6 +480,39 @@ def expand_remote(path):
     return path
 
 
+def _unknown_repo_msg(host, spec, repos):
+    """Teaching error for a bad @name: closest matches, not the
+    whole registry (49 names and growing), plus where to list all."""
+    msg = f"@{spec}: unknown repo for {HOST_LABEL[host]}"
+    if not repos:
+        return (msg + f"; none registered; run `{host} repos sync` "
+                f"or `{host} repos add NAME PATH`")
+    name = spec.partition("/")[0]
+    # Match the full spec too: colliding basenames are stored as
+    # <parent>/<name>, so a parent typo needs the two-component
+    # query against stored keys.
+    close = []
+    for query in dict.fromkeys((spec, name)):
+        for match in difflib.get_close_matches(
+                query, sorted(repos), n=3, cutoff=0.6):
+            if match not in close:
+                close.append(match)
+    # A typed prefix (@remote, @slot) is a strong signal difflib
+    # under-ranks against long names; surface the shortest match
+    # first. Case-only typos match exactly, ignoring case.
+    prefixed = sorted(
+        (r for r in repos if name and r.startswith(name)),
+        key=lambda r: (len(r), r))
+    folded = {r.lower(): r for r in repos}
+    lead = folded.get(name.lower()) or (prefixed[0] if prefixed
+                                        else None)
+    if lead:
+        close = [lead, *[r for r in close if r != lead]]
+    if close:
+        msg += "; closest: " + ", ".join(f"@{r}" for r in close[:3])
+    return msg + f"; run `{host} repos list` for all @names"
+
+
 def _resolve_repo(host, spec, data):
     """spec is name[/sub] (no @). Returns (cwd, name, entry)."""
     name, _, sub = spec.partition("/")
@@ -491,9 +525,7 @@ def _resolve_repo(host, spec, data):
         if key in repos:
             name, sub = key, rest
     if name not in repos:
-        known = ", ".join(sorted(repos)) or "(none; use repos add/sync)"
-        raise CliError(f"@{name}: unknown repo for {HOST_LABEL[host]}; "
-                       f"known: {known}")
+        raise CliError(_unknown_repo_msg(host, spec, repos))
     if sub:
         parts = sub.split("/")
         if any(p in ("..", "") for p in parts) or sub.startswith("/"):
