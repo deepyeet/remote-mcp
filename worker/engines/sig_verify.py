@@ -430,8 +430,8 @@ def scan(pdf: Any, file_size: int) -> SignatureReport:
                 if entry.get("docmdp_permission") is not None and \
                         "docmdp_permission" not in e:
                     e["docmdp_permission"] = entry["docmdp_permission"]
-                    if entry["status"] == "docmdp_locked":
-                        e["status"] = "docmdp_locked"
+                if entry["status"] == "docmdp_locked" and e["signed"]:
+                    e["status"] = "docmdp_locked"
             continue
         merged.append(entry)
     report.signatures = merged[:64]

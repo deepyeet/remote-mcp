@@ -993,7 +993,14 @@ def _verify_render(
                             if pixels[xx, yy] < 160:
                                 ink += 1
                     ok = ink > 20
-                    expected = check.get("text") or ""
+                    # Widget appearance text is not page text for
+                    # PDFium; extraction round-trip is only checked
+                    # where text landed in page content (flat overlay
+                    # / flattened). The Poppler pdftotext round-trip
+                    # for widget appearances is proven in the
+                    # dual-renderer test suite (plan U3.2).
+                    expected = (check.get("text") or "") \
+                        if check.get("page_content") else ""
                     if ok and expected:
                         if re.sub(r"\s+", "", expected) not in normalized:
                             ok = False
@@ -1422,7 +1429,7 @@ def _fill_one(
                 _stamp(pdf, cand.page - 1, appearance, rect)
                 checks.append({
                     "name": cand.label, "page": cand.page - 1,
-                    "rect": rect, "text": text,
+                    "rect": rect, "text": text, "page_content": True,
                 })
                 filled += 1
             warnings.add("flat_form_overlay_fill")
@@ -1533,6 +1540,8 @@ def _fill_one(
             if do_flatten:
                 unflattened = _save_pdf(pdf)
                 _flatten(pdf, fields, font_obj, subset, warnings)
+                for check in checks:
+                    check["page_content"] = True
                 warnings.add("form_flattened_signature_fields_excluded")
 
         if missing:

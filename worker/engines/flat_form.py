@@ -9,8 +9,9 @@ printed anchors: a candidate exists only where the page itself draws
 the blank.
 
 Registration residual is the vertical misregistration, in points,
-between the fill anchor (underscore/rule baseline or box centre) and
-the label baseline/centre it was paired with. Candidates whose
+between the fill anchor and the label baseline it was paired with,
+beyond the anchor's expected offset (an underscore's top sits on the
+baseline, a rule sits up to 2pt below it, a box contains it). Candidates whose
 residual exceeds 2pt are *abstained*: inspect does not offer them as
 fillable fields, and fill reports them for review instead of stamping
 text at a misregistered position. That threshold is the plan v3
@@ -272,21 +273,41 @@ def detect_flat_candidates(
                         run = line[i:j]
                         width = run[-1].right - run[0].left
                         if len(run) >= 3 or width >= 40:
-                            label_chars = [
-                                c for c in line[:i]
-                                if c.right <= run[0].left + 1
-                            ]
-                            label = _line_text(label_chars)
-                            if label_chars:
-                                label_bottom = min(
-                                    c.bottom for c in label_chars
+                            # Nearest label segment ending left of the
+                            # blank, same line or vertically offset:
+                            # a misregistered blank pairs with its
+                            # label and then abstains on residual.
+                            run_top = max(c.top for c in run)
+                            best = None
+                            for other in lines:
+                                seg = [
+                                    c for c in other
                                     if c.ch.strip()
-                                ) if any(c.ch.strip()
-                                         for c in label_chars) \
-                                    else run[0].bottom
-                                residual = abs(run[0].bottom - label_bottom)
+                                    and c.ch not in "_\uff3f"
+                                    and c.right <= run[0].left + 8
+                                ]
+                                if not seg:
+                                    continue
+                                baseline = max(c.bottom for c in seg)
+                                if abs(baseline - run_top) > 12:
+                                    continue
+                                # Keep only the nearest segment on
+                                # that line (chars after the last
+                                # wide gap before the blank).
+                                seg.sort(key=lambda c: c.left)
+                                start = 0
+                                for k in range(1, len(seg)):
+                                    if seg[k].left - seg[k - 1].right > 24:
+                                        start = k
+                                seg = seg[start:]
+                                score = abs(baseline - run_top)
+                                if best is None or score < best[0]:
+                                    best = (score, seg, baseline)
+                            if best is not None:
+                                residual, label_chars, _base = best
+                                label = _line_text(label_chars)
                             else:
-                                residual = 0.0
+                                label, residual = "", 0.0
                             height = max(
                                 run[0].top - run[0].bottom, 12.0
                             )
@@ -304,14 +325,15 @@ def detect_flat_candidates(
                 text = _line_text(line).rstrip()
                 if text.endswith((":", "：")) and "_" not in text:
                     label = text
-                    colon = line[-1]
+                    visible = [c for c in line if c.ch.strip()]
+                    colon = visible[-1] if visible else line[-1]
                     # Room to the right, bounded by the cropbox edge.
                     right_edge = geom["cropbox"][2] - 36
                     rect = (
                         colon.right + 6,
                         colon.bottom - 2,
                         min(colon.right + 226, right_edge),
-                        colon.top + 4,
+                        colon.bottom + 16,
                     )
                     if rect[2] - rect[0] >= 60:
                         add(label, rect, 0.0, "colon")
@@ -338,15 +360,14 @@ def detect_flat_candidates(
                     # Nearest contiguous label run ending at the blank.
                     left_label.sort(key=lambda c: c.left)
                     label = _line_text(left_label)
-                    centre = (rect[1] + rect[3]) / 2
-                    label_centre = (
-                        min(c.bottom for c in left_label)
-                        + max(c.top for c in left_label)
-                    ) / 2
-                    residual = abs(centre - label_centre) \
-                        if kind == "box" else abs(
-                            (rect[1] - 2)
-                            - min(c.bottom for c in left_label)
+                    baseline = max(c.bottom for c in left_label)
+                    if kind == "box":
+                        residual = 0.0 if rect[1] <= baseline <= rect[3] \
+                            else min(abs(baseline - rect[1]),
+                                     abs(baseline - rect[3]))
+                    else:  # ruled_line: rule sits at/below baseline
+                        residual = max(
+                            0.0, abs((rect[1] - 2) - baseline) - 2.0
                         )
                     add(label, rect, residual, kind)
                 elif above_label:
@@ -371,7 +392,9 @@ def detect_flat_candidates(
                     inter = ix * iy
                     area = (cand.pdf_rect[2] - cand.pdf_rect[0]) * \
                         (cand.pdf_rect[3] - cand.pdf_rect[1])
-                    if area > 0 and inter / area > 0.5:
+                    other_area = (other.pdf_rect[2] - other.pdf_rect[0]) * \
+                        (other.pdf_rect[3] - other.pdf_rect[1])
+                    if area > 0 and inter / min(area, other_area) > 0.5:
                         overlap = True
                         break
                 if not overlap:

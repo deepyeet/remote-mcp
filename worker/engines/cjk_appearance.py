@@ -55,9 +55,12 @@ class UnmappedGlyphs(Exception):
 
 def find_cjk_font(models_dir: Any = None) -> Path | None:
     override = os.environ.get("REMOTE_MCP_CJK_FONT", "").strip()
-    candidates: list[Path] = []
     if override:
-        candidates.append(Path(override))
+        # An explicit override is authoritative: a missing override
+        # fails closed instead of silently using a different font.
+        path = Path(override)
+        return path if path.is_file() else None
+    candidates: list[Path] = []
     if models_dir:
         base = Path(models_dir)
         candidates += [
