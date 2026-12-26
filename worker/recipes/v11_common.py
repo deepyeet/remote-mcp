@@ -92,7 +92,7 @@ def is_blank_image(runner: Any, artifact_id: str) -> bool:
         with Image.open(path) as img:
             gray = img.convert("L")
             gray.thumbnail((512, 512))
-            pixels = list(gray.getdata())
+            pixels = list(gray.tobytes())
     except Exception:
         return False
     if not pixels:
