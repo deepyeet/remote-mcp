@@ -256,22 +256,58 @@ class TestTemplates(unittest.TestCase):
 
     def test_spawn_brief_header_budget_and_rules(self):
         text = self.read("spawn-brief-header.md")
-        self.assertLessEqual(len(text.splitlines()), 18)
-        self.assertLessEqual(len(text.split()), 200)
+        # Budget covers the tool card: core primitives plus the
+        # semantic tools, one example each, inside the brief itself
+        # (discovery cannot depend on agents reading docs elsewhere).
+        self.assertLessEqual(len(text.splitlines()), 44)
+        self.assertLessEqual(len(text.split()), 360)
         for needle in ("vm wait", "vm bridge usage", "sleep-polling",
                        "states why", "bundle-transfer", "mirrors",
                        "Stacked", "Checkpoint", "one worktree per task",
                        "origin/main", "shared local main", "push early",
-                       "ride-along"):
+                       "ride-along",
+                       # Tool card: full path, @repo cwd, aliases kept.
+                       "~/workspace/bin/vm", "not on PATH", "@repo[/sub]",
+                       "aliases (x/r/s/g/e/w/...) are kept",
+                       # Core primitives, one example each.
+                       "vm @repo exec ", "vm @repo read ",
+                       "vm @repo write ", "vm @repo edit ",
+                       "vm @repo search ",
+                       # Semantic tools, CLI form and tool name.
+                       "vm @repo code-search ", "code_search",
+                       "vm @repo lsp references ",
+                       "vm @repo atomic-edit ", "atomic_edit",
+                       "read --sha", "vm tools NAME",
+                       # Copyability guards from review: applying,
+                       # exact search, and lsp signatures differ.
+                       "drop --dry-run to apply", "-F = exact string",
+                       "diagnostics [paths]"):
             self.assertIn(needle, text)
+        # The atomic-edit example body must stay valid JSON, and
+        # its heredoc markers balanced, or copying it breaks.
+        body = [ln for ln in text.splitlines()
+                if ln.startswith('{"files"')]
+        self.assertEqual(len(body), 1)
+        self.assertIn("expected_sha256",
+                      json.loads(body[0])["files"][0])
+        self.assertEqual(text.count("MCP_EOF") % 2, 0)
+        # Core first, semantic after: the order agents should reach
+        # for them, and the order the card teaches.
+        order = [text.index("vm @repo " + cmd) for cmd in
+                 ("exec", "read", "write", "edit", "search",
+                  "code-search", "lsp", "atomic-edit")]
+        self.assertEqual(order, sorted(order))
 
     def test_docs_proposal_is_proposal_only(self):
         text = self.read("muse-vm-docs-proposal.md")
         self.assertIn("NOT applied live", text)
         for needle in ("AGENTS.md", "Housekeeping", "mirror_audit.py",
                        "CLEAN_VERIFIED", "spawn-brief-header.md",
-                       "vm2"):
+                       "tool card", "vm --help"):
             self.assertIn(needle, text)
+        # Retired opt-in names must not ride back into live docs.
+        for stale in ("vm2", "pi2", "mcp2"):
+            self.assertNotIn(stale, text)
 
 
 if __name__ == "__main__":

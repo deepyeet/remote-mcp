@@ -1,6 +1,6 @@
 # Proposed Muse VM doc edits (T2) — NOT applied live
 
-Status: proposal for coordinator/owner review. Wave A rule: nothing in
+Status: proposal for coordinator/owner review. Rule: nothing in
 this file edits `~/AGENTS.md`, skills, or brief templates on the Muse
 VM. Apply only as a reviewed diff, after the mirror inventory
 (`mirror_audit.py`, read-only, explicit paths) has been reviewed and
@@ -18,21 +18,23 @@ Replace the mirror/bundle-transfer wording with:
 > not permanent homes and not a transfer mechanism. Bundle-transfer
 > is retired: commit stacked on the named branch in the named
 > worktree on juju-vm and, when the brief authorizes it, push
-> directly (`vm2 @repo x git push`). During Wave A use the opt-in
-> `vm2`/`pi2`/`mcp2`/`desk`; live `vm`/`mcp` stay untouched until
-> the T5 cutover. Waiting is `vm2 wait unit|port|file|bridge
-> --turn <id>` or a background handoff, never sleep-polling.
+> directly (`vm @repo exec git push`). Waiting is
+> `vm wait unit|port|file|bridge --turn <id>` or a background
+> handoff, never sleep-polling.
 
-Keep the existing `vm` subcommand table; add `wait`/`bridge` rows
-pointing at `vm2 wait --help` / `vm2 bridge --help` so the table
-cannot drift from the CLI.
+Do not keep a `vm` subcommand table in Muse VM docs: it drifts and
+buries the core. The spawn-brief header carries the tool card (core
+exec/read/write/edit/search, then code-search/lsp/atomic-edit, one
+example each, `@repo` cwd); `vm --help` is the full reference and
+`vm tools NAME` the schema. Single-letter aliases stay in the CLI,
+documented in one line, not as a parallel surface to learn.
 
 ## 2. AGENTS.md — sleep rule (already softened; keep verbatim intent)
 
 > Long sleep needs a stated reason: sleeping to a known reset/event
 > time is fine if the brief says why and what happens after;
 > sleeping as a progress proxy or before a cheap check is not.
-> Prefer `vm2 wait ...`, short polling with a deadline, or a
+> Prefer `vm wait ...`, short polling with a deadline, or a
 > background handoff; coordinator briefs state checkpoint cadence
 > and start from `templates/spawn-brief-header.md`.
 
@@ -54,19 +56,21 @@ Delete any "mirrors are permanent" wording. Proposed registry entry:
 
 - Remove bundle-transfer steps (`git bundle create`, transfer,
   unbundle) everywhere; replace with: stacked commits on the named
-  branch in the named worktree, `vm2 @repo x git push` only when
+  branch in the named worktree, `vm @repo exec git push` only when
   the brief explicitly authorizes push, merge/install only when
   named. A bundle file found in the workspace is an inventory
   target for `mirror_audit.py --bundle`, not a workflow step.
 - Every spawn brief starts from `templates/spawn-brief-header.md`
-  (hosts, stateless cwd, quota preflight via `vm2 bridge usage`,
-  wait primitive + softened sleep rule, transfer/scope rules).
+  (hosts, tool card with core + semantic examples and `@repo` cwd,
+  quota preflight via `vm bridge usage`, wait primitive + softened
+  sleep rule, git/scope rules). Discovery rides in the brief itself;
+  briefs must not assume agents will go read CLI docs first.
 - Briefs name whose approval gates merge/push/install; "approved"
   without a name is not an approval.
 
 ## 5. Connector docs (custom.juju_vm_mcp / custom.pi_muse)
 
-Add one line each: opt-in Wave A names are `vm2`/`pi2`/`mcp2`
-(installed by `deploy/cli/install_cli.py --mode opt-in`); `vm2
-wait`/`vm2 bridge usage` replace sleep-polling and quota guessing.
-Do not rename the live `vm`/`mcp` entries until T5 cutover.
+Add one line each: live names are `vm`/`pi`/`mcp`/`desk`
+(installed by `deploy/cli/install_cli.py --mode promote`);
+`vm wait`/`vm bridge usage` replace sleep-polling and quota
+guessing. Point at the spawn-brief tool card, not a local table.
