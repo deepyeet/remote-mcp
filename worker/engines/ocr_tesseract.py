@@ -25,6 +25,11 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+# Frozen on tune (U2.0c calibration): uniform block of text, the
+# receipt layout. Changing this requires tune evidence, never
+# held-out tuning.
+PSM = 6
+
 # Requested language token -> tesseract traineddata name. Only the
 # pinned Debian traineddata set ships (eng/jpn/jpn_vert/chi_sim/
 # chi_tra); anything else fails closed instead of guessing.
@@ -126,7 +131,7 @@ def ocr_image_tsv(
         "-l",
         "+".join(langs),
         "--psm",
-        "6",
+        str(PSM),
         "tsv",
     ]
     try:

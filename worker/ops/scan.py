@@ -49,10 +49,11 @@ Locked defaults (E6 default-lock, Plan v3; do not relitigate here):
 
 The frozen input schema has no ``docaligner_mode`` field, so the
 mode is a locked internal constant recorded in provenance, not a
-caller knob. DocAligner peak thresholds below are provisional
-U2.3 values (valid synthetic peaks ~0.88+, no-doc ~0.01 in the
-2026-12-26 container probe); U2.0c recalibrates them on ``tune/``
-before any promotion to ``primary_ensemble``.
+caller knob. DocAligner peak thresholds below were recalibrated on
+``tune/`` in U2.0c (letterbox preprocessing; see MODELS) and are
+frozen in ``benchmarks/preregistration-v3-supp.json`` before the
+supplementary held-out score; promotion to ``primary_ensemble``
+remains gated on that score plus E6 adjudication.
 
 Only synthetic fixtures are used in tests; nothing here reads host
 paths, follows embedded content, or touches the network.
@@ -99,19 +100,22 @@ else:
 # --- locked constants -------------------------------------------------
 DOCALIGNER_MODE = "advisory_crosscheck"
 # model_name -> (manifest filename, capability name, mean, std).
-# Preprocessing is per-backbone and was verified empirically against
-# the pinned ONNX files in the U2.1 container on synthetic fixtures
-# (2026-12-26): squash-resize to 256x256 RGB, then normalize.
-# lcnet100 only localizes correctly with ImageNet mean/std
-# (IoU 0.99 vs 0.75 at 0..1); fastvit_t8 only with 0.5/0.5
-# (IoU 0.97 vs 0.54 at 0..1, 0.04 at ImageNet). Heatmap output is
-# [1, 4, 128, 128], channels TL/TR/BR/BL.
+# Preprocessing was recalibrated on tune/ only in U2.0c
+# (2026-12-26, 150 tune receipt fixtures, both backbones): the
+# original squash-resize + ImageNet normalization localized only
+# 76/150 lcnet100 quads at IoU >= 0.92 (light backgrounds collapsed
+# to weak peaks); aspect-preserving letterbox to 256x256 RGB with
+# 0.5/0.5 normalization localizes 149/150 (lcnet100, mean IoU
+# 0.984) and 130/150 (fastvit_t8, mean IoU 0.930). Letterbox +
+# 0.5/0.5 is therefore frozen for both backbones; the pad colour is
+# the normalization mean so padded pixels are exactly zero after
+# normalization. Heatmap output is [1, 4, 128, 128], TL/TR/BR/BL.
 MODELS = {
     "lcnet100": (
         "lcnet100_h_e_bifpn_256_fp32.onnx",
         "docaligner-lcnet100",
-        (0.485, 0.456, 0.406),
-        (0.229, 0.224, 0.225),
+        (0.5, 0.5, 0.5),
+        (0.5, 0.5, 0.5),
     ),
     "fastvit_t8": (
         "fastvit_t8_h_e_bifpn_256_fp32.onnx",
@@ -848,19 +852,43 @@ class _DocAligner:
         self.input_name = self.session.get_inputs()[0].name
 
     def predict(self, img: Any) -> dict:
-        """img RGB uint8 full-res -> quad in img coords + raw peaks."""
+        """img RGB uint8 full-res -> quad in img coords + raw peaks.
+
+        Aspect-preserving letterbox to 256x256 (U2.0c tune-frozen;
+        see MODELS): squash-resizing tall receipts distorted the
+        corner geometry the heatmap was trained on. The decoded
+        quad is unmapped from letterbox coordinates back to the
+        full-resolution frame before geometry classification.
+        """
         import cv2
         import numpy as np
 
         h, w = img.shape[:2]
-        resized = cv2.resize(img, (256, 256), interpolation=cv2.INTER_LINEAR)
-        x = resized.astype(np.float32) / 255.0
+        scale = 256 / max(h, w)
+        new_w = max(1, round(w * scale))
+        new_h = max(1, round(h * scale))
+        resized = cv2.resize(img, (new_w, new_h),
+                             interpolation=cv2.INTER_LINEAR)
+        canvas = np.zeros((256, 256, 3), dtype=np.float32)
+        canvas[:] = np.array(self.mean, dtype=np.float32) * 255.0
+        offset_x = (256 - new_w) // 2
+        offset_y = (256 - new_h) // 2
+        canvas[offset_y:offset_y + new_h,
+               offset_x:offset_x + new_w] = resized
+        x = canvas / 255.0
         x = (x - np.array(self.mean, dtype=np.float32)) / np.array(
             self.std, dtype=np.float32
         )
         tensor = np.transpose(x, (2, 0, 1))[None].astype(np.float32)
         heat = self.session.run(None, {self.input_name: tensor})[0]
-        return _decode_heatmap(heat, (h, w))
+        prediction = _decode_heatmap(heat, (256, 256))
+        if prediction["quad"] is not None:
+            quad = (np.asarray(prediction["quad"], dtype=np.float64)
+                    - np.array([offset_x, offset_y], dtype=np.float64)
+                    ) / scale
+            prediction = _prediction_record(
+                quad, prediction["peaks"], (h, w))
+        return prediction
 
 
 def _prediction_record(quad: Any, peaks: list, shape: Any,
