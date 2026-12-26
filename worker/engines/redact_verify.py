@@ -18,16 +18,27 @@ the frozen VerificationReport enum) by four independent routes:
    the same streams qdf would expose), for every needle in UTF-8,
    UTF-16BE and UTF-16LE, in hex-string and octal-escaped literal
    form, plus a split-halves check for long needles (a token split
-   across two TJ strings must not survive as halves). Needles from
-   case-insensitive targets are also searched casefolded, and every
-   needle is searched whitespace-collapsed and dehyphenated over
-   the text haystacks, so a survivor split by line breaks, extra
-   spaces, or end-of-line hyphenation still counts.
-3. Detector re-run: caller-supplied regex patterns and PII detector
-   over the extracted text AND over every string value, content
-   string operand (hex/octal decoded by the content parser), and
-   text-like stream in the reachable graph, in original and
-   whitespace-collapsed/dehyphenated form.
+   across two TJ strings must not survive as halves) and
+   split-form patterns (whitespace / line-break hyphenation
+   between characters). Hex/octal runs in stream bytes, string
+   values, and the decompressed serialization are decoded in
+   place, so encoded forms compose with case-insensitive and
+   whole-word semantics instead of needing exact encoded forms
+   of every case variant. Needle haystacks include string
+   values, Name values, dict keys, sibling-joined container
+   strings/names/keys, content operands, and every stream's
+   binary bytes whole, one stream at a time; a stream or walk
+   that cannot be scanned whole is truncation residue.
+3. Detector re-run: caller-supplied regex patterns and PII
+   detector over the extracted text AND over every string/Name/
+   key/sibling-joined haystack and content operand in the
+   reachable graph, and over every stream's binary bytes whole
+   (text-like decodings whole; binary decodings via their
+   plausible text runs, so pixel/font byte digit runs do not
+   read as PII), in original and whitespace-collapsed/
+   dehyphenated form. The graph walk follows /Parent, /P, /Pg
+   back-references: an orphan structure parent or page
+   reachable only through one is still residue.
 4. Clean object inventory: no document-level hidden channel keys
    (Info/XMP, Outlines, Names/EmbeddedFiles, AcroForm,
    OCProperties, OpenAction, AA, AF, Perms, JavaScript), no
@@ -134,21 +145,24 @@ _ANY_FORBIDDEN = {
 }
 
 _MAX_WALK_STEPS = 500_000
-# Graph text extraction caps. A stream larger than the text cap is
-# still byte-searched whole (needle encodings); only its decoded
-# text variants / detector haystack are truncated to the head,
-# where embedded metadata (EXIF/XMP) lives.
-_MAX_STREAM_TEXT_BYTES = 4 << 20
+# Graph text extraction caps. Stream bytes are processed whole,
+# one stream at a time (never head-truncated, never accumulated
+# across streams): a single stream over the per-stream cap, an
+# unreadable stream, or any walk/text truncation is reported as
+# truncated and verification fails closed on it, because a
+# truncated haystack proves nothing about the unscanned tail.
+_MAX_STREAM_BYTES = 128 << 20
 _MAX_GRAPH_TEXT_CHARS = 16 << 20
-_MAX_RAW_STREAM_BYTES = 64 << 20
 # String values under these keys are structural (font CID system,
 # language tag, default appearance, binary id), not document text:
 # detectors do not run over them, or every Type0 font's
 # Registry/Ordering would be a regex/PII hit.
 _STRUCTURAL_STRING_KEYS = {"/Registry", "/Ordering", "/Lang", "/DA", "/ID"}
-# Traversal must not follow parent/page back-references (cycles,
-# and the catalog is not part of a copied page's graph).
-_NO_FOLLOW_KEYS = {"/Parent", "/P", "/Pg"}
+# Parent/page back-references (/Parent, /P, /Pg) are followed by
+# the verifier (an orphan structure parent or page reachable only
+# through one is still residue; the visited-objgen set breaks
+# cycles) and stripped by the builder from copied pages, so the
+# surviving graph never carries them.
 
 
 class ResidueError(RuntimeError):
@@ -241,6 +255,11 @@ def extra_pii_spans(
 # both, or the proof is weaker than the leak.
 
 
+_HYPHEN_WS_RE = re.compile(r"-[ \t\r\n\f\v]+")
+_WS_RUN_RE = re.compile(r"\s+")
+_COLLAPSE_NEEDED_RE = re.compile(r"[^\S ]|\s\s|^\s|\s$")
+
+
 def dehyphenate(text: str) -> str:
     """Join end-of-line hyphenation: ``SEC-\\nRET`` -> ``SECRET``.
 
@@ -248,20 +267,30 @@ def dehyphenate(text: str) -> str:
     A hyphen followed by any whitespace run is a line-break
     hyphen for this purpose (fail-closed: ``well- known`` joins).
     """
-    text = text.replace("\u00ad", "")
+    if "\u00ad" in text:
+        text = text.replace("\u00ad", "")
     for ch in ("\u2010", "\u2011", "\u2212"):
-        text = text.replace(ch, "-")
-    return re.sub(r"-[ \t\r\n\f\v]+", "", text)
+        if ch in text:
+            text = text.replace(ch, "-")
+    if "-" in text:
+        text = _HYPHEN_WS_RE.sub("", text)
+    return text
 
 
 def normalize_collapse(text: str) -> str:
     """Dehyphenated, whitespace runs collapsed to one space."""
-    return re.sub(r"\s+", " ", dehyphenate(text)).strip()
+    text = dehyphenate(text)
+    if not _COLLAPSE_NEEDED_RE.search(text):
+        return text
+    return _WS_RUN_RE.sub(" ", text).strip()
 
 
 def normalize_compact(text: str) -> str:
     """Dehyphenated, all whitespace removed (split-token form)."""
-    return re.sub(r"\s+", "", dehyphenate(text))
+    text = dehyphenate(text)
+    if not _WS_RUN_RE.search(text):
+        return text
+    return _WS_RUN_RE.sub("", text)
 
 
 def decode_variants(raw: bytes) -> list[str]:
@@ -294,20 +323,61 @@ def decode_variants(raw: bytes) -> list[str]:
             add(raw.decode("utf-16-le", "ignore"))
         if even_nulls > 0.3 and odd_nulls < 0.1:
             add(raw.decode("utf-16-be", "ignore"))
-    if any(byte >= 128 for byte in raw):
-        add(raw.decode("latin-1", "ignore"))
+    # Latin-1 is byte-preserving: detectors and needle search over
+    # binary stream bytes see every ASCII byte in place, whatever
+    # surrounds it. Added unconditionally (dedup drops it when it
+    # coincides with the UTF-8 decoding).
+    add(raw.decode("latin-1", "ignore"))
     return out
 
 
-def is_text_like(text: str) -> bool:
-    """Mostly printable text (detector haystack quality gate)."""
-    if not text:
+_CASEFOLD_EXPANSION_CHARS = "ßẞﬀﬁﬂﬃﬄﬅﬆ"
+_CASEFOLD_EXPANSION_SUBS = ("ss", "ff", "fi", "fl", "st")
+
+
+def casefold_expansion_risk(haystack: str, needle: str) -> bool:
+    """True when IGNORECASE regex would miss a casefold match.
+
+    Casefold expands ß->ss and ligatures (ﬀ->ff ...); regex
+    IGNORECASE does not. Only then is a casefolded copy of the
+    haystack worth building.
+    """
+    folded = needle.casefold()
+    if not any(sub in folded for sub in _CASEFOLD_EXPANSION_SUBS):
         return False
-    sample = text[:8192]
-    printable = sum(
-        1 for ch in sample if ch.isprintable() or ch in "\r\n\t"
+    return any(ch in haystack for ch in _CASEFOLD_EXPANSION_CHARS)
+
+
+def split_needle_pattern(
+    needle: str, whole_word: bool, casefold: bool
+) -> re.Pattern[str]:
+    """Pattern matching a needle split by whitespace/hyphenation.
+
+    Equivalent to searching the whitespace-collapsed/compact
+    haystack forms, without building those copies of a large
+    binary haystack: non-whole-word allows whitespace or
+    line-break hyphenation between characters (compact form);
+    whole-word allows only hyphenation splits and whitespace
+    for needle spaces, with word boundaries (collapsed form).
+    """
+    flags = re.IGNORECASE if casefold else 0
+    if not needle.strip():
+        return re.compile(r"(?!)")
+    if whole_word:
+        parts = [
+            r"\s+" if ch.isspace() else re.escape(ch)
+            for ch in needle.strip()
+        ]
+        return re.compile(
+            r"(?<![0-9A-Za-z_])"
+            + r"(?:-\s+|\u00ad)?".join(parts)
+            + r"(?![0-9A-Za-z_])",
+            flags,
+        )
+    parts = [re.escape(ch) for ch in needle if not ch.isspace()]
+    return re.compile(
+        r"(?:\s|-\s+|\u00ad)*".join(parts), flags
     )
-    return printable >= 0.9 * len(sample)
 
 
 def needle_byte_forms(needle: str) -> list[bytes]:
@@ -346,9 +416,434 @@ def needle_byte_forms(needle: str) -> list[bytes]:
     return forms
 
 
+# --- encoded-run decoding ---------------------------------------------
+#
+# Generating encoded forms of a needle cannot compose with case
+# insensitivity or whole-word boundaries (the hex encoding of a
+# case variant is a different byte string), and partial escapes
+# (\123ECRET, <53 45 43...>, spaced hex pairs, bare hex runs in a
+# binary stream) defeat exact-form search. Instead the haystack
+# is decoded: hex-string, spaced/bare hex-run, and octal/literal
+# escape runs are replaced in place by their decoded text, so
+# surrounding bytes keep their word-boundary meaning and the
+# ordinary casefold / whole-word / detector search then composes
+# over the decoded form. Transforms iterate (hex decoding can
+# reveal octal escapes and vice versa), bounded rounds.
+
+_PRINTABLE_RUN_RE = re.compile(
+    r"[\x09\x0a\x0b\x0c\x0d\x20-\x7e\xa0"
+    r"\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff]{4,}"
+)
+_HEX_RUN_RE = re.compile(
+    r"<(?![<])\s*(?P<hexstr>[0-9A-Fa-f][0-9A-Fa-f\s]*?)>"
+    r"|(?<![0-9A-Za-z])(?P<spaced>[0-9A-Fa-f]{2}"
+    r"(?:\s[0-9A-Fa-f]{2}){3,})(?![0-9A-Za-z])"
+    r"|(?<![0-9A-Za-z])(?P<bare>[0-9A-Fa-f]{8,})(?![0-9A-Za-z])"
+)
+# Octal/literal escapes decode only in text context: a run of
+# escapes, or a single escape flanked by word/delimiter
+# characters. A lone backslash byte inside binary data (raster
+# pixels, font programs) is not an escape and must not turn the
+# whole stream into a transformed variant.
+_ESCAPE_RUN_RE = re.compile(r"(?:\\[0-7]{1,3}){2,}")
+_ESCAPE_SINGLE_RE = re.compile(
+    r"(?<=[\s(\[<\"'])\\([0-7]{1,3})(?=[A-Za-z0-9])"
+    r"|(?<=[A-Za-z0-9])\\([0-7]{1,3})(?=[A-Za-z0-9\s)\]>\"'])"
+    r"|(?<=[\s(\[<\"'])\\([nrtbf()\\])(?=[A-Za-z0-9\s)\]])"
+)
+_ESCAPE_CHARS = {
+    "n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f",
+    "(": "(", ")": ")", "\\": "\\",
+}
+_PLAUSIBLE_DECODED_RE = re.compile(
+    rb"[\x09\x0a\x0d\x20-\x7e\x00]+\Z"
+)
+
+
+def _plausible_decoded_text(raw: bytes) -> str | None:
+    """Decoded text if ``raw`` plausibly is text, else None.
+
+    Hex runs occur naturally in binary data; only a run decoding
+    to printable text (UTF-8, or ASCII/UTF-16 with nulls) is an
+    encoded-form carrier. Implausible runs stay untransformed.
+    """
+    if not raw:
+        return None
+    try:
+        text = raw.decode("utf-8")
+        if all(ch.isprintable() or ch in "\r\n\t" for ch in text):
+            return text
+    except UnicodeDecodeError:
+        pass
+    if _PLAUSIBLE_DECODED_RE.match(raw):
+        printable = sum(1 for byte in raw if byte not in (0,))
+        if printable * 2 >= len(raw):
+            return raw.decode("latin-1").replace("\x00", "")
+    return None
+
+
+def _decoded_hex_text(hex_text: str) -> str | None:
+    compact = re.sub(r"\s+", "", hex_text)
+    if len(compact) < 4:
+        return None
+    if len(compact) % 2:
+        compact += "0"
+    try:
+        raw = bytes.fromhex(compact)
+    except ValueError:
+        return None
+    return _plausible_decoded_text(raw)
+
+
+def _escape_decode(text: str) -> tuple[str, bool]:
+    changed = False
+
+    def run_sub(match: re.Match[str]) -> str:
+        nonlocal changed
+        raw = bytes(
+            int(part, 8) & 0xFF
+            for part in re.findall(r"\\([0-7]{1,3})", match.group(0))
+        )
+        decoded = _plausible_decoded_text(raw)
+        if decoded is None:
+            return match.group(0)
+        changed = True
+        return decoded
+
+    text = _ESCAPE_RUN_RE.sub(run_sub, text)
+
+    def single_sub(match: re.Match[str]) -> str:
+        nonlocal changed
+        octal = match.group(1) or match.group(2)
+        if octal is not None:
+            char = chr(int(octal, 8) & 0xFF)
+            if not (char.isprintable() or char in "\r\n\t"):
+                return match.group(0)
+        else:
+            char = _ESCAPE_CHARS[match.group(3)]
+        changed = True
+        return char
+
+    text = _ESCAPE_SINGLE_RE.sub(single_sub, text)
+    return text, changed
+
+
+def _decoded_runs_from_text(text: str) -> list[str]:
+    """In-place decoded variants of hex/octal runs in ``text``.
+
+    Encoded forms are printable ASCII, so transforms run only
+    inside printable runs (binary bytes around them are copied
+    through untouched, and a stream with no plausible encoded
+    run produces no variant at all).
+    """
+    out: list[str] = []
+    current = text
+    for _ in range(3):
+        parts: list[str] = []
+        cursor = 0
+        changed = False
+        for match in _PRINTABLE_RUN_RE.finditer(current):
+            run = match.group(0)
+            if len(run) < 6:
+                continue
+            transformed = run
+            run_changed = False
+            if "\\" in transformed:
+                transformed, escape_changed = _escape_decode(
+                    transformed
+                )
+                run_changed = run_changed or escape_changed
+
+            def hex_sub(hex_match: re.Match[str]) -> str:
+                nonlocal run_changed
+                hex_text = (
+                    hex_match.group("hexstr")
+                    or hex_match.group("spaced")
+                    or hex_match.group("bare")
+                )
+                if hex_match.group("bare") and len(hex_text) % 2:
+                    return hex_match.group(0)
+                decoded = _decoded_hex_text(hex_text)
+                if decoded is None:
+                    return hex_match.group(0)
+                run_changed = True
+                return decoded
+
+            transformed = _HEX_RUN_RE.sub(hex_sub, transformed)
+            if not run_changed:
+                continue
+            changed = True
+            parts.append(current[cursor:match.start()])
+            parts.append(transformed)
+            cursor = match.end()
+        if not changed:
+            break
+        parts.append(current[cursor:])
+        current = "".join(parts)
+        if current not in out:
+            out.append(current)
+    return out
+
+def decoded_run_texts(raw: bytes) -> list[str]:
+    """Decoded hex/octal-run variants of raw bytes (latin-1 base)."""
+    return _decoded_runs_from_text(raw.decode("latin-1", "ignore"))
+
+
+def stream_haystacks(raw: bytes) -> list[str]:
+    """Every haystack form of one stream's whole decoded bytes.
+
+    Plain decodings (UTF-8 / UTF-16 / byte-preserving latin-1)
+    plus hex/octal-run-decoded variants of each, so detectors and
+    needle search run over binary stream bytes whole and encoded
+    forms compose with case/whole-word semantics.
+    """
+    out: list[str] = []
+    seen: set[str] = set()
+    variants = decode_variants(raw)
+    for variant in variants:
+        if variant and variant not in seen:
+            seen.add(variant)
+            out.append(variant)
+    # Encoded runs are ASCII: decode them from the byte-preserving
+    # latin-1 form (and a UTF-16 form when present, where the run
+    # bytes are null-interleaved), not from every decoding.
+    bases = [raw.decode("latin-1", "ignore")]
+    for variant in variants:
+        if variant not in bases and "\x00" not in variant:
+            # A UTF-16 decoding differs from both UTF-8 and
+            # latin-1; identify it by re-decoding is overkill --
+            # any variant that is not a prefix-form of the others
+            # still gets run decoding when it is much shorter
+            # than the byte length (UTF-16 halves it).
+            if len(variant) * 2 <= len(raw) + 2 and len(raw) >= 4:
+                bases.append(variant)
+    for base in bases:
+        for text in _decoded_runs_from_text(base):
+            if text and text not in seen:
+                seen.add(text)
+                out.append(text)
+    return out
+
+
+_NONPRINTABLE_RUN_RE = re.compile(
+    r"[^\x09\x0a\x0b\x0c\x0d\x20-\x7e\xa0"
+    r"\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff]+"
+)
+
+
+def _is_pixel_triplet_run(run: str) -> bool:
+    """Grayscale-RGB pixel bytes: every triplet one repeated char.
+
+    A digit run like ``000000000000222`` in a raster stream is
+    dark-gray pixels, not a bank account. Real text does not
+    consist solely of same-char triplets.
+    """
+    if len(run) < 6 or len(run) % 3:
+        return False
+    return all(
+        run[i] == run[i + 1] == run[i + 2]
+        for i in range(0, len(run), 3)
+    )
+
+
+def plausible_text_runs(
+    text: str,
+) -> list[tuple[int, str]]:
+    """(offset, run) printable runs that plausibly are text.
+
+    Detector haystacks from binary bytes are built from these:
+    a regex/PII match inside binary data is printable text, and
+    pixel-byte digit runs must not read as PII. Needle search
+    still runs over the whole binary bytes.
+    """
+    out: list[tuple[int, str]] = []
+    for match in _PRINTABLE_RUN_RE.finditer(text):
+        run = match.group(0)
+        if not any(ch.isalnum() for ch in run):
+            continue
+        if _is_pixel_triplet_run(run.strip()):
+            continue
+        if len(set(run.strip())) == 1:
+            continue
+        out.append((match.start(), run))
+    return out
+
+
+def _is_text_like(text: str) -> bool:
+    if not text:
+        return False
+    nonprintable = sum(
+        len(match.group(0))
+        for match in _NONPRINTABLE_RUN_RE.finditer(text)
+    )
+    return nonprintable <= 0.15 * len(text)
+
+
+def stream_detector_haystacks(
+    raw: bytes, variants: list[str] | None = None
+) -> list[str]:
+    """Detector forms of one stream's whole binary bytes.
+
+    Text-like decodings are searched whole; binary decodings
+    contribute their plausible text runs joined (a detector
+    match in binary data is printable text; pixel/font byte
+    digit runs are not PII/regex residue). Encoded forms are
+    included via the decoded-run variants.
+    """
+    out: list[str] = []
+    seen: set[str] = set()
+    for variant in (
+        variants if variants is not None else stream_haystacks(raw)
+    ):
+        if _is_text_like(variant):
+            text = variant
+        else:
+            runs = plausible_text_runs(variant)
+            if not runs:
+                continue
+            text = "\n\x00\n".join(run for _off, run in runs)
+        if text and text not in seen:
+            seen.add(text)
+            out.append(text)
+    return out
+
+
+def raw_stream_haystacks(
+    stream: Any, need_detector: bool = True
+) -> dict[str, list[str]] | None:
+    """Haystacks for one stream object, whole; None = truncation.
+
+    Returns ``{"needle": [...], "detector": [...]}``: needle
+    search over the whole binary bytes, detectors over text-like
+    decodings whole and plausible text runs of binary decodings.
+    None (unreadable, or over the per-stream cap) means the
+    stream could not be scanned whole: callers fail closed
+    (verification residue / burn the copied page) rather than
+    trusting a head-truncated scan.
+    """
+    try:
+        length = stream.get("/Length")
+        if length is not None and int(length) > _MAX_STREAM_BYTES:
+            return None
+    except Exception:
+        pass
+    try:
+        raw = stream.read_bytes()
+    except Exception:
+        return None
+    if len(raw) > _MAX_STREAM_BYTES:
+        return None
+    needle_haystacks = stream_haystacks(raw)
+    return {
+        "needle": needle_haystacks,
+        "detector": (
+            stream_detector_haystacks(raw, needle_haystacks)
+            if need_detector else []
+        ),
+    }
+
+
+# --- scalar / sibling haystacks ---------------------------------------
+#
+# A token split across sibling strings/names -- [(SEC)(RET)], a
+# dict's string values, /SEC /RET name values, dict keys -- is in
+# no single string value. Every container therefore contributes
+# joined haystacks (keys, scalar values, and key/value
+# interleaved, with and without spaces), and Name values and
+# dict keys are haystacks in their own right (qpdf decodes #xx
+# name escapes on read, so the semantic name is what is seen).
+
+
+def scalar_text(obj: Any) -> str | None:
+    """Semantic text of a String/Name scalar, else None."""
+    import pikepdf
+
+    if isinstance(obj, pikepdf.String):
+        try:
+            return str(obj)
+        except Exception:
+            return None
+    if isinstance(obj, pikepdf.Name):
+        text = str(obj)
+        return text[1:] if text.startswith("/") else text
+    return None
+
+
+def sibling_join_texts(
+    pairs: list[tuple[str | None, str | None, bool]],
+) -> list[tuple[str, bool]]:
+    """Joined haystacks for one container's scalar children.
+
+    ``pairs`` is (key_text, scalar_value_text, detector_ok) per
+    child in container order (key None for arrays). Returns
+    (text, detector_ok) joins: keys, values, and interleaved,
+    concatenated and space-joined. Detector joins exclude
+    structural values (detector_ok False); needle joins include
+    everything.
+
+    Dict key order is not semantic (qpdf does not preserve the
+    author's order), so dict joins are generated in stored,
+    key-sorted, and both reverse orders: a token split across
+    values labeled /A, /B (or /Part1, /Part2) joins correctly
+    whatever order the parser hands back. Array order is
+    semantic and is joined as stored only.
+    """
+    orders: list[list[tuple[str | None, str | None, bool]]] = [pairs]
+    if any(key for key, _v, _d in pairs):
+        by_key = sorted(pairs, key=lambda pair: pair[0] or "")
+        orders.extend([by_key, list(reversed(pairs)),
+                       list(reversed(by_key))])
+    out: list[tuple[str, bool]] = []
+    seen: set[tuple[str, bool]] = set()
+    seen_orders: set[tuple[tuple[str | None, str | None], ...]] = set()
+    for order in orders:
+        order_key = tuple((k, v) for k, v, _d in order)
+        if order_key in seen_orders:
+            continue
+        seen_orders.add(order_key)
+        sequences: list[list[tuple[str, bool]]] = [
+            [(k, True) for k, _v, _d in order if k],
+            [(v, d) for _k, v, d in order if v],
+        ]
+        interleaved: list[tuple[str, bool]] = []
+        for key, value, detector_ok in order:
+            if key:
+                interleaved.append((key, True))
+            if value:
+                interleaved.append((value, detector_ok))
+        sequences.append(interleaved)
+        for sequence in sequences:
+            if len(sequence) < 2:
+                continue
+            for separator in ("", " "):
+                joined = separator.join(
+                    text for text, _d in sequence
+                )
+                entry = (joined, False)
+                if joined and entry not in seen:
+                    seen.add(entry)
+                    out.append(entry)
+                detector_parts = [
+                    text for text, ok in sequence if ok
+                ]
+                if len(detector_parts) >= 2:
+                    joined_det = separator.join(detector_parts)
+                    entry = (joined_det, True)
+                    if joined_det and entry not in seen:
+                        seen.add(entry)
+                        out.append(entry)
+    return out
+
+
 def _operand_strings(obj: Any, out: list[str], names: set[str],
-                     carrier: list[bool]) -> None:
-    """Collect string/name operands recursively from one operand."""
+                     carrier: list[bool],
+                     name_texts: list[str] | None = None) -> None:
+    """Collect string/name operands recursively from one operand.
+
+    Name operands and inline-dict keys are collected as haystack
+    texts too (a token can hide as /SECRET or split across name
+    operands), not just as resource-reference names.
+    """
     import pikepdf
 
     if isinstance(obj, pikepdf.String):
@@ -364,14 +859,24 @@ def _operand_strings(obj: Any, out: list[str], names: set[str],
             pass
     elif isinstance(obj, pikepdf.Name):
         names.add(str(obj))
+        if name_texts is not None:
+            text = scalar_text(obj)
+            if text:
+                name_texts.append(text)
     elif isinstance(obj, pikepdf.Dictionary):
         for key, value in obj.items():
             if str(key) in _ANY_FORBIDDEN:
                 carrier[0] = True
-            _operand_strings(value, out, names, carrier)
+            if name_texts is not None:
+                key_text = str(key)
+                name_texts.append(
+                    key_text[1:]
+                    if key_text.startswith("/") else key_text
+                )
+            _operand_strings(value, out, names, carrier, name_texts)
     elif isinstance(obj, pikepdf.Array):
         for value in obj:
-            _operand_strings(value, out, names, carrier)
+            _operand_strings(value, out, names, carrier, name_texts)
 
 
 def content_stream_info(stream: Any) -> dict[str, Any]:
@@ -390,8 +895,8 @@ def content_stream_info(stream: Any) -> dict[str, Any]:
     import pikepdf
 
     info: dict[str, Any] = {
-        "names": set(), "texts": [], "carrier": False,
-        "parse_failed": False,
+        "names": set(), "texts": [], "strings": [],
+        "carrier": False, "parse_failed": False,
     }
     try:
         instructions = pikepdf.parse_content_stream(stream)
@@ -400,6 +905,7 @@ def content_stream_info(stream: Any) -> dict[str, Any]:
         info["carrier"] = True
         return info
     strings: list[str] = []
+    name_texts: list[str] = []
     carrier = [False]
     for operands, operator in instructions:
         op = str(operator)
@@ -410,13 +916,22 @@ def content_stream_info(stream: Any) -> dict[str, Any]:
             carrier[0] = True
         for operand in operand_list:
             _operand_strings(
-                operand, strings, info["names"], carrier
+                operand, strings, info["names"], carrier, name_texts
             )
     info["carrier"] = carrier[0]
+    info["strings"] = [s for s in strings if s]
     texts = list(dict.fromkeys(s for s in strings if s))
     if len(texts) > 1:
         texts.append("".join(texts))
         texts.append(" ".join(texts))
+    # Name operands / inline keys individually and joined (split
+    # across sibling name operands), kept separate from the string
+    # joins so resource names do not break a split-TJ token.
+    unique_names = list(dict.fromkeys(t for t in name_texts if t))
+    texts.extend(unique_names)
+    if len(unique_names) > 1:
+        texts.append("".join(unique_names))
+        texts.append(" ".join(unique_names))
     info["texts"] = texts
     return info
 
@@ -425,39 +940,87 @@ def extract_graph_texts(start_nodes: Sequence[Any]) -> dict[str, Any]:
     """All text hiding in a reachable object graph.
 
     Returns ``texts`` (needle haystacks: string values in every
-    decoding, content string operands, decoded stream variants),
-    ``detector_texts`` (the subset regex/PII detectors may run
-    over: non-structural string values, content operands, and
-    text-like non-content streams), ``raw_streams`` (decoded
-    stream bytes for encoded-needle byte search, total-capped),
-    and ``truncated`` when a cap cut the walk short.
+    decoding, Name values, dict keys, sibling-joined strings/
+    names/keys, content string/name operands), ``detector_texts``
+    (the subset regex/PII detectors may run over: the same minus
+    structural string values), ``raw_stream_objs`` (stream objects
+    for whole-binary-byte haystack processing by the caller, one
+    stream at a time via :func:`raw_stream_haystacks` -- stream
+    bytes are never head-truncated or accumulated), and
+    ``truncated`` / ``text_truncated`` when a cap or an unreadable
+    node cut the walk short. Parent/page back-references
+    (/Parent, /P, /Pg) are followed: an orphan structure parent
+    or page reachable only through one is still residue, and the
+    visited-objgen set breaks the cycles.
     """
     import pikepdf
 
     texts: list[str] = []
     detector_texts: list[str] = []
-    raw_streams: list[bytes] = []
+    raw_stream_objs: list[Any] = []
     seen_texts: set[str] = set()
+    seen_detector: set[str] = set()
+    seen_stream_ids: set[int] = set()
     total_chars = 0
-    total_raw = 0
     truncated = False
     text_truncated = False
 
-    def add_text(text: str, detector: bool) -> None:
+    def add_text(
+        text: str, detector: bool, _depth: int = 0
+    ) -> None:
         nonlocal total_chars, truncated, text_truncated
-        if not text or text in seen_texts:
+        if not text:
             return
-        if total_chars + len(text) > _MAX_GRAPH_TEXT_CHARS:
-            truncated = True
-            text_truncated = True
-            return
-        seen_texts.add(text)
-        total_chars += len(text)
-        texts.append(text)
-        if detector:
+        if text not in seen_texts:
+            if total_chars + len(text) > _MAX_GRAPH_TEXT_CHARS:
+                truncated = True
+                text_truncated = True
+                return
+            seen_texts.add(text)
+            total_chars += len(text)
+            texts.append(text)
+        if detector and text not in seen_detector:
+            seen_detector.add(text)
             detector_texts.append(text)
+        if _depth < 2 and len(text) <= (1 << 20):
+            for variant in _decoded_runs_from_text(text):
+                add_text(variant, detector, _depth + 1)
+
+    def add_siblings(
+        pairs: list[tuple[str | None, str | None, bool]],
+    ) -> None:
+        for text, detector in sibling_join_texts(pairs):
+            add_text(text, detector)
 
     seen_objgens: set[tuple[int, int]] = set()
+    content_info_cache: dict[int, dict[str, Any]] = {}
+
+    def cached_content_info(stream: Any) -> dict[str, Any]:
+        key = id(stream)
+        if key not in content_info_cache:
+            content_info_cache[key] = content_stream_info(stream)
+        return content_info_cache[key]
+
+    def add_sibling_stream_joins(
+        children: list[tuple[Any, bool]],
+    ) -> None:
+        sequences: list[list[str]] = []
+        for child, content_context in children:
+            if isinstance(child, pikepdf.Stream):
+                subtype = str(child.get("/Subtype", ""))
+                obj_type = str(child.get("/Type", ""))
+                if content_context or subtype in (
+                    "/Form", "/Pattern",
+                ) or obj_type == "/Pattern":
+                    strings = cached_content_info(child)["strings"]
+                    if strings:
+                        sequences.append(strings)
+        if len(sequences) < 2:
+            return
+        flat = [text for seq in sequences for text in seq]
+        if len(flat) >= 2:
+            add_text("".join(flat), True)
+            add_text(" ".join(flat), True)
     # Stack entries: (obj, context_key, is_content_stream)
     stack: list[tuple[Any, str, bool]] = [
         (node, "", False) for node in start_nodes if node is not None
@@ -484,66 +1047,89 @@ def extract_graph_texts(start_nodes: Sequence[Any]) -> dict[str, Any]:
                 try:
                     add_text(str(obj), not structural)
                 except Exception:
-                    pass
+                    truncated = True
+                    text_truncated = True
                 try:
                     for variant in decode_variants(bytes(obj)):
                         add_text(variant, not structural)
                 except Exception:
-                    pass
-            elif isinstance(obj, pikepdf.Stream):
-                subtype = str(obj.get("/Subtype", ""))
-                obj_type = str(obj.get("/Type", ""))
-                content_like = is_content or subtype in (
-                    "/Form", "/Pattern",
-                ) or obj_type == "/Pattern"
-                raw = b""
-                try:
-                    raw = obj.read_bytes()
-                except Exception:
-                    raw = b""
-                if raw:
-                    if total_raw + len(raw) <= _MAX_RAW_STREAM_BYTES:
-                        raw_streams.append(raw)
-                        total_raw += len(raw)
-                    else:
-                        truncated = True
-                if content_like:
-                    info = content_stream_info(obj)
-                    for text in info["texts"]:
-                        add_text(text, True)
-                elif context_key not in (
-                    "/ToUnicode", "/FontFile", "/FontFile2",
-                    "/FontFile3", "/ICCProfile",
-                ) and subtype != "/Image":
-                    head = raw[:_MAX_STREAM_TEXT_BYTES]
-                    for variant in decode_variants(head):
-                        add_text(variant, is_text_like(variant))
-                for key, value in obj.items():
-                    key = str(key)
-                    if key in _NO_FOLLOW_KEYS:
-                        continue
-                    stack.append((
-                        value, key,
-                        key == "/Contents" or context_key == "/CharProcs",
+                    truncated = True
+                    text_truncated = True
+            elif isinstance(obj, pikepdf.Name):
+                text = scalar_text(obj)
+                if text:
+                    add_text(text, True)
+                    add_text("/" + text, True)
+            elif isinstance(obj, (pikepdf.Stream, pikepdf.Dictionary)):
+                if isinstance(obj, pikepdf.Stream):
+                    if id(obj) not in seen_stream_ids:
+                        seen_stream_ids.add(id(obj))
+                        raw_stream_objs.append(obj)
+                    subtype = str(obj.get("/Subtype", ""))
+                    obj_type = str(obj.get("/Type", ""))
+                    content_like = is_content or subtype in (
+                        "/Form", "/Pattern",
+                    ) or obj_type == "/Pattern"
+                    if content_like:
+                        info = cached_content_info(obj)
+                        for text in info["texts"]:
+                            add_text(text, True)
+                        if info["parse_failed"]:
+                            truncated = True
+                            text_truncated = True
+                items = [(str(k), v) for k, v in obj.items()]
+                pairs: list[tuple[str | None, str | None, bool]] = []
+                for key, value in items:
+                    key_text = (
+                        key[1:] if key.startswith("/") else key
+                    )
+                    add_text(key_text, True)
+                    add_text(key, True)
+                    pairs.append((
+                        key_text,
+                        scalar_text(value),
+                        key not in _STRUCTURAL_STRING_KEYS,
                     ))
-            elif isinstance(obj, pikepdf.Dictionary):
-                for key, value in obj.items():
-                    key = str(key)
-                    if key in _NO_FOLLOW_KEYS:
-                        continue
+                add_siblings(pairs)
+                add_sibling_stream_joins([
+                    (
+                        value,
+                        key in ("/Contents", "/CharProcs")
+                        or context_key == "/CharProcs",
+                    )
+                    for key, value in items
+                ])
+                for key, value in items:
                     stack.append((
                         value, key,
-                        key == "/Contents" or context_key == "/CharProcs",
+                        key == "/Contents"
+                        or context_key == "/CharProcs",
                     ))
             elif isinstance(obj, pikepdf.Array):
-                for value in obj:
+                children = list(obj)
+                add_siblings([
+                    (None, scalar_text(child), True)
+                    for child in children
+                ])
+                add_sibling_stream_joins([
+                    (
+                        child,
+                        context_key in ("/Contents", "/CharProcs"),
+                    )
+                    for child in children
+                ])
+                for value in children:
                     stack.append((value, context_key, is_content))
         except Exception:
+            # An unreadable node means the haystack set is
+            # incomplete: truncation, not a clean bill.
+            truncated = True
+            text_truncated = True
             continue
     return {
         "texts": texts,
         "detector_texts": detector_texts,
-        "raw_streams": raw_streams,
+        "raw_stream_objs": raw_stream_objs,
         "truncated": truncated,
         "text_truncated": text_truncated,
     }
@@ -742,8 +1328,10 @@ def object_inventory(data: bytes) -> dict[str, int]:
                         channel = _ANY_FORBIDDEN.get(key)
                         if channel:
                             counts[channel] += 1
-                    if key in _NO_FOLLOW_KEYS:
-                        continue
+                    # /Parent, /P, /Pg are followed, not skipped:
+                    # an orphan structure parent / page reachable
+                    # only through a back-reference is still
+                    # residue (visited set breaks cycles).
                     child_context = key
                     if context_key == "/Resources":
                         child_context = "/Resources" + key
@@ -881,8 +1469,13 @@ def verify_output(
     subsets from case-insensitive targets, searched casefolded;
     every needle is also searched whitespace-collapsed and
     dehyphenated (whole-word needles: collapsed only, so word
-    boundaries survive) over extracted text plus every string,
-    content operand, and text-like stream in the graph.
+    boundaries survive) over extracted text, every string, Name
+    value, dict key, sibling-joined container text, and content
+    operand in the graph, over every stream's binary bytes whole
+    (detectors included; an unscannable/truncated stream or walk
+    is residue), and over hex/octal-run-decoded forms of the
+    streams and the decompressed serialization, so encoded forms
+    compose with case and whole-word semantics.
     """
     import pikepdf
 
@@ -891,6 +1484,114 @@ def verify_output(
     poppler_text = extract_text_pdftotext(data, tmp_dir)
     decompressed = decompressed_bytes(data, tmp_dir)
     inventory = object_inventory(data)
+
+    transforms = {
+        "identity": lambda t: t,
+        "collapse": normalize_collapse,
+        "compact": normalize_compact,
+    }
+
+    def variant_tuples(
+        texts: Iterable[str],
+    ) -> list[list[Any]]:
+        # [kind, text, None] entries (third slot unused).
+        out: list[list[Any]] = []
+        seen: set[tuple[str, str]] = set()
+        for text in texts:
+            collapse = normalize_collapse(text)
+            for kind, variant in (
+                ("identity", text),
+                ("collapse", collapse),
+                # Compact is collapse with spaces removed.
+                ("compact", collapse.replace(" ", "")),
+            ):
+                if variant and (kind, variant) not in seen:
+                    seen.add((kind, variant))
+                    out.append([kind, variant, None])
+        return out
+
+    def count_in_variants(
+        needle: str,
+        casefold: bool,
+        whole_word: bool,
+        variants: list[list[Any]],
+    ) -> int:
+        hits = 0
+        for entry in variants:
+            kind, haystack = entry[0], entry[1]
+            if whole_word and kind == "compact":
+                continue
+            variant_needle = transforms[kind](needle)
+            if not variant_needle:
+                continue
+            if whole_word:
+                if casefold and casefold_expansion_risk(
+                    haystack, variant_needle
+                ):
+                    pattern = re.compile(
+                        r"(?<![0-9A-Za-z_])"
+                        + re.escape(variant_needle.casefold())
+                        + r"(?![0-9A-Za-z_])"
+                    )
+                    hits += len(pattern.findall(haystack.casefold()))
+                    continue
+                pattern = re.compile(
+                    r"(?<![0-9A-Za-z_])"
+                    + re.escape(variant_needle)
+                    + r"(?![0-9A-Za-z_])",
+                    re.IGNORECASE if casefold else 0,
+                )
+                hits += len(pattern.findall(haystack))
+            elif casefold:
+                # Regex search, not a casefolded copy of a
+                # potentially multi-megabyte binary haystack
+                # (casefold-expansion characters excepted).
+                if casefold_expansion_risk(haystack, variant_needle):
+                    hits += haystack.casefold().count(
+                        variant_needle.casefold()
+                    )
+                else:
+                    hits += len(re.findall(
+                        re.escape(variant_needle), haystack,
+                        re.IGNORECASE,
+                    ))
+            else:
+                hits += haystack.count(variant_needle)
+        return hits
+
+    def detector_count(texts: Iterable[str]) -> int:
+        hits = 0
+        seen: set[str] = set()
+        for text in texts:
+            if not text or text in seen:
+                continue
+            for variant in (text, normalize_collapse(text)):
+                if not variant or variant in seen:
+                    continue
+                seen.add(variant)
+                for finder in regex_finders:
+                    hits += len(list(finder(variant)))
+                if pii_detector is not None:
+                    hits += len(list(pii_detector(variant)))
+        return hits
+
+    insensitive = {n for n in insensitive_needles if n}
+    word_insensitive = {n for n in word_insensitive_needles if n}
+    needle_specs = [
+        (needle, needle in insensitive, False)
+        for needle in sorted({n for n in needles if n})
+    ] + [
+        (needle, needle in word_insensitive, True)
+        for needle in sorted({n for n in word_needles if n})
+    ]
+
+    # Graph walk plus whole-binary-stream processing, one stream
+    # at a time while the document is open: detectors and needle
+    # search run over every stream's bytes whole (image/font/
+    # binary included, hex/octal runs decoded), and a stream that
+    # cannot be scanned whole is residue, not a silent truncation.
+    raw_residue = 0
+    raw_detector_hits = 0
     with pikepdf.open(io.BytesIO(data)) as pdf:
         starts: list[Any] = [pdf.Root]
         try:
@@ -898,82 +1599,111 @@ def verify_output(
         except Exception:
             pass
         graph = extract_graph_texts(starts)
+        need_detector = bool(regex_finders) or pii_detector is not None
+        for stream in graph["raw_stream_objs"]:
+            haystacks = raw_stream_haystacks(
+                stream, need_detector=need_detector
+            )
+            if haystacks is None:
+                raw_residue += 1
+                continue
+            for needle, casefold, whole_word in needle_specs:
+                pattern = split_needle_pattern(
+                    needle, whole_word, casefold
+                )
+                for haystack in haystacks["needle"]:
+                    if casefold and casefold_expansion_risk(
+                        haystack, needle
+                    ):
+                        folded_pattern = split_needle_pattern(
+                            needle.casefold(), whole_word, False
+                        )
+                        raw_residue += len(folded_pattern.findall(
+                            haystack.casefold()
+                        ))
+                    else:
+                        raw_residue += len(pattern.findall(haystack))
+            if need_detector:
+                raw_detector_hits += detector_count(
+                    haystacks["detector"]
+                )
 
     extracted = [joined_text]
     if poppler_text is not None:
         extracted.append(poppler_text)
-    variant_haystacks: list[tuple[str, str, str]] = []
-    seen_variants: set[tuple[str, str]] = set()
-    for text in dict.fromkeys(extracted + graph["texts"]):
-        for kind, variant in (
-            ("identity", text),
-            ("collapse", normalize_collapse(text)),
-            ("compact", normalize_compact(text)),
-        ):
-            if variant and (kind, variant) not in seen_variants:
-                seen_variants.add((kind, variant))
-                variant_haystacks.append(
-                    (kind, variant, variant.casefold())
-                )
-    detector_haystacks: list[str] = []
-    seen_detector: set[str] = set()
-    for text in extracted + graph["detector_texts"]:
-        for variant in (text, normalize_collapse(text)):
-            if variant and variant not in seen_detector:
-                seen_detector.add(variant)
-                detector_haystacks.append(variant)
+    extracted_variants = list(extracted)
+    for text in extracted:
+        extracted_variants.extend(_decoded_runs_from_text(text))
+    variant_haystacks = variant_tuples(
+        dict.fromkeys(extracted_variants + graph["texts"])
+    )
+    # Decoded-run forms of the decompressed serialization cover
+    # encoded needles outside reachable streams (unreferenced
+    # objects, dict hex/octal strings) with case/whole-word
+    # semantics composed, which exact byte forms cannot. Plain
+    # forms there are covered by the byte-form search below
+    # (whole-word: boundary byte regex), so the whole qdf text
+    # is not re-searched as a haystack.
+    decompressed_variants = variant_tuples(
+        decoded_run_texts(decompressed)
+    )
 
-    residue = 0
-    if graph["text_truncated"]:
+    residue = raw_residue
+    if graph["truncated"]:
         residue += 1
-    transforms = {
-        "identity": lambda t: t,
-        "collapse": normalize_collapse,
-        "compact": normalize_compact,
-    }
 
     def count_needle(needle: str, casefold: bool,
                      whole_word: bool) -> int:
-        hits = 0
-        for kind, haystack, folded in variant_haystacks:
-            if whole_word and kind == "compact":
-                continue
-            variant_needle = transforms[kind](needle)
-            if not variant_needle:
-                continue
-            if whole_word:
-                pattern = re.compile(
-                    r"(?<![0-9A-Za-z_])"
-                    + re.escape(
-                        variant_needle.casefold()
-                        if casefold else variant_needle
-                    )
-                    + r"(?![0-9A-Za-z_])"
-                )
-                hits += len(pattern.findall(
-                    folded if casefold else haystack
-                ))
-            elif casefold:
-                hits += folded.count(variant_needle.casefold())
-            else:
-                hits += haystack.count(variant_needle)
+        hits = count_in_variants(
+            needle, casefold, whole_word, variant_haystacks
+        )
+        hits += count_in_variants(
+            needle, casefold, whole_word, decompressed_variants
+        )
+        # Split-form search over the serializations: whitespace /
+        # line-break hyphenation between needle characters (the
+        # collapse/compact forms) in places the graph walk cannot
+        # reach (unreferenced objects). Whole-word allows only
+        # hyphenation splits and whitespace for needle spaces, so
+        # space-split letters are not a standalone word.
         if whole_word:
-            for encoding in ("utf-8", "utf-16-be", "utf-16-le"):
-                decoded = decompressed.decode(encoding, "ignore")
-                for variant in (decoded, normalize_collapse(decoded)):
-                    pattern = re.compile(
-                        r"(?<![0-9A-Za-z_])"
-                        + re.escape(
-                            needle.casefold() if casefold else needle
-                        )
-                        + r"(?![0-9A-Za-z_])"
-                    )
-                    hits += len(pattern.findall(
-                        variant.casefold() if casefold else variant
-                    ))
+            parts = [
+                rb"\s+" if ch.isspace()
+                else re.escape(ch.encode("utf-8", "ignore"))
+                for ch in needle.strip()
+            ]
+            split_pattern = re.compile(
+                rb"(?<![0-9A-Za-z_])"
+                + rb"(?:-\s+)?".join(parts)
+                + rb"(?![0-9A-Za-z_])",
+                re.IGNORECASE if casefold else 0,
+            )
+            hits += len(split_pattern.findall(data))
+            hits += len(split_pattern.findall(decompressed))
+            for encoding in ("utf-16-be", "utf-16-le"):
+                form = needle.encode(encoding, "ignore")
+                if not form:
+                    continue
+                pattern = re.compile(
+                    rb"(?<![0-9A-Za-z_])" + re.escape(form)
+                    + rb"(?![0-9A-Za-z_])",
+                    re.IGNORECASE if casefold else 0,
+                )
+                hits += len(pattern.findall(data))
+                hits += len(pattern.findall(decompressed))
             return hits
         if len(needle) < 2:
             return hits
+        compact_chars = [
+            re.escape(ch.encode("utf-8", "ignore"))
+            for ch in needle if not ch.isspace()
+        ]
+        if compact_chars:
+            split_pattern = re.compile(
+                rb"(?:\s|-\s+)*".join(compact_chars),
+                re.IGNORECASE if casefold else 0,
+            )
+            hits += len(split_pattern.findall(decompressed))
         for form in needle_byte_forms(needle):
             hits += data.count(form)
             hits += decompressed.count(form)
@@ -990,23 +1720,13 @@ def verify_output(
                 hits += 1
         return hits
 
-    insensitive = {n for n in insensitive_needles if n}
-    for needle in sorted({n for n in needles if n}):
-        residue += count_needle(needle, needle in insensitive, False)
-    word_insensitive = {n for n in word_insensitive_needles if n}
-    for needle in sorted({n for n in word_needles if n}):
-        residue += count_needle(
-            needle, needle in word_insensitive, True
-        )
+    for needle, casefold, whole_word in needle_specs:
+        residue += count_needle(needle, casefold, whole_word)
     residue += sum(inventory.values())
 
-    detector_hits = 0
-    for finder in regex_finders:
-        for text in detector_haystacks:
-            detector_hits += len(list(finder(text)))
-    if pii_detector is not None:
-        for text in detector_haystacks:
-            detector_hits += len(list(pii_detector(text)))
+    detector_hits = raw_detector_hits + detector_count(
+        extracted_variants + graph["detector_texts"]
+    )
 
     uniform = True
     ssim_min = 1.0

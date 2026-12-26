@@ -15,10 +15,17 @@ Invariants (plan v3 B-08):
   RapidOCR models fails closed ``model_missing``.
 - Unaffected pages (``scope=affected_pages``) are foreign-copied
   into the fresh document and deep-cleaned: unreferenced resource
-  entries (every category, nested forms included) are pruned, and
-  PieceInfo/Metadata/OPI/ActualText/Alt/E/AA/AF/Annots/Thumb and
-  the other hidden-channel keys are stripped anywhere in the
-  copied page graph, not just at page level. A page carrying
+  entries (every category, nested forms included) are pruned --
+  a Resources/category dict shared across scopes or copied pages
+  keeps the union of every scope's referenced names, pruned once
+  after the last copied page -- and PieceInfo/Metadata/OPI/
+  ActualText/Alt/E/AA/AF/Annots/Thumb and the other
+  hidden-channel keys are stripped anywhere in the copied page
+  graph, not just at page level. Parent/page back-references
+  (/Parent, /P, /Pg) are likewise stripped from the copied graph
+  (the copied page's own /Parent, the new Pages node, excepted),
+  never followed there: their targets are outside the surviving
+  page and must not be pulled into the fresh document. A page carrying
   optional content anywhere in its surviving graph, or inline
   marked-content ActualText/Alt/E/OC in a surviving content
   stream, is promoted to affected (rasterized): OC visibility
@@ -31,9 +38,14 @@ Invariants (plan v3 B-08):
 - Target location searches visible AND hidden page text
   (whitespace-collapsed and dehyphenated forms included, mapped
   back to character boxes) and ALWAYS searches the whole
-  document graph -- string values, content string operands with
-  hex/octal decoding, and stream bytes in UTF-8/UTF-16BE/UTF-16LE
-  -- for every text/regex/pii target, collecting every matched
+  document graph -- string values, Name values, dict keys,
+  sibling-joined container strings/names/keys and content-stream
+  operands, content operands with hex/octal decoding, and every
+  stream's binary bytes whole (detectors included; an
+  unscannable stream burns a copied page rather than being
+  head-truncated) with hex/octal runs decoded in place so
+  encoded forms compose with case and whole-word semantics --
+  for every text/regex/pii target, collecting every matched
   string as a verification needle, not just the first match of an
   otherwise-unmatched target. A text/regex target that matches
   nothing anywhere and a field target naming an unknown field
@@ -60,10 +72,12 @@ Invariants (plan v3 B-08):
 - Verification (worker/engines/redact_verify.py) runs before any
   file is produced: pypdfium2 + pdftotext extraction, raw and
   qdf-decompressed byte search (UTF-8/UTF-16BE/UTF-16LE, hex and
-  octal forms, split halves), casefold / whitespace-collapsed /
-  dehyphenated needle search and regex/PII detector re-run over
-  extracted text plus graph strings, content operands, and
-  text-like streams, clean object inventory (hidden-channel keys
+  octal forms, split halves, split-form patterns), needle search
+  and regex/PII detector re-run over extracted text, graph
+  strings/names/keys/sibling joins, content operands, and every
+  stream's binary bytes whole (truncation is residue; the
+  verifier follows /Parent, /P, /Pg back-references the builder
+  strips), clean object inventory (hidden-channel keys
   anywhere, inline marked content included), uniform mask,
   outside-mask SSIM >= 0.995. Any residue fails closed
   ``redaction_residue`` with counts only -- matched strings are
@@ -116,10 +130,15 @@ _RESOURCE_CATEGORIES = (
     "Font", "XObject", "ExtGState", "ColorSpace", "Pattern",
     "Shading", "Properties",
 )
+# Back-references are stripped from copied graphs (never
+# followed there: the target is outside the surviving page), so
+# a copied page cannot pull an orphan structure parent, field
+# parent, or other page into the fresh document. The page's own
+# /Parent is the exception: after foreign copy it is the new
+# document's Pages node, set by pikepdf on append.
 _NO_FOLLOW_KEYS = {"/Parent", "/P", "/Pg"}
 _MAX_WALK_STEPS = 500_000
 _MAX_GRAPH_TEXT_CHARS = 16 << 20
-_MAX_RAW_STREAM_BYTES = 128 << 20
 PII_SCHEMA_CATEGORIES = (
     "card_number", "ssn", "phone", "email", "bank_account",
     "my_number", "passport", "address", "dob", "all",
@@ -346,7 +365,71 @@ def _pii_categories(target: dict[str, Any]) -> list[str]:
     return sorted(set(categories))
 
 
-def _pii_spans(text: str, categories: list[str], deadline: Any):
+# A PII span is printable text (digits, letters, separators,
+# CJK labels); in a large binary haystack (raster/font bytes) it
+# lies inside a printable run, and it cannot cross a
+# non-printable byte in the identity form (separators are
+# printable whitespace/punctuation; UTF-16 forms arrive as their
+# own haystack variant). Scanning every PII pattern over
+# megabytes of binary is the dominant detector cost, so large
+# texts are scanned as their joined printable runs -- whole, no
+# truncation -- with span offsets mapped back to the haystack.
+_PII_LARGE_TEXT = 262_144
+_PII_RUN_SEPARATOR = "\n\x00\n"
+
+
+def _pii_spans(
+    text: str,
+    categories: list[str],
+    deadline: Any,
+    _joined: bool = False,
+):
+    if len(text) > _PII_LARGE_TEXT and not _joined:
+        runs: list[tuple[int, int, int]] = []  # joined, orig, len
+        parts: list[str] = []
+        joined_len = 0
+        for orig_start, run in _verify_engine().plausible_text_runs(
+            text
+        ):
+            if parts:
+                joined_len += len(_PII_RUN_SEPARATOR)
+            runs.append((joined_len, orig_start, len(run)))
+            parts.append(run)
+            joined_len += len(run)
+        if not parts:
+            return []
+        joined = _PII_RUN_SEPARATOR.join(parts)
+        if deadline is not None:
+            deadline.check()
+        spans: list[tuple[int, int, str]] = []
+        seen: set[tuple[int, int, str]] = set()
+        import bisect
+
+        joined_starts = [entry[0] for entry in runs]
+
+        def map_offset(offset: int) -> int:
+            index = bisect.bisect_right(joined_starts, offset) - 1
+            if index < 0:
+                return offset
+            joined_start, orig_start, run_len = runs[index]
+            return orig_start + min(offset - joined_start, run_len)
+
+        for start, end, category in _pii_spans(
+            joined, categories, deadline, _joined=True
+        ):
+            key = (map_offset(start), map_offset(end - 1) + 1, category)
+            if key[1] > key[0] and key not in seen:
+                seen.add(key)
+                spans.append(key)
+        spans.sort()
+        out: list[tuple[int, int, str]] = []
+        occupied = -1
+        for start, end, category in spans:
+            if start < occupied:
+                continue
+            out.append((start, end, category))
+            occupied = end
+        return out
     core = _core()
     engine = _verify_engine()
     core_cats = [c for c in categories if c in core.PII_CATEGORIES]
@@ -355,7 +438,7 @@ def _pii_spans(text: str, categories: list[str], deadline: Any):
         spans.extend(core.pii_spans(text, core_cats, deadline))
     spans.extend(engine.extra_pii_spans(text, categories))
     spans.sort()
-    out: list[tuple[int, int, str]] = []
+    out = []
     occupied = -1
     for start, end, category in spans:
         if start < occupied:
@@ -363,10 +446,6 @@ def _pii_spans(text: str, categories: list[str], deadline: Any):
         out.append((start, end, category))
         occupied = end
     return out
-
-
-# --- target location ----------------------------------------------------
-
 
 def _line_text_chars(line: Any) -> tuple[str, list[Any]]:
     chars = list(line.chars)
@@ -577,7 +656,7 @@ def _detector_spans_in_text(
 def _document_graph(doc: Any) -> dict[str, Any]:
     """Whole-graph texts/streams for always-on target search."""
     empty = {
-        "texts": [], "detector_texts": [], "raw_streams": [],
+        "texts": [], "detector_texts": [], "raw_stream_objs": [],
         "truncated": False, "text_truncated": False,
     }
     pdf = doc._pdf
@@ -608,43 +687,62 @@ def _match_graph(
     ``page_no`` is given, targets whose ``pages`` restriction
     excludes that page are skipped: their residue elsewhere is
     the verification battery's to fail closed on.
+
+    Every stream's binary bytes are searched whole, one stream
+    at a time -- text targets (case/whole-word composed over
+    hex/octal-run-decoded forms) and regex/PII detectors alike,
+    image/font/binary streams included. A stream that cannot be
+    scanned whole sets ``truncated``: a copied page then burns
+    rather than trusting a head-truncated scan.
     """
     core = _core()
     engine = _verify_engine()
     texts = graph.get("texts", [])
     detector_texts = graph.get("detector_texts", [])
-    raw_streams = graph.get("raw_streams", [])
-    # Precomputed variants: (kind, text) needle haystacks and
-    # detector haystacks (identity + collapse).
-    variant_texts: list[tuple[str, str]] = []
-    seen_variants: set[tuple[str, str]] = set()
-    for text in texts:
-        for kind, variant in (
-            ("identity", text),
-            ("collapse", engine.normalize_collapse(text)),
-            ("compact", engine.normalize_compact(text)),
-        ):
-            if variant and (kind, variant) not in seen_variants:
-                seen_variants.add((kind, variant))
-                variant_texts.append((kind, variant))
-    detector_variants: list[str] = []
-    seen_detector: set[str] = set()
-    for text in detector_texts:
-        for variant in (text, engine.normalize_collapse(text)):
-            if variant and variant not in seen_detector:
-                seen_detector.add(variant)
-                detector_variants.append(variant)
     transforms = {
         "identity": lambda t: t,
         "collapse": engine.normalize_collapse,
         "compact": engine.normalize_compact,
     }
 
+    def variants_of(
+        haystacks: list[str],
+    ) -> list[tuple[str, str]]:
+        out: list[tuple[str, str]] = []
+        seen: set[tuple[str, str]] = set()
+        for text in haystacks:
+            collapse = engine.normalize_collapse(text)
+            for kind, variant in (
+                ("identity", text),
+                ("collapse", collapse),
+                ("compact", collapse.replace(" ", "")),
+            ):
+                if variant and (kind, variant) not in seen:
+                    seen.add((kind, variant))
+                    out.append((kind, variant))
+        return out
+
+    def detector_variants_of(haystacks: list[str]) -> list[str]:
+        out: list[str] = []
+        seen: set[str] = set()
+        for text in haystacks:
+            if not text or text in seen:
+                continue
+            for variant in (text, engine.normalize_collapse(text)):
+                if variant and variant not in seen:
+                    seen.add(variant)
+                    out.append(variant)
+        return out
+
+    variant_texts = variants_of(texts)
+    detector_variants = detector_variants_of(detector_texts)
+
     matched: set[int] = set()
     needles: list[str] = []
     word_needles: list[str] = []
     insensitive: list[str] = []
     word_insensitive: list[str] = []
+    truncated = bool(graph.get("truncated"))
 
     def add_needle(value: str, whole_word: bool,
                    case_insensitive: bool) -> None:
@@ -661,126 +759,180 @@ def _match_graph(
             if case_insensitive and value not in insensitive:
                 insensitive.append(value)
 
+    active: list[tuple[int, dict[str, Any]]] = []
     for t_index, target in enumerate(targets):
-        kind = target["kind"]
-        if kind not in ("text", "regex", "pii"):
+        if target["kind"] not in ("text", "regex", "pii"):
             continue
         if page_no is not None:
             pages = core.parse_pages(target.get("pages"), page_count)
             if page_no not in pages:
                 continue
-        deadline.check()
-        if kind == "text":
-            query = target["query"]
-            case_sensitive = bool(target.get("case_sensitive", False))
-            whole_word = bool(target.get("whole_word", False))
-            found = False
-            for v_kind, variant in variant_texts:
-                if whole_word and v_kind == "compact":
-                    continue
-                needle = transforms[v_kind](query)
-                if not needle:
-                    continue
-                haystack = (
-                    variant if case_sensitive else variant.casefold()
-                )
-                folded_needle = (
-                    needle if case_sensitive else needle.casefold()
-                )
+        active.append((t_index, target))
+
+    def match_text(
+        t_index: int,
+        target: dict[str, Any],
+        variants: list[tuple[str, str]],
+    ) -> None:
+        query = target["query"]
+        case_sensitive = bool(target.get("case_sensitive", False))
+        whole_word = bool(target.get("whole_word", False))
+        for v_kind, variant in variants:
+            if whole_word and v_kind == "compact":
+                continue
+            needle = transforms[v_kind](query)
+            if not needle:
+                continue
+            flags = 0 if case_sensitive else re.IGNORECASE
+            if not case_sensitive and engine.casefold_expansion_risk(
+                variant, needle
+            ):
+                # ß/ligature expansion: search the casefolded
+                # form (matched substring is then the folded
+                # form, which the proof also searches folded).
+                folded_variant = variant.casefold()
+                folded_needle = needle.casefold()
                 if whole_word:
-                    pattern = re.compile(
+                    hit = re.search(
                         r"(?<![0-9A-Za-z_])"
                         + re.escape(folded_needle)
-                        + r"(?![0-9A-Za-z_])"
+                        + r"(?![0-9A-Za-z_])",
+                        folded_variant,
                     )
-                    hit = pattern.search(haystack)
-                    if hit:
-                        found = True
-                        add_needle(
-                            variant[hit.start():hit.end()],
-                            True, not case_sensitive,
-                        )
-                elif folded_needle in haystack:
-                    found = True
-                    add_needle(query, False, not case_sensitive)
-                if found and whole_word:
-                    break
-            if not found or not whole_word:
-                # Encoded forms in raw stream bytes (hex/octal/
-                # UTF-16LE/case variant) that text decoding of a
-                # binary stream would miss.
-                forms = engine.needle_byte_forms(query)
-                lowered_query = query.encode(
-                    "utf-8", "ignore"
-                ).lower()
-                for raw in raw_streams:
-                    if whole_word:
-                        for variant in engine.decode_variants(
-                            raw[: 4 << 20]
-                        ):
-                            haystack = (
-                                variant if case_sensitive
-                                else variant.casefold()
-                            )
-                            needle = (
-                                query if case_sensitive
-                                else query.casefold()
-                            )
-                            if re.search(
-                                r"(?<![0-9A-Za-z_])"
-                                + re.escape(needle)
-                                + r"(?![0-9A-Za-z_])",
-                                haystack,
-                            ):
-                                found = True
-                                add_needle(
-                                    query, True, not case_sensitive
-                                )
-                                break
-                    else:
-                        if any(form in raw for form in forms):
-                            found = True
-                            add_needle(
-                                query, False, not case_sensitive
-                            )
-                        elif (
-                            not case_sensitive
-                            and len(query) >= 4
-                            and lowered_query in raw.lower()
-                        ):
-                            found = True
-                            add_needle(
-                                query, False, not case_sensitive
-                            )
-                    if found:
-                        break
-            if found:
-                matched.add(t_index)
-                add_needle(
-                    query, whole_word, not case_sensitive
+                else:
+                    hit = re.search(
+                        re.escape(folded_needle), folded_variant
+                    )
+                if hit:
+                    matched.add(t_index)
+                    add_needle(
+                        folded_variant[hit.start():hit.end()],
+                        whole_word, True,
+                    )
+                    add_needle(query, whole_word, True)
+                    return
+                continue
+            if whole_word:
+                hit = re.search(
+                    r"(?<![0-9A-Za-z_])"
+                    + re.escape(needle)
+                    + r"(?![0-9A-Za-z_])",
+                    variant,
+                    flags,
                 )
-        elif kind == "regex":
+                if hit:
+                    matched.add(t_index)
+                    add_needle(
+                        variant[hit.start():hit.end()],
+                        True, not case_sensitive,
+                    )
+                    add_needle(query, True, not case_sensitive)
+                    return
+            elif re.search(re.escape(needle), variant, flags):
+                matched.add(t_index)
+                add_needle(query, False, not case_sensitive)
+                return
+
+    def match_detector(
+        t_index: int,
+        target: dict[str, Any],
+        variants: list[str],
+    ) -> None:
+        if target["kind"] == "regex":
             finder = regexes[t_index].finditer
-            for variant in detector_variants:
+            for variant in variants:
                 for s, e in finder(variant):
                     if e > s:
                         matched.add(t_index)
                         add_needle(variant[s:e], False, False)
         else:
             categories = _pii_categories(target)
-            for variant in detector_variants:
+            for variant in variants:
                 for s, e, _cat in _pii_spans(
                     variant, categories, deadline
                 ):
                     if e > s:
                         matched.add(t_index)
                         add_needle(variant[s:e], False, False)
+
+    for t_index, target in active:
+        deadline.check()
+        if target["kind"] == "text":
+            match_text(t_index, target, variant_texts)
+        else:
+            match_detector(t_index, target, detector_variants)
+
+    # Whole binary stream bytes, one stream at a time.
+    need_detector = any(
+        target["kind"] != "text" for _i, target in active
+    )
+    for stream in graph.get("raw_stream_objs", []):
+        deadline.check()
+        haystacks = engine.raw_stream_haystacks(
+            stream, need_detector=need_detector
+        )
+        if haystacks is None:
+            truncated = True
+            continue
+        if not active:
+            continue
+        stream_detector = detector_variants_of(
+            haystacks["detector"]
+        )
+        for t_index, target in active:
+            deadline.check()
+            if target["kind"] == "text":
+                if t_index in matched:
+                    continue
+                query = target["query"]
+                case_sensitive = bool(
+                    target.get("case_sensitive", False)
+                )
+                whole_word = bool(target.get("whole_word", False))
+                pattern = engine.split_needle_pattern(
+                    query, whole_word, not case_sensitive
+                )
+                for haystack in haystacks["needle"]:
+                    if not case_sensitive and (
+                        engine.casefold_expansion_risk(
+                            haystack, query
+                        )
+                    ):
+                        folded = haystack.casefold()
+                        hit = engine.split_needle_pattern(
+                            query.casefold(), whole_word, False
+                        ).search(folded)
+                        if hit:
+                            matched.add(t_index)
+                            add_needle(
+                                folded[hit.start():hit.end()],
+                                whole_word, True,
+                            )
+                            add_needle(query, whole_word, True)
+                            break
+                        continue
+                    hit = pattern.search(haystack)
+                    if hit:
+                        matched.add(t_index)
+                        add_needle(
+                            haystack[hit.start():hit.end()]
+                            if whole_word else query,
+                            whole_word, not case_sensitive,
+                        )
+                        add_needle(
+                            query, whole_word, not case_sensitive
+                        )
+                        break
+            else:
+                match_detector(t_index, target, stream_detector)
+
     return {
         "matched": matched,
         "needles": needles,
         "word_needles": word_needles,
         "insensitive_needles": insensitive,
         "word_insensitive_needles": word_insensitive,
+        "truncated": truncated,
     }
 
 
@@ -823,47 +975,78 @@ class _CopiedPageWalk:
     traversal drives both so scan and clean cannot drift.
     """
 
-    def __init__(self, mutate: bool) -> None:
+    def __init__(
+        self,
+        mutate: bool,
+        deferred: dict[Any, list[Any]] | None = None,
+    ) -> None:
         self.mutate = mutate
         self.engine = _verify_engine()
         self.texts: list[str] = []
         self.detector_texts: list[str] = []
-        self.raw_streams: list[bytes] = []
+        self.raw_stream_objs: list[Any] = []
         self.carrier = False
         self.overflow = False
         self._seen_texts: set[str] = set()
+        self._seen_detector: set[str] = set()
+        self._seen_stream_ids: set[int] = set()
         self._total_chars = 0
-        self._total_raw = 0
         self._steps = 0
         self._visited: set[tuple[int, int]] = set()
-        # Deferred resource pruning for shared (indirect) resource
-        # or category dicts: key -> [category dict, names union].
-        self._deferred: dict[Any, list[Any]] = {}
+        # Deferred resource pruning, keyed by category-dict
+        # identity: [category dict, names union]. A category dict
+        # shared across scopes or across copied pages (same
+        # Resources dict, or same category dict under different
+        # Resources) must keep the union of every scope's names;
+        # pruning per scope/page would delete entries another
+        # scope/page still references. The caller may pass one
+        # registry shared across all copied pages and prune once
+        # at the end (see _prune_deferred).
+        self._deferred: dict[Any, list[Any]] = (
+            deferred if deferred is not None else {}
+        )
+        self._owns_deferred = deferred is None
 
     # -- collection ---------------------------------------------------
 
-    def _add_text(self, text: str, detector: bool = True) -> None:
-        if not text or text in self._seen_texts:
+    def _add_text(
+        self, text: str, detector: bool = True, _depth: int = 0
+    ) -> None:
+        if not text:
             return
-        if self._total_chars + len(text) > _MAX_GRAPH_TEXT_CHARS:
-            self.overflow = True
-            self.carrier = True
-            return
-        self._seen_texts.add(text)
-        self._total_chars += len(text)
-        self.texts.append(text)
-        if detector:
+        if text not in self._seen_texts:
+            if (
+                self._total_chars + len(text)
+                > _MAX_GRAPH_TEXT_CHARS
+            ):
+                self.overflow = True
+                self.carrier = True
+                return
+            self._seen_texts.add(text)
+            self._total_chars += len(text)
+            self.texts.append(text)
+        if detector and text not in self._seen_detector:
+            self._seen_detector.add(text)
             self.detector_texts.append(text)
+        if _depth < 2 and len(text) <= (1 << 20):
+            for variant in self.engine._decoded_runs_from_text(text):
+                self._add_text(variant, detector, _depth + 1)
 
-    def _add_raw(self, raw: bytes) -> None:
-        if not raw:
-            return
-        if self._total_raw + len(raw) > _MAX_RAW_STREAM_BYTES:
-            self.overflow = True
-            self.carrier = True
-            return
-        self._total_raw += len(raw)
-        self.raw_streams.append(raw)
+    def _add_siblings(
+        self,
+        pairs: list[tuple[str | None, str | None, bool]],
+    ) -> None:
+        for text, detector in self.engine.sibling_join_texts(pairs):
+            self._add_text(text, detector)
+
+    def _add_raw_obj(self, stream: Any) -> None:
+        # Stream objects, not bytes: _match_graph processes each
+        # stream's binary bytes whole, one at a time, and an
+        # unscannable stream truncates (burns) instead of being
+        # head-truncated here.
+        if id(stream) not in self._seen_stream_ids:
+            self._seen_stream_ids.add(id(stream))
+            self.raw_stream_objs.append(stream)
 
     def _step(self) -> bool:
         self._steps += 1
@@ -910,16 +1093,25 @@ class _CopiedPageWalk:
     ) -> tuple[set[str], bool]:
         names: set[str] = set()
         parse_failed = False
+        sequences: list[list[str]] = []
         for stream in content_objs:
             info = self.engine.content_stream_info(stream)
             names.update(info["names"])
             for text in info["texts"]:
                 self._add_text(text)
+            if info.get("strings"):
+                sequences.append(info["strings"])
             if info["carrier"]:
                 self.carrier = True
             if info["parse_failed"]:
                 parse_failed = True
                 self.overflow = True
+        # Token split across sibling content streams of one scope.
+        if len(sequences) >= 2:
+            flat = [text for seq in sequences for text in seq]
+            if len(flat) >= 2:
+                self._add_text("".join(flat))
+                self._add_text(" ".join(flat))
         return names, parse_failed
 
     def visit_scope(
@@ -975,10 +1167,7 @@ class _CopiedPageWalk:
     def _visit_resources(
         self, resources: Any, names: set[str], inherited: Any
     ) -> None:
-        try:
-            resources_og = resources.objgen
-        except Exception:
-            resources_og = (0, 0)
+        pairs: list[tuple[str | None, str | None, bool]] = []
         for key in list(resources.keys()):
             if key in _STRIP_KEYS or key in _CARRIER_KEYS:
                 if key in _CARRIER_KEYS:
@@ -986,11 +1175,23 @@ class _CopiedPageWalk:
                 if self.mutate and key in resources:
                     del resources[key]
                 continue
-            if key[1:] in _RESOURCE_CATEGORIES:
-                continue
             if key in _NO_FOLLOW_KEYS:
+                if self.mutate and key in resources:
+                    del resources[key]
                 continue
+            key_text = key[1:] if key.startswith("/") else key
+            self._add_text(key_text)
+            self._add_text(key)
+            if key[1:] in _RESOURCE_CATEGORIES:
+                pairs.append((key_text, None, True))
+                continue
+            pairs.append((
+                key_text,
+                self.engine.scalar_text(resources[key]),
+                True,
+            ))
             self.visit_node(resources[key], key, inherited)
+        self._add_siblings(pairs)
         for category in _RESOURCE_CATEGORIES:
             sub = resources.get("/" + category)
             if sub is None:
@@ -999,32 +1200,56 @@ class _CopiedPageWalk:
                 self.visit_node(sub, "/" + category, inherited)
                 continue
             entries = list(sub.items())
+            # Surviving entry names are haystacks (a token can be
+            # a resource name, or split across sibling names);
+            # unreferenced entries are pruned, so they are not.
+            entry_pairs: list[
+                tuple[str | None, str | None, bool]
+            ] = []
+            for entry_name, entry in entries:
+                if entry_name not in names:
+                    continue
+                name_text = (
+                    entry_name[1:]
+                    if entry_name.startswith("/") else entry_name
+                )
+                self._add_text(name_text)
+                self._add_text(entry_name)
+                entry_pairs.append((
+                    name_text,
+                    self.engine.scalar_text(entry),
+                    True,
+                ))
+            self._add_siblings(entry_pairs)
             if self.mutate:
-                unreferenced = [
-                    name for name, _e in entries if name not in names
-                ]
-                if unreferenced:
-                    try:
-                        sub_og = sub.objgen
-                    except Exception:
-                        sub_og = (0, 0)
-                    if resources_og != (0, 0):
-                        defer_key: Any = (
-                            "res", resources_og, category
-                        )
-                    elif sub_og != (0, 0):
-                        defer_key = ("cat", sub_og)
-                    else:
-                        defer_key = None
-                    if defer_key is None:
-                        for name in unreferenced:
-                            if name in sub:
-                                del sub[name]
-                    else:
-                        slot = self._deferred.setdefault(
-                            defer_key, [sub, set()]
-                        )
-                        slot[1].update(names)
+                # Always defer, unioning names across every
+                # scope and copied page that shares this dict.
+                # Key by stable identity: an indirect category
+                # dict by its objgen; a direct category dict by
+                # its (indirect) parent Resources objgen +
+                # category -- pikepdf wrappers for the same
+                # direct dict have unstable id() across accesses,
+                # and a direct dict cannot be shared between two
+                # parents in the file. Both direct: within-walk
+                # sharing only, keyed by wrapper id.
+                try:
+                    sub_og = sub.objgen
+                except Exception:
+                    sub_og = (0, 0)
+                try:
+                    resources_og = resources.objgen
+                except Exception:
+                    resources_og = (0, 0)
+                if sub_og != (0, 0):
+                    defer_key: Any = ("cat", sub_og)
+                elif resources_og != (0, 0):
+                    defer_key = ("res", resources_og, category)
+                else:
+                    defer_key = ("id", id(sub))
+                slot = self._deferred.setdefault(
+                    defer_key, [sub, set()]
+                )
+                slot[1].update(names)
             for entry_name, entry in entries:
                 if entry_name in names:
                     self.visit_node(entry, "/" + category, inherited)
@@ -1065,21 +1290,29 @@ class _CopiedPageWalk:
                 )
                 try:
                     self._add_text(str(obj), not structural)
-                except Exception:
-                    pass
-                try:
                     for variant in self.engine.decode_variants(
                         bytes(obj)
                     ):
                         self._add_text(variant, not structural)
                 except Exception:
-                    pass
+                    self.carrier = True
+                    self.overflow = True
+            elif isinstance(obj, pikepdf.Name):
+                text = self.engine.scalar_text(obj)
+                if text:
+                    self._add_text(text)
+                    self._add_text("/" + text)
             elif isinstance(obj, pikepdf.Stream):
                 self._visit_stream(obj, context_key, inherited)
             elif isinstance(obj, pikepdf.Dictionary):
                 self._visit_dict(obj, context_key, inherited)
             elif isinstance(obj, pikepdf.Array):
-                for value in obj:
+                children = list(obj)
+                self._add_siblings([
+                    (None, self.engine.scalar_text(child), True)
+                    for child in children
+                ])
+                for value in children:
                     self.visit_node(value, context_key, inherited)
         except Exception:
             # An unreadable node in a copied page is not provably
@@ -1095,6 +1328,7 @@ class _CopiedPageWalk:
         if "/Usage" in obj and "/Name" in obj:
             # Typeless OCG definition (no /Type to classify by).
             self.carrier = True
+        pairs: list[tuple[str | None, str | None, bool]] = []
         for key in list(obj.keys()):
             if key in skip_keys:
                 continue
@@ -1105,13 +1339,30 @@ class _CopiedPageWalk:
                     del obj[key]
                 continue
             if key in _NO_FOLLOW_KEYS:
+                # Strip, never follow: /Parent, /P, /Pg targets
+                # are outside the surviving page graph and must
+                # not be pulled into the fresh document.
+                if self.mutate and key in obj:
+                    del obj[key]
                 continue
+            key_text = key[1:] if key.startswith("/") else key
+            self._add_text(key_text)
+            self._add_text(key)
+            structural = key in (
+                "/Registry", "/Ordering", "/Lang", "/DA", "/ID",
+            )
+            pairs.append((
+                key_text,
+                self.engine.scalar_text(obj[key]),
+                not structural,
+            ))
             if key == "/Resources":
                 resources = obj.get(key)
                 if _is_dict_like(resources):
                     self._visit_resources_all(resources, inherited)
                 continue
             self.visit_node(obj[key], key, inherited)
+        self._add_siblings(pairs)
 
     def _visit_dict(
         self, obj: Any, context_key: str, inherited: Any
@@ -1126,11 +1377,7 @@ class _CopiedPageWalk:
         self._walk_dict_keys(obj, inherited, set())
 
     def _visit_stream_dict(self, stream: Any, inherited: Any) -> None:
-        try:
-            self._add_raw(stream.read_bytes())
-        except Exception:
-            self.carrier = True
-            self.overflow = True
+        self._add_raw_obj(stream)
         self._walk_dict_keys(stream, inherited, {"/Resources"})
 
     def _visit_stream(
@@ -1145,34 +1392,19 @@ class _CopiedPageWalk:
                 [obj], obj.get("/Resources"), inherited
             )
             return
-        try:
-            raw = obj.read_bytes()
-        except Exception:
-            raw = b""
-            self.carrier = True
-            self.overflow = True
-        self._add_raw(raw)
-        if context_key not in (
-            "/ToUnicode", "/FontFile", "/FontFile2", "/FontFile3",
-            "/ICCProfile",
-        ) and subtype != "/Image":
-            head = raw[: 4 << 20]
-            for variant in self.engine.decode_variants(head):
-                self._add_text(
-                    variant, self.engine.is_text_like(variant)
-                )
+        # Binary bytes whole via _match_graph (detectors and
+        # needle search, encoded runs decoded); no head-truncated
+        # text variant and no text-like/subtype exemption.
+        self._add_raw_obj(obj)
         self._walk_dict_keys(obj, inherited, set())
 
     def finish(self) -> dict[str, Any]:
-        if self.mutate:
-            for sub, keep_names in self._deferred.values():
-                for name in list(sub.keys()):
-                    if name not in keep_names and name in sub:
-                        del sub[name]
+        if self.mutate and self._owns_deferred:
+            _prune_deferred(self._deferred)
         return {
             "texts": self.texts,
             "detector_texts": self.detector_texts,
-            "raw_streams": self.raw_streams,
+            "raw_stream_objs": self.raw_stream_objs,
             "carrier": self.carrier,
             "overflow": self.overflow,
             "truncated": self.overflow,
@@ -1180,17 +1412,33 @@ class _CopiedPageWalk:
         }
 
 
-def _scan_copied_page(page: Any, mutate: bool = False) -> dict[str, Any]:
+def _prune_deferred(deferred: dict[Any, list[Any]]) -> None:
+    """Prune shared category dicts to their union of keep-names."""
+    for sub, keep_names in deferred.values():
+        for name in list(sub.keys()):
+            if name not in keep_names and name in sub:
+                del sub[name]
+
+
+def _scan_copied_page(
+    page: Any,
+    mutate: bool = False,
+    deferred: dict[Any, list[Any]] | None = None,
+) -> dict[str, Any]:
     """Scan (or deep-clean, ``mutate=True``) one page's graph.
 
     Page-level hidden channels are stripped/skipped, content and
     resources go through scope-aware pruning, and every other
     page key is walked generically. Inherited Resources are the
-    effective scope when the page has none of its own.
+    effective scope when the page has none of its own. ``deferred``
+    is the shared-Resources pruning registry shared across all
+    copied pages (pruned once by the caller to the union of
+    keep-names); the page's own /Parent (the new Pages node after
+    foreign copy) is kept, /P and /Pg are stripped.
     """
     import pikepdf
 
-    walk = _CopiedPageWalk(mutate)
+    walk = _CopiedPageWalk(mutate, deferred)
     contents = page.get("/Contents")
     content_objs: list[Any] = []
     if isinstance(contents, pikepdf.Array):
@@ -1211,6 +1459,7 @@ def _scan_copied_page(page: Any, mutate: bool = False) -> dict[str, Any]:
     if resources is None:
         inherited = _inherited_page_attr(page, "/Resources")
     walk.visit_scope(content_objs, resources, inherited)
+    pairs: list[tuple[str | None, str | None, bool]] = []
     for key in list(page.keys()):
         if key in ("/Contents", "/Resources", "/Parent"):
             continue
@@ -1221,8 +1470,19 @@ def _scan_copied_page(page: Any, mutate: bool = False) -> dict[str, Any]:
                 del page[key]
             continue
         if key in _NO_FOLLOW_KEYS:
+            if mutate and key in page:
+                del page[key]
             continue
+        key_text = key[1:] if key.startswith("/") else key
+        walk._add_text(key_text)
+        walk._add_text(key)
+        pairs.append((
+            key_text,
+            walk.engine.scalar_text(page[key]),
+            True,
+        ))
         walk.visit_node(page[key], key, resources or inherited)
+    walk._add_siblings(pairs)
     return walk.finish()
 
 
@@ -1470,6 +1730,10 @@ def _locate(
                 )
                 if match["matched"]:
                     merge_graph_match(match)
+                    burn_whole = True
+                if match["truncated"]:
+                    # A surviving stream could not be scanned
+                    # whole: burn rather than copy it blind.
                     burn_whole = True
             if burn_whole:
                 geom = doc.geometry[page_no - 1]
@@ -1749,6 +2013,11 @@ def redact_document(
         affected_set = set(affected)
 
         out = pikepdf.Pdf.new()
+        # Shared-Resources pruning registry across every copied
+        # page: category dicts shared between copied pages keep
+        # the union of all pages' referenced names, pruned once
+        # after the last copied page is deep-cleaned.
+        shared_deferred: dict[Any, list[Any]] = {}
         # Per-page (mask_uniform, outside_ssim) computed while the
         # raster pair is in hand; retaining every before/after
         # image for a many-page document would blow worker memory.
@@ -1775,11 +2044,9 @@ def redact_document(
                         )
                         if inherited is not None:
                             copied[key] = inherited
-                _scan_copied_page(copied, mutate=True)
-                try:
-                    pikepdf.Page(copied).remove_unreferenced_resources()
-                except Exception:
-                    pass
+                _scan_copied_page(
+                    copied, mutate=True, deferred=shared_deferred
+                )
                 continue
             before = _render_page(doc, page_no, dpi)
             after = before.copy()
@@ -1856,6 +2123,7 @@ def redact_document(
             ))
             out.pages.append(pikepdf.Page(page))
 
+        _prune_deferred(shared_deferred)
         # Fresh document: no Info entries, no metadata stream.
         try:
             for key in list(out.docinfo.keys()):

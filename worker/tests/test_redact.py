@@ -1109,3 +1109,489 @@ def test_probe4_detectors_over_streams_and_strings(tmp_path):
         tmp_dir=tmp_path,
     )
     assert report["detector_rerun_hits"] == 0
+
+
+# --- U3.3 round-2 review regressions ----------------------------------
+#
+# 1 strip/follow Parent/P/Pg; 2 detectors over binary stream
+# bytes whole, truncation fails; 3 sibling string joined
+# haystacks; 4 Name values/keys haystacks; 5 encoded forms
+# compose with case/whole-word via decoded hex/octal runs;
+# 6 shared Resources union across copied pages.
+
+
+def test_round2_parent_p_pg_stripped_and_followed(tmp_path):
+    import pikepdf
+    from pikepdf import Array, Dictionary, Name
+
+    pdf = pikepdf.new()
+    page1 = _text_page(pdf, ["Page one BACKREFTOKEN1"])
+    page2 = _text_page(pdf, ["Page two public"])
+    struct = pdf.make_indirect(Dictionary(
+        Type=Name("/StructElem"), Alt="BACKREFTOKEN1",
+    ))
+    field_parent = pdf.make_indirect(Dictionary(
+        FT=Name("/Tx"), T="parent_field", V="BACKREFTOKEN2",
+    ))
+    # Back-references from a surviving dict on the copied page:
+    # following them would pull the structure parent, the field
+    # parent, and page 1 itself into the fresh document.
+    page2.Custom = Dictionary(
+        P=struct, Pg=page1.obj, Parent=field_parent,
+    )
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+
+    ctx, _ = make_ctx(tmp_path, buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "BACKREFTOKEN1"}],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    # Page 2 copied (back-refs stripped), not burned.
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1]
+    out = produced_bytes(ctx, result)
+    assert "Page two public" in verify_engine.extract_text_pdfium(
+        out
+    )[1]
+    _assert_absent_everywhere(
+        out, ["BACKREFTOKEN1", "BACKREFTOKEN2"], tmp_path
+    )
+
+    # The verifier follows back-references: an orphan page and a
+    # structure parent reachable only via /Pg and /P are residue.
+    pdf = pikepdf.new()
+    page = _text_page(pdf, ["Only public text"])
+    orphan = pdf.make_indirect(Dictionary(
+        Type=Name("/Page"),
+        MediaBox=Array([0, 0, 612, 792]),
+        Contents=pdf.make_stream(b"BT (ORPHANTOKEN9) Tj ET"),
+    ))
+    struct = pdf.make_indirect(Dictionary(
+        Type=Name("/StructElem"), Alt="ORPHANTOKEN9",
+    ))
+    page.Custom = Dictionary(Pg=orphan, P=struct)
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    with pytest.raises(verify_engine.ResidueError):
+        verify_engine.verify_output(
+            buf.getvalue(), needles=["ORPHANTOKEN9"],
+            tmp_dir=tmp_path,
+        )
+    inventory = verify_engine.object_inventory(buf.getvalue())
+    assert inventory["body_text"] > 0, inventory
+
+
+def test_round2_detectors_binary_stream_whole_and_truncation(
+    tmp_path, monkeypatch
+):
+    import pikepdf
+    from pikepdf import Dictionary, Name
+
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one public"])
+    page2 = _text_page(pdf, ["Page two public"])
+    # PII text buried in binary image-stream bytes past the old
+    # 4 MiB head-truncation point.
+    payload = (
+        b"\x00\xff" * 2_200_000
+        + b" contact binary.only@example.org "
+        + b"\x00\xff" * 1024
+    )
+    image = pdf.make_stream(payload)
+    image.Type = Name("/XObject")
+    image.Subtype = Name("/Image")
+    image.Width = 2
+    image.Height = 2
+    image.ColorSpace = Name("/DeviceRGB")
+    image.BitsPerComponent = 8
+    page2.Resources = Dictionary(
+        Font=Dictionary(F1=_font(pdf)),
+        XObject=Dictionary(Im1=image),
+    )
+    page2.Contents = pdf.make_stream(
+        b"BT /F1 14 Tf 72 720 Td (Page two public) Tj ET "
+        b"q 50 0 0 50 72 500 cm /Im1 Do Q"
+    )
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    data = buf.getvalue()
+
+    # Detector re-run over the binary bytes whole.
+    with pytest.raises(verify_engine.ResidueError) as excinfo:
+        verify_engine.verify_output(
+            data, needles=[],
+            pii_detector=lambda text: [
+                (m.start(), m.end(), "email")
+                for m in re.finditer(
+                    r"[\w.]+@example\.org", text
+                )
+            ],
+            tmp_dir=tmp_path,
+        )
+    assert excinfo.value.report["detector_rerun_hits"] > 0
+
+    # Location burns the copied page carrying it.
+    ctx, _ = make_ctx(tmp_path, data, {
+        "mode": "preview",
+        "targets": [{"kind": "pii", "categories": ["email"]}],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [2]
+    out = produced_bytes(ctx, result)
+    assert b"binary.only@example.org" not in (
+        verify_engine.decompressed_bytes(out, tmp_path)
+    )
+
+    # A stream that cannot be scanned whole is truncation
+    # residue, never a silent head scan.
+    pdf = pikepdf.new()
+    page = _text_page(pdf, ["Only public text"])
+    page.CustomStream = pdf.make_stream(b"x" * 4096)
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    monkeypatch.setattr(verify_engine, "_MAX_STREAM_BYTES", 1024)
+    with pytest.raises(verify_engine.ResidueError):
+        verify_engine.verify_output(
+            buf.getvalue(), needles=["NOTPRESENT123"],
+            tmp_dir=tmp_path,
+        )
+
+
+def test_round2_sibling_string_joined_haystacks(tmp_path):
+    import pikepdf
+    from pikepdf import Array, Dictionary
+
+    # Text token split across sibling strings in an array.
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one SIBLINGTOKEN7"])
+    page2 = _text_page(pdf, ["Page two public"])
+    page2.CustomArray = Array(["SIBLING", "TOKEN7"])
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    ctx, _ = make_ctx(tmp_path / "text", buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "SIBLINGTOKEN7"}],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1, 2]
+    _assert_absent_everywhere(
+        produced_bytes(ctx, result), ["SIBLINGTOKEN7"], tmp_path
+    )
+    # Verification alone also sees the joined sibling form.
+    with pytest.raises(verify_engine.ResidueError):
+        verify_engine.verify_output(
+            buf.getvalue(), needles=["SIBLINGTOKEN7"],
+            tmp_dir=tmp_path,
+        )
+
+    # Regex value split across sibling dict string values.
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Ref ZX-11111 here"])
+    page2 = _text_page(pdf, ["Page two public"])
+    page2.Custom = Dictionary(A="ZX-", B="22222")
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    ctx, _ = make_ctx(tmp_path / "regex", buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "regex", "pattern": r"ZX-\d+"}],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1, 2]
+    _assert_absent_everywhere(
+        produced_bytes(ctx, result), ["ZX-11111", "ZX-22222"],
+        tmp_path,
+    )
+
+
+def test_round2_name_values_and_keys_haystacks(tmp_path):
+    import pikepdf
+    from pikepdf import Dictionary, Name
+
+    # Token as a Name value and as a dict key on the copied page.
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one NAMETOKEN8"])
+    page2 = _text_page(pdf, ["Page two public"])
+    page2.CustomName = Name("/NAMETOKEN8")
+    custom = Dictionary()
+    custom["/KEYTOKEN9"] = 1
+    page2.Custom = custom
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    ctx, _ = make_ctx(tmp_path / "text", buf.getvalue(), {
+        "mode": "preview",
+        "targets": [
+            {"kind": "text", "query": "NAMETOKEN8"},
+            {"kind": "text", "query": "KEYTOKEN9"},
+        ],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1, 2]
+    _assert_absent_everywhere(
+        produced_bytes(ctx, result),
+        ["NAMETOKEN8", "KEYTOKEN9"], tmp_path,
+    )
+    with pytest.raises(verify_engine.ResidueError):
+        verify_engine.verify_output(
+            buf.getvalue(), needles=["KEYTOKEN9"],
+            tmp_dir=tmp_path,
+        )
+
+    # Regex value as a Name operand/value.
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Ref ZX-11111 here"])
+    page2 = _text_page(pdf, ["Page two public"])
+    page2.CustomName = Name("/ZX-22222")
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    ctx, _ = make_ctx(tmp_path / "regex", buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "regex", "pattern": r"ZX-\d+"}],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1, 2]
+
+
+def test_round2_encoded_forms_compose_case_whole_word(tmp_path):
+    needle = "ENCODEDSECRET42"
+    lower_hex = needle.lower().encode().hex().encode()
+    mixed_hex = " ".join(
+        f"{byte:02x}" if i % 2 else f"{byte:02X}"
+        for i, byte in enumerate(needle.encode())
+    ).encode()
+    cases = {
+        # Hex encoding of a case variant (case-insensitive).
+        "hex_case_variant": b"\x00\xff<" + lower_hex + b">\x00",
+        # Mixed-case hex digits with whitespace in the hex string.
+        "hex_mixed_spaced": b"<" + mixed_hex + b">",
+        # Partial octal escape composed with literal text.
+        "octal_partial": b"(\\105NCODEDSECRET42)",
+        # Bare hex run in binary bytes.
+        "bare_hex": (
+            b"\x00\xff" + needle.encode().hex().encode() + b"\xff\x00"
+        ),
+        # Spaced hex pairs, lower case.
+        "spaced_hex": " ".join(
+            f"{byte:02x}" for byte in needle.lower().encode()
+        ).encode(),
+        # Octal run decoding to a case variant.
+        "octal_case_variant": "".join(
+            f"\\{byte:03o}" for byte in needle.lower().encode()
+        ).encode(),
+    }
+    for name, payload in cases.items():
+        data = _carrier_doc(payload, stream=True)
+        with pytest.raises(verify_engine.ResidueError):
+            verify_engine.verify_output(
+                data, needles=[needle],
+                insensitive_needles=[needle], tmp_dir=tmp_path,
+            )
+        # Whole-word composes too: the decoded form is a
+        # standalone word between binary delimiters.
+        with pytest.raises(verify_engine.ResidueError):
+            verify_engine.verify_output(
+                data, needles=[], word_needles=[needle],
+                word_insensitive_needles=[needle],
+                tmp_dir=tmp_path,
+            )
+    # Control: encoded substring of a larger word is not
+    # whole-word residue.
+    data = _carrier_doc(
+        b"<" + b"XENCODEDSECRET42Y".hex().encode() + b">",
+        stream=True,
+    )
+    report = verify_engine.verify_output(
+        data, needles=[], word_needles=[needle],
+        word_insensitive_needles=[needle], tmp_dir=tmp_path,
+    )
+    assert report["residue_count"] == 0
+
+    # Location: whole-word case-insensitive target whose only
+    # copied-page occurrence is hex-encoded lower case.
+    import pikepdf
+
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one public"])
+    page2 = _text_page(pdf, ["Page two public"])
+    token = "WHOLEHEXTOKEN5"
+    page2.CustomStream = pdf.make_stream(
+        b"\x00\xff <" + token.lower().encode().hex().encode()
+        + b"> \xff\x00"
+    )
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    ctx, _ = make_ctx(tmp_path / "locate", buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{
+            "kind": "text", "query": token, "whole_word": True,
+        }],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [2]
+    _assert_absent_everywhere(
+        produced_bytes(ctx, result), [token], tmp_path
+    )
+
+
+def test_round2_shared_resources_union_across_pages(tmp_path):
+    import pikepdf
+    from pikepdf import Dictionary, Name
+
+    def form(pdf, text):
+        stream = pdf.make_stream(
+            f"BT /F1 12 Tf 0 20 Td ({text}) Tj ET".encode()
+        )
+        stream.Type = Name("/XObject")
+        stream.Subtype = Name("/Form")
+        stream.BBox = pikepdf.Array([0, 0, 200, 50])
+        stream.Resources = Dictionary(
+            Font=Dictionary(F1=_font(pdf))
+        )
+        return stream
+
+    # One Resources dict shared by two copied pages, each using
+    # a different form entry; pruning must keep the union.
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one SHAREDTOKEN1"])
+    page2 = _text_page(pdf, ["placeholder"])
+    page3 = _text_page(pdf, ["placeholder"])
+    shared = pdf.make_indirect(Dictionary(
+        Font=Dictionary(F1=_font(pdf)),
+        XObject=Dictionary(
+            UsedForm2=form(pdf, "Form two public"),
+            UsedForm3=form(pdf, "Form three public"),
+            UnusedForm=form(pdf, "SHAREDTOKEN1"),
+        ),
+    ))
+    for page, form_name, label in (
+        (page2, "UsedForm2", "Page two public"),
+        (page3, "UsedForm3", "Page three public"),
+    ):
+        page.Resources = shared
+        page.Contents = pdf.make_stream(
+            f"BT /F1 14 Tf 72 720 Td ({label}) Tj ET "
+            f"q 200 0 0 50 72 600 cm /{form_name} Do Q".encode()
+        )
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    ctx, _ = make_ctx(tmp_path / "resources", buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "SHAREDTOKEN1"}],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1]
+    out = produced_bytes(ctx, result)
+    extracted = verify_engine.extract_text_pdfium(out)
+    assert "Page two public" in extracted[1], extracted
+    assert "Page three public" in extracted[2], extracted
+    with pikepdf.open(io.BytesIO(out)) as out_pdf:
+        for index in (1, 2):
+            xobject = out_pdf.pages[index].Resources.XObject
+            assert "/UsedForm2" in xobject, list(xobject.keys())
+            assert "/UsedForm3" in xobject, list(xobject.keys())
+            assert "/UnusedForm" not in xobject
+    _assert_absent_everywhere(out, ["SHAREDTOKEN1"], tmp_path)
+
+    # One category dict shared under different Resources dicts,
+    # each page using a different entry name.
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one SHAREDTOKEN2"])
+    page2 = _text_page(pdf, ["placeholder"])
+    page3 = _text_page(pdf, ["placeholder"])
+    shared_font = pdf.make_indirect(Dictionary(
+        F1=_font(pdf), F2=_font(pdf), FUnused=_font(pdf),
+    ))
+    for page, font_name, label in (
+        (page2, "F1", "Page two public"),
+        (page3, "F2", "Page three public"),
+    ):
+        page.Resources = Dictionary(Font=shared_font)
+        page.Contents = pdf.make_stream(
+            f"BT /{font_name} 14 Tf 72 720 Td ({label}) Tj ET"
+            .encode()
+        )
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    ctx, _ = make_ctx(tmp_path / "category", buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "SHAREDTOKEN2"}],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1]
+    out = produced_bytes(ctx, result)
+    extracted = verify_engine.extract_text_pdfium(out)
+    assert "Page two public" in extracted[1], extracted
+    assert "Page three public" in extracted[2], extracted
+    with pikepdf.open(io.BytesIO(out)) as out_pdf:
+        for index in (1, 2):
+            font = out_pdf.pages[index].Resources.Font
+            assert "/F1" in font and "/F2" in font, list(font.keys())
+            assert "/FUnused" not in font
+
+
+def test_round2_sibling_streams_and_encoded_string_value(tmp_path):
+    import pikepdf
+    from pikepdf import Array
+
+    # Token split across sibling content streams of the copied
+    # page, and hex-encoded as a plain string value.
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one STREAMTOKEN3"])
+    page2 = _text_page(pdf, ["placeholder"])
+    page2.Contents = Array([
+        pdf.make_stream(
+            b"BT /F1 14 Tf 72 720 Td (Page two public) Tj "
+            b"(STREAM) Tj ET"
+        ),
+        pdf.make_stream(b"BT /F1 14 Tf 72 690 Td (TOKEN3) Tj ET"),
+    ])
+    page2.CustomNote = b"STRINGTOKEN4".hex()
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    ctx, _ = make_ctx(tmp_path, buf.getvalue(), {
+        "mode": "preview",
+        "targets": [
+            {"kind": "text", "query": "STREAMTOKEN3"},
+            {"kind": "text", "query": "STRINGTOKEN4"},
+        ],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1, 2]
+    _assert_absent_everywhere(
+        produced_bytes(ctx, result),
+        ["STREAMTOKEN3", "STRINGTOKEN4"], tmp_path,
+    )
+    with pytest.raises(verify_engine.ResidueError):
+        verify_engine.verify_output(
+            buf.getvalue(), needles=["STRINGTOKEN4"],
+            tmp_dir=tmp_path,
+        )
