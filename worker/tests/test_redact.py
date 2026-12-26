@@ -3633,7 +3633,7 @@ def test_blocker3_native_ocr_tiles(tmp_path):
             calls.append(image.size)
             return [{
                 "text": "TOKEN", "score": 0.9, "page": page,
-                "bbox": [0.0, 0.0, 100.0, 20.0],
+                "bbox": [100.0, 100.0, 200.0, 120.0],
             }]
 
     image = Image.new("RGB", (4000, 3000), "white")
@@ -3653,10 +3653,10 @@ def test_blocker3_native_ocr_tiles(tmp_path):
     # Tile-local bboxes are offset into native coordinates,
     # including the end-anchored last tile.
     assert max(line["bbox"][0] for line in lines) == (
-        4000 - redact._NATIVE_TILE
+        4000 - redact._NATIVE_TILE + 100
     )
     assert max(line["bbox"][1] for line in lines) == (
-        3000 - redact._NATIVE_TILE
+        3000 - redact._NATIVE_TILE + 100
     )
     # Small images keep the single-pass path.
     calls.clear()
@@ -4252,3 +4252,278 @@ def test_blocker4_triplet_caps_fail_closed(tmp_path):
             ),
             tmp_dir=tmp_path,
         )
+
+
+# --- blocker round 5: triplet salvage any run/threshold 1,
+# --- CharProcs resources per node + non-Type3 strip, tile
+# --- fragment proof/dedupe, inline CS attribution, deadline
+# --- caps -----------------------------------------------------
+#
+# Triplet: salvage waited for triplet dominance and the PII
+# padded trigger waited for 21 repeats, so short/diluted
+# repeat padding around a card or encoded carrier copied.
+# CharProcs: glyphs from every descendant node were scanned
+# under the first Resources in the tree, and a non-Type3
+# font Resources dict was keep-all visited into the copy.
+# Tile: a short edge fragment was assumed whole in the
+# neighbouring tile, and substring+row-overlap dedupe dropped
+# fragments as duplicates of different lines. Inline CS:
+# array-form colour spaces were not attributed, so the base
+# entry was pruned. Deadline: graph/verify/copied-page walks
+# and several caps ran with no deadline check at all.
+
+
+def test_blocker5_triplet_salvage_any_run():
+    import base64
+
+    card = "4111111111111111"
+    for pad in (1, 2, 3, 10):
+        padded = "X" * pad + card + "Y" * pad
+        spans = redact._pii_spans(
+            padded, ["card_number"], None
+        )
+        assert spans == [(pad, pad + len(card), "card_number")], pad
+    diluted = (
+        "Public text here " * 20 + "XX" + card + "YY"
+        + " more public " * 20
+    )
+    assert redact._pii_spans(
+        diluted, ["card_number"], None
+    )
+    # A numeric token is not padding: stripping its digit
+    # repeat group must not manufacture a phone boundary.
+    assert redact._pii_spans(
+        "q 612.0000792.0000 cm", ["phone"], None
+    ) == []
+    encoded = base64.b64encode(
+        b"SECRETTOKEN123456"
+    ).decode()
+    for pad in (2, 10):
+        padded = "X" * pad + encoded + "Y" * pad
+        for text in (padded, "public " + padded + " text"):
+            variants, truncated = (
+                verify_engine._decoded_runs_status(text)
+            )
+            assert any(
+                "SECRETTOKEN123456" in variant
+                for variant in variants
+            ), (pad, text)
+    # Pure triplet pixels still salvage nothing.
+    assert verify_engine.plausible_text_runs(
+        "\x00" + "000111222333444555" + "\x01"
+    ) == []
+
+
+def test_blocker5_charprocs_per_node_and_non_type3_strip():
+    import pikepdf
+    from pikepdf import Array, Dictionary, Name
+
+    def image(pdf):
+        stream = pdf.make_stream(bytes([200]) * 300)
+        stream.Type = Name("/XObject")
+        stream.Subtype = Name("/Image")
+        stream.Width = 10
+        stream.Height = 10
+        stream.ColorSpace = Name("/DeviceRGB")
+        stream.BitsPerComponent = 8
+        return stream
+
+    # Descendant glyph resolves against descendant Resources,
+    # not the parent clean Resources.
+    pdf = pikepdf.new()
+    page = pdf.add_blank_page(page_size=(612, 792))
+    clean, secret = image(pdf), image(pdf)
+    glyph = pdf.make_stream(b"q 10 0 0 10 0 0 cm /Im1 Do Q")
+    descendant = Dictionary(
+        Type=Name("/Font"), Subtype=Name("/CIDFontType2"),
+        BaseFont=Name("/Helvetica"),
+        CharProcs=Dictionary(A=glyph),
+        Resources=Dictionary(XObject=Dictionary(Im1=secret)),
+    )
+    font = Dictionary(
+        Type=Name("/Font"), Subtype=Name("/Type0"),
+        BaseFont=Name("/Helvetica"),
+        DescendantFonts=Array([descendant]),
+        Resources=Dictionary(XObject=Dictionary(Im1=clean)),
+    )
+    page.Resources = Dictionary(
+        Font=Dictionary(F1=pdf.make_indirect(font)),
+        XObject=Dictionary(Im1=clean),
+    )
+    page.Contents = pdf.make_stream(
+        b"BT /F1 14 Tf (Public) Tj ET"
+    )
+    scan = redact._page_ocr_scan(
+        SimpleNamespace(_pdf=pdf), 1, "Public"
+    )
+    assert [im.objgen for im in scan["images"]] == [
+        secret.objgen
+    ]
+    # Non-Type3 CharProcs/Resources strip from the copy at
+    # every node; an unreferenced image there does not copy.
+    redact._scan_copied_page(page, mutate=True)
+    copied_font = page.Resources["/Font"]["/F1"]
+    copied_desc = copied_font["/DescendantFonts"][0]
+    assert "/Resources" not in copied_font
+    assert "/CharProcs" not in copied_desc
+    assert "/Resources" not in copied_desc
+    pdf = pikepdf.new()
+    page = pdf.add_blank_page(page_size=(612, 792))
+    font = Dictionary(
+        Type=Name("/Font"), Subtype=Name("/Type1"),
+        BaseFont=Name("/Helvetica"),
+        Resources=Dictionary(
+            XObject=Dictionary(ImSecret=image(pdf))
+        ),
+    )
+    page.Resources = Dictionary(
+        Font=Dictionary(F1=pdf.make_indirect(font))
+    )
+    page.Contents = pdf.make_stream(
+        b"BT /F1 14 Tf (Public) Tj ET"
+    )
+    redact._scan_copied_page(page, mutate=True)
+    assert "/Resources" not in page.Resources["/Font"]["/F1"]
+
+
+def test_blocker5_tile_fragment_proof_and_dedupe():
+    from PIL import Image
+
+    # Short fragment touching a tile edge, read whole
+    # nowhere: unproven at any width, strips included.
+    class FragmentModule:
+        calls = 0
+
+        @staticmethod
+        def ocr_image(engine, image, page=1):
+            FragmentModule.calls += 1
+            if FragmentModule.calls == 1:
+                return [{
+                    "text": "4111 1111", "score": 0.9,
+                    "page": page,
+                    "bbox": [1336.0, 100.0, 1536.0, 140.0],
+                }]
+            return []
+
+    with pytest.raises(ValueError):
+        redact._ocr_native_image(
+            FragmentModule, object(),
+            Image.new("RGB", (4000, 3000), "white"), 1,
+        )
+    # Substring plus row overlap is not proof: a fragment
+    # beside (not contained in) a whole line whose text
+    # contains it is kept, then fails fragment proof.
+    class AdjacentModule:
+        calls = 0
+
+        @staticmethod
+        def ocr_image(engine, image, page=1):
+            AdjacentModule.calls += 1
+            if AdjacentModule.calls == 1:
+                return [
+                    {
+                        "text": "Card 4111 1111 1111 1111",
+                        "score": 0.9, "page": page,
+                        "bbox": [100.0, 100.0, 900.0, 140.0],
+                    },
+                    {
+                        "text": "4111 1111", "score": 0.9,
+                        "page": page,
+                        "bbox": [1336.0, 100.0, 1536.0, 140.0],
+                    },
+                ]
+            return []
+
+    with pytest.raises(ValueError):
+        redact._ocr_native_image(
+            AdjacentModule, object(),
+            Image.new("RGB", (4000, 3000), "white"), 1,
+        )
+
+
+def test_blocker5_inline_cs_attribution():
+    import pikepdf
+    from pikepdf import Array, Dictionary, Name
+
+    pdf = pikepdf.new()
+    page = pdf.add_blank_page(page_size=(612, 792))
+    page.Resources = Dictionary(
+        Font=Dictionary(F1=_font(pdf)),
+        ColorSpace=Dictionary(
+            Cs1=Array([
+                Name("/ICCBased"), pdf.make_stream(b"profile"),
+            ]),
+            CsSecret=Array([
+                Name("/ICCBased"), pdf.make_stream(b"secret"),
+            ]),
+        ),
+    )
+    page.Contents = pdf.make_stream(
+        b"BT /F1 14 Tf (Public) Tj ET "
+        b"q 10 0 0 10 0 0 cm "
+        b"BI /W 1 /H 1 /CS [/Indexed /Cs1 255 <00>] "
+        b"/BPC 8 ID \x00 EI Q"
+    )
+    info = verify_engine.content_stream_info(page.Contents)
+    assert info["names_by_category"]["ColorSpace"] == {"/Cs1"}
+    redact._scan_copied_page(page, mutate=True)
+    assert set(page.Resources["/ColorSpace"].keys()) == {"/Cs1"}
+    # cs operator array forms attribute their base too;
+    # built-in names attribute nothing.
+    assert verify_engine.colorspace_ref_names(
+        Array([Name("/Separation"), Name("/Spot"),
+               Name("/Cs1"), Name("/DeviceGray")])
+    ) == {"/Cs1"}
+    assert verify_engine.colorspace_ref_names(
+        Name("/DeviceRGB")
+    ) == set()
+
+
+def test_blocker5_deadline_caps(tmp_path):
+    class Timeout(Exception):
+        error_code = "timeout"
+
+    class ExpiredDeadline:
+        def check(self):
+            raise Timeout()
+
+    expired = ExpiredDeadline()
+    data = born_pdf(["Only public text"])
+    with pytest.raises(Timeout):
+        verify_engine.verify_output(
+            data, needles=[], tmp_dir=tmp_path,
+            deadline=expired,
+        )
+    with pytest.raises(Timeout):
+        verify_engine.extract_graph_texts([], expired)
+    with pytest.raises(Timeout):
+        verify_engine.object_inventory(data, expired)
+    import pikepdf
+
+    pdf = pikepdf.new()
+    page = _text_page(pdf, ["Public"])
+    with pytest.raises(Timeout):
+        redact._scan_copied_page(
+            page, mutate=False, deadline=expired
+        )
+    with pytest.raises(Timeout):
+        verify_engine.content_stream_info(
+            page.Contents, expired
+        )
+    # CharProcs node cap: a descendant chain past the cap is
+    # unresolved (burns whole), not unbounded enumeration.
+    from pikepdf import Array, Dictionary, Name
+
+    node = Dictionary(
+        Type=Name("/Font"), Subtype=Name("/CIDFontType2"),
+        BaseFont=Name("/Helvetica"),
+    )
+    for _ in range(80):
+        node = Dictionary(
+            Type=Name("/Font"), Subtype=Name("/Type0"),
+            BaseFont=Name("/Helvetica"),
+            DescendantFonts=Array([node]),
+        )
+    state = redact._new_scan_state()
+    redact._font_charproc_glyphs(node, state)
+    assert state["unresolved"] is True

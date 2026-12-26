@@ -461,12 +461,13 @@ def _pii_spans(
     _joined: bool = False,
 ):
     # Repeat-group padding defeats detector boundaries in the
-    # whole text at any size (XXX...card...YYY), so padded
-    # text also scans its salvaged plausible runs; a salvage
-    # cap there fails closed below.
+    # whole text at any size and any padding length from one
+    # repeat up (XX...card...YY), so padded text also scans
+    # its salvaged plausible runs; a salvage cap there fails
+    # closed below.
     padded = bool(
         not _joined
-        and re.search(r"(.)\1{20,}", text, re.DOTALL)
+        and re.search(r"(.)\1{1,}", text, re.DOTALL)
     )
     run_spans: list[tuple[int, int, str]] = []
     if (len(text) > _PII_LARGE_TEXT or padded) and not _joined:
@@ -474,7 +475,7 @@ def _pii_spans(
         parts: list[str] = []
         joined_len = 0
         plausible, plausible_truncated = (
-            _verify_engine().plausible_text_runs_status(text)
+            _verify_engine().plausible_text_runs_status(text, deadline)
         )
         if plausible_truncated:
             # A triplet-salvage cap cut the plausible-run set
@@ -535,7 +536,9 @@ def _pii_spans(
     spans: list[tuple[int, int, str]] = []
     if core_cats:
         spans.extend(core.pii_spans(text, core_cats, deadline))
-    spans.extend(engine.extra_pii_spans(text, categories))
+    spans.extend(engine.extra_pii_spans(
+        text, categories, deadline
+    ))
     spans.extend(run_spans)
     spans.sort()
     out = []
@@ -869,7 +872,9 @@ def _detector_spans_in_text(
     return sorted(set(spans))
 
 
-def _document_graph(doc: Any) -> dict[str, Any]:
+def _document_graph(
+    doc: Any, deadline: Any = None
+) -> dict[str, Any]:
     """Whole-graph texts/streams for always-on target search.
 
     Every indirect object is a start node, orphans included: a
@@ -886,7 +891,7 @@ def _document_graph(doc: Any) -> dict[str, Any]:
         return empty
     engine = _verify_engine()
     return engine.extract_graph_texts(
-        engine.graph_start_nodes(pdf)
+        engine.graph_start_nodes(pdf), deadline
     )
 
 
@@ -932,6 +937,7 @@ def _match_graph(
         out: list[tuple[str, str]] = []
         seen: set[tuple[str, str]] = set()
         for text in haystacks:
+            deadline.check()
             collapse = engine.normalize_collapse(text)
             entries = [
                 ("identity", text),
@@ -951,6 +957,7 @@ def _match_graph(
         out: list[str] = []
         seen: set[str] = set()
         for text in haystacks:
+            deadline.check()
             if not text or text in seen:
                 continue
             for variant in (
@@ -1107,7 +1114,8 @@ def _match_graph(
     for stream in graph.get("raw_stream_objs", []):
         deadline.check()
         haystacks = engine.raw_stream_haystacks(
-            stream, need_detector=need_detector
+            stream, need_detector=need_detector,
+            deadline=deadline,
         )
         if haystacks is None:
             truncated = True
@@ -1244,8 +1252,10 @@ class _CopiedPageWalk:
         self,
         mutate: bool,
         deferred: dict[Any, list[Any]] | None = None,
+        deadline: Any = None,
     ) -> None:
         self.mutate = mutate
+        self.deadline = deadline
         self.engine = _verify_engine()
         self.texts: list[str] = []
         self.detector_texts: list[str] = []
@@ -1304,7 +1314,7 @@ class _CopiedPageWalk:
             self.detector_texts.append(text)
         if _depth < 2:
             variants, variants_truncated = (
-                self.engine._decoded_runs_status(text)
+                self.engine._decoded_runs_status(text, self.deadline)
             )
             if variants_truncated:
                 self.overflow = True
@@ -1360,6 +1370,8 @@ class _CopiedPageWalk:
 
     def _step(self) -> bool:
         self._steps += 1
+        if self._steps % 1024 == 0 and self.deadline is not None:
+            self.deadline.check()
         if self._steps > _MAX_WALK_STEPS:
             self.overflow = True
             self.carrier = True
@@ -1369,8 +1381,21 @@ class _CopiedPageWalk:
     # -- entry content association -------------------------------------
 
     @staticmethod
-    def _entry_content(entry: Any) -> tuple[list[Any], Any]:
-        """(content streams, own resources) for a resource entry."""
+    def _entry_contents(
+        entry: Any,
+    ) -> list[tuple[list[Any], Any]]:
+        """[(content streams, own resources)] per node.
+
+        A font entry is a tree: the selected Type0 node and
+        each descendant node carry their own CharProcs and
+        their own Resources, and glyph names resolve against
+        the resources of the node that owns the glyph --
+        never the first resources found in the tree. Only
+        Type3 glyphs survive the copy (non-Type3 CharProcs/
+        Resources are stripped), so only Type3 nodes
+        contribute surviving content here; the OCR scan
+        examines CharProcs on any font separately.
+        """
         import pikepdf
 
         if isinstance(entry, pikepdf.Stream):
@@ -1379,22 +1404,50 @@ class _CopiedPageWalk:
             if subtype in ("/Form", "/Pattern") or (
                 obj_type == "/Pattern"
             ):
-                return [entry], entry.get("/Resources")
-            return [], None
-        if _is_dict_like(entry):
-            if "/CharProcs" in entry:
-                charprocs = entry.get("/CharProcs")
+                return [([entry], entry.get("/Resources"))]
+            return []
+        if not _is_dict_like(entry):
+            return []
+        out: list[tuple[list[Any], Any]] = []
+        stack = [entry]
+        seen: set[tuple[int, int]] = set()
+        nodes = 0
+        while stack and nodes < 64:
+            node = stack.pop()
+            if not _is_dict_like(node):
+                continue
+            nodes += 1
+            try:
+                og = node.objgen
+            except Exception:
+                og = (0, 0)
+            if og != (0, 0):
+                if og in seen:
+                    continue
+                seen.add(og)
+            if str(node.get("/Subtype", "")) == "/Type3" and (
+                "/CharProcs" in node
+            ):
+                charprocs = node.get("/CharProcs")
                 streams = (
                     list(charprocs.values())
                     if _is_dict_like(charprocs) else []
                 )
-                return streams, entry.get("/Resources")
-            smask = entry.get("/SMask")
-            if _is_dict_like(smask):
-                form = smask.get("/G")
-                if isinstance(form, pikepdf.Stream):
-                    return [form], form.get("/Resources")
-        return [], None
+                out.append((streams, node.get("/Resources")))
+            descendants = node.get("/DescendantFonts")
+            if descendants is not None:
+                try:
+                    stack.extend(list(descendants))
+                except Exception:
+                    pass
+        if out:
+            return out
+        smask = entry.get("/SMask")
+        if _is_dict_like(smask):
+            form = smask.get("/G")
+            if isinstance(form, pikepdf.Stream):
+                return [([form], form.get("/Resources"))]
+        return []
 
     # -- scope handling --------------------------------------------------
 
@@ -1413,7 +1466,9 @@ class _CopiedPageWalk:
         sequences: list[list[str]] = []
         sequence: list[tuple[str, bool]] = []
         for stream in content_objs:
-            info = self.engine.content_stream_info(stream)
+            info = self.engine.content_stream_info(
+                stream, self.deadline
+            )
             for category, refs in info.get(
                 "names_by_category", {}
             ).items():
@@ -1485,13 +1540,20 @@ class _CopiedPageWalk:
                     key = (category, entry_name, og)
                     if key in expanded:
                         continue
-                    subcontent, subresources = self._entry_content(
-                        entry
-                    )
-                    if subcontent and subresources is None:
+                    contents = [
+                        streams
+                        for streams, subresources
+                        in self._entry_contents(entry)
+                        if streams and subresources is None
+                    ]
+                    if contents:
                         expanded.add(key)
                         sub_names, _f, sub_seq = self._parse_content(
-                            subcontent
+                            [
+                                stream
+                                for streams in contents
+                                for stream in streams
+                            ]
                         )
                         sequence.extend(sub_seq)
                         for sub_category, refs in (
@@ -1548,18 +1610,9 @@ class _CopiedPageWalk:
         }
 
         def colorspace_ref(value: Any) -> None:
-            if isinstance(value, pikepdf.Name):
-                refs["ColorSpace"].add(str(value))
-            elif isinstance(value, pikepdf.Array):
-                parts = list(value)
-                if len(parts) > 1 and str(parts[0]) in (
-                    "/Indexed", "/I", "/Pattern",
-                ) and isinstance(parts[1], pikepdf.Name):
-                    refs["ColorSpace"].add(str(parts[1]))
-                elif len(parts) > 2 and str(parts[0]) in (
-                    "/Separation", "/DeviceN",
-                ) and isinstance(parts[2], pikepdf.Name):
-                    refs["ColorSpace"].add(str(parts[2]))
+            refs["ColorSpace"].update(
+                _verify_engine().colorspace_ref_names(value)
+            )
 
         def walk(node: Any, depth: int) -> None:
             if depth > 4 or not _is_dict_like(node):
@@ -2057,6 +2110,32 @@ class _CopiedPageWalk:
             # Unknown/custom dict in a surviving slot.
             self.carrier = True
             return []
+        subtype = str(obj.get("/Subtype", ""))
+        if (
+            (kind == "font" and subtype != "/Type3")
+            or ("/CharProcs" in obj and kind != "font")
+            or (
+                kind == "font" and subtype == "/Type3"
+                and "/CharProcs" not in obj
+                and "/Resources" in obj
+            )
+        ):
+            # Only Type3 glyphs render from CharProcs/font
+            # Resources. On any other font they are an
+            # unrendered carrier: strip both in the copy and
+            # never keep-all visit the Resources (an
+            # unreferenced image there copied unscanned by
+            # OCR). The OCR scan still examines CharProcs
+            # glyphs on any selected font before the copy
+            # decision, per node resources.
+            if self.mutate:
+                for key in ("/CharProcs", "/Resources"):
+                    if key in obj:
+                        del obj[key]
+            return self._walk_dict_keys(
+                obj, inherited,
+                {"/CharProcs", "/Resources"}, kind,
+            )
         if "/CharProcs" in obj:
             sequence = self._walk_dict_keys(
                 obj, inherited, {"/CharProcs", "/Resources"}, kind
@@ -2068,7 +2147,9 @@ class _CopiedPageWalk:
                 charprocs, pikepdf.Stream
             ):
                 self.carrier = True
-            elif _is_dict_like(charprocs):
+                streams: list[Any] = []
+            else:
+                streams = list(charprocs.values())
                 for entry_name in list(charprocs.keys()):
                     name_text = (
                         entry_name[1:]
@@ -2084,9 +2165,12 @@ class _CopiedPageWalk:
                         self.carrier = True
                     self._add_text(name_text)
                     sequence.append((name_text, True))
-            streams, resources = self._entry_content(obj)
+            # This node own Resources scope its glyphs;
+            # descendant nodes are visited (and scoped)
+            # separately through DescendantFonts.
             sequence.extend(self.visit_scope(
-                streams, resources, inherited, scope_kind="content"
+                streams, obj.get("/Resources"), inherited,
+                scope_kind="content",
             ))
             self._add_recursive([sequence])
             return self._cap_sequence(sequence)
@@ -2171,6 +2255,7 @@ def _scan_copied_page(
     page: Any,
     mutate: bool = False,
     deferred: dict[Any, list[Any]] | None = None,
+    deadline: Any = None,
 ) -> dict[str, Any]:
     """Scan (or deep-clean, ``mutate=True``) one page's graph.
 
@@ -2187,7 +2272,7 @@ def _scan_copied_page(
     """
     import pikepdf
 
-    walk = _CopiedPageWalk(mutate, deferred)
+    walk = _CopiedPageWalk(mutate, deferred, deadline)
     contents = page.get("/Contents")
     content_objs: list[Any] = []
     if isinstance(contents, pikepdf.Array):
@@ -2291,7 +2376,8 @@ def _half_occurrence_leaks(
 
 
 def _surviving_half_leak(
-    scan: dict[str, Any], halves: list[tuple[str, bool]]
+    scan: dict[str, Any], halves: list[tuple[str, bool]],
+    deadline: Any = None,
 ) -> bool:
     engine = _verify_engine()
 
@@ -2317,8 +2403,10 @@ def _surviving_half_leak(
         if leaks(text):
             return True
     for stream in scan.get("raw_stream_objs", []):
+        if deadline is not None:
+            deadline.check()
         haystacks = engine.raw_stream_haystacks(
-            stream, need_detector=False
+            stream, need_detector=False, deadline=deadline
         )
         if haystacks is None:
             return True
@@ -2689,25 +2777,40 @@ def _parse_matrix(value: Any) -> Any:
 
 def _font_charproc_glyphs(
     font: Any, state: dict[str, Any],
-) -> tuple[bool, list[Any], Any]:
-    """(has CharProcs, glyph streams, font resources) for a font.
+) -> tuple[bool, list[tuple[Any, Any]]]:
+    """(has CharProcs, [(glyph stream, node resources)]).
 
     CharProcs are scanned for ANY selected font, not only
     /Type3: a font dict declaring another subtype (or none)
     while carrying CharProcs glyph streams with drawn images
     copies those pixels intact, and the residue proof cannot
     see pixels -- subtype spoofing must not exempt them.
-    Descendant fonts (Type0) are checked too.
+    Descendant fonts (Type0) are checked too, and each
+    glyph resolves against the Resources of the node that
+    owns it: collecting every glyph under the first
+    Resources found in the tree scanned a descendant glyph
+    under the parent clean resources while its own
+    resources drew the secret image. Node/glyph counts are
+    capped (over-cap is unresolved, burning whole) and the
+    deadline is checked per node, so a crafted descendant
+    tree cannot enumerate unbounded glyphs past it.
     """
     import pikepdf
 
-    glyphs: list[Any] = []
+    glyphs: list[tuple[Any, Any]] = []
     has_charprocs = False
-    font_resources = None
     stack = [font]
     seen: set[tuple[int, int]] = set()
+    nodes = 0
+    deadline = state.get("deadline")
     while stack:
+        if deadline is not None:
+            deadline.check()
         node = stack.pop()
+        nodes += 1
+        if nodes > 64 or len(glyphs) > 4096:
+            state["unresolved"] = True
+            break
         if not _is_dict_like(node):
             state["unresolved"] = True
             continue
@@ -2720,9 +2823,9 @@ def _font_charproc_glyphs(
                 continue
             seen.add(og)
         try:
-            if font_resources is None:
-                font_resources = node.get("/Resources")
+            node_resources = node.get("/Resources")
         except Exception:
+            node_resources = None
             state["unresolved"] = True
         try:
             charprocs = node.get("/CharProcs")
@@ -2737,23 +2840,29 @@ def _font_charproc_glyphs(
                 state["unresolved"] = True
             else:
                 try:
-                    glyphs.extend(
-                        glyph for _name, glyph
-                        in charprocs.items()
-                    )
+                    entries = list(charprocs.items())
                 except Exception:
+                    entries = []
                     state["unresolved"] = True
+                if len(entries) > 4096:
+                    state["unresolved"] = True
+                    entries = entries[:4096]
+                glyphs.extend(
+                    (glyph, node_resources)
+                    for _name, glyph in entries
+                )
         try:
             descendants = node.get("/DescendantFonts")
         except Exception:
             descendants = None
         if descendants is not None:
             try:
-                stack.extend(list(descendants))
+                stack.extend(list(descendants)[:64])
+                if len(list(descendants)) > 64:
+                    state["unresolved"] = True
             except Exception:
                 state["unresolved"] = True
-    return has_charprocs, glyphs, font_resources
-
+    return has_charprocs, glyphs
 
 def _content_scan(
     stream: Any, resources: Any, state: dict[str, Any],
@@ -2955,17 +3064,17 @@ def _content_scan(
                 except Exception:
                     subtype = ""
                     state["unresolved"] = True
-                has_charprocs, glyphs, font_resources = (
+                has_charprocs, glyphs = (
                     _font_charproc_glyphs(font, state)
                 )
                 if subtype == "/Type3" or has_charprocs:
                     state["type3"] = True
-                    for glyph in glyphs:
+                    for glyph, node_resources in glyphs:
                         if isinstance(glyph, pikepdf.Stream):
                             _content_scan(
                                 glyph,
-                                font_resources
-                                if font_resources is not None
+                                node_resources
+                                if node_resources is not None
                                 else resources,
                                 state, depth + 1, True,
                             )
@@ -3144,7 +3253,12 @@ def _page_ocr_scan(
         except Exception:
             annot_list = []
             state["unresolved"] = True
+        if len(annot_list) > 1024:
+            state["unresolved"] = True
+            annot_list = annot_list[:1024]
         for annot in annot_list:
+            if deadline is not None:
+                deadline.check()
             try:
                 appearance = annot.get("/AP")
             except Exception:
@@ -3153,7 +3267,12 @@ def _page_ocr_scan(
                 continue
             has_appearance = True
             stack = [appearance]
+            appearance_nodes = 0
             while stack:
+                appearance_nodes += 1
+                if appearance_nodes > 4096:
+                    state["unresolved"] = True
+                    break
                 node = stack.pop()
                 if isinstance(node, pikepdf.Stream):
                     try:
@@ -3309,20 +3428,27 @@ def _ocr_native_image(
 ) -> list[dict[str, Any]]:
     """OCR a native image, tiling large ones.
 
-    Tile-boundary fragments fail closed: a line wider than
-    the tile overlap that is clipped by an interior tile edge
-    and is not contained whole (text + bbox) in another
-    tile's line may be a fragment of a longer line no tile
-    read whole (a card crossing the boundary at a phase the
-    tile grid never contains) -- matching only fragments
-    would miss it and copy the pixels. Such fragments first
-    trigger full-width/full-height strip passes (a line
-    clipped in x is whole in a row strip); a fragment still
+    Tile-boundary fragments fail closed: a line touching an
+    interior tile/strip edge, at any width, may be a fragment
+    of a longer line no tile read whole -- a short fragment
+    is not proof the neighbouring tile read the line whole
+    (it may have missed it), and matching only the fragment
+    would miss the secret and copy the pixels. Such a line
+    is proven only by a duplicate/fragment relationship
+    with a line that does not touch an interior edge in
+    that dimension: dedupe drops a fragment only when its
+    text is a substring of the whole line AND its bbox is
+    contained in the whole bbox (substring plus mere row
+    overlap dropped distinct adjacent lines and let a
+    clipped fragment pass as a duplicate of a different
+    line), and prefers proven lines over edge-touching
+    copies so placement verification checks the whole
+    quad, not the fragment. Unproven fragments trigger
+    full-width/full-height strip passes; a fragment still
     unproven after strips raises, and the caller burns the
-    page whole. Contained fragments are dropped in favour of
-    the whole line: keeping a fragment duplicate would let
-    placement verification check the fragment's smaller quad
-    against the burns while the whole line escapes.
+    page whole. Found-line count is capped and dedupe is
+    deadline-checked: OCR line floods must not turn the
+    quadratic dedupe into a deadline hole.
     """
     width, height = image.size
     if width * height <= 4_000_000 and max(width, height) <= 3072:
@@ -3332,8 +3458,6 @@ def _ocr_native_image(
     if len(xs) * len(ys) > _MAX_NATIVE_TILES:
         raise ValueError("native image tile cap")
 
-    # Each found line carries its source rect (tile/strip) in
-    # native coordinates so edge clipping is decidable.
     found: list[dict[str, Any]] = []
 
     def ocr_rect(
@@ -3356,6 +3480,8 @@ def _ocr_native_image(
                 ],
                 "_src": (left, top, right, bottom),
             })
+            if len(found) > 20000:
+                raise ValueError("native image line cap")
 
     for top in ys:
         for left in xs:
@@ -3369,6 +3495,16 @@ def _ocr_native_image(
         return " ".join(
             str(line.get("text", "")).split()
         ).casefold()
+
+    def proven(line: dict[str, Any]) -> tuple[bool, bool]:
+        x0, y0, x1, y1 = line["bbox"]
+        left, top, right, bottom = line["_src"]
+        return (
+            (left == 0 or x0 > left + 2)
+            and (right == width or x1 < right - 2),
+            (top == 0 or y0 > top + 2)
+            and (bottom == height or y1 < bottom - 2),
+        )
 
     def contains(
         outer: list[float], inner: list[float],
@@ -3384,11 +3520,13 @@ def _ocr_native_image(
     def dedupe(
         lines: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
-        # Largest first: a whole line beats its fragments and
-        # same-text duplicates regardless of score.
+        # Proven lines first, then largest: a whole line
+        # beats its fragments and edge-touching duplicates
+        # regardless of score.
         ordered = sorted(
             lines,
             key=lambda item: (
+                -sum(proven(item)),
                 -(
                     (item["bbox"][2] - item["bbox"][0])
                     * (item["bbox"][3] - item["bbox"][1])
@@ -3397,35 +3535,22 @@ def _ocr_native_image(
             ),
         )
         kept: list[dict[str, Any]] = []
+        comparisons = 0
         for line in ordered:
             key = line_key(line)
             duplicate = False
             for other in kept:
+                comparisons += 1
+                if comparisons % 1024 == 0 and deadline:
+                    deadline.check()
                 other_key = line_key(other)
-                if not (key and key in other_key):
+                if not key or key not in other_key:
                     continue
                 if contains(other["bbox"], line["bbox"]):
                     duplicate = True
                     break
-                # Fragment duplicate: text is a substring of
-                # the whole line and the boxes overlap in the
-                # same row band (a tile-clipped reading of
-                # the same physical line).
-                x_overlap = (
-                    min(other["bbox"][2], line["bbox"][2])
-                    - max(other["bbox"][0], line["bbox"][0])
-                )
-                y_overlap = (
-                    min(other["bbox"][3], line["bbox"][3])
-                    - max(other["bbox"][1], line["bbox"][1])
-                )
-                min_height = min(
-                    other["bbox"][3] - other["bbox"][1],
-                    line["bbox"][3] - line["bbox"][1],
-                )
-                if (
-                    x_overlap > 0 and min_height > 0
-                    and y_overlap > 0.5 * min_height
+                if key == other_key and contains(
+                    line["bbox"], other["bbox"]
                 ):
                     duplicate = True
                     break
@@ -3445,43 +3570,35 @@ def _ocr_native_image(
                 for ch in str(line.get("text", ""))
             ):
                 continue
-            x0, y0, x1, y1 = line["bbox"]
-            left, top, right, bottom = line["_src"]
-            # A line no wider than the overlap that touches a
-            # tile edge is whole in the neighbouring tile (or
-            # proven contained above); only wider/taller
-            # edge-touching lines can be unproven fragments.
-            if (x1 - x0) > _NATIVE_TILE_OVERLAP and (
-                (left > 0 and x0 <= left + 2)
-                or (right < width and x1 >= right - 2)
-            ):
-                x_clipped = True
-            if (y1 - y0) > _NATIVE_TILE_OVERLAP and (
-                (top > 0 and y0 <= top + 2)
-                or (bottom < height and y1 >= bottom - 2)
-            ):
-                y_clipped = True
+            x_proven, y_proven = proven(line)
+            x_clipped = x_clipped or not x_proven
+            y_clipped = y_clipped or not y_proven
         return x_clipped, y_clipped
 
     kept = dedupe(found)
+    strips_done: set[str] = set()
+    while True:
+        x_clipped, y_clipped = fragments(kept)
+        if x_clipped and "x" not in strips_done:
+            strips_done.add("x")
+            for top in ys:
+                ocr_rect(
+                    0, top, width,
+                    min(height, top + _NATIVE_TILE),
+                )
+            kept = dedupe(found)
+            continue
+        if y_clipped and "y" not in strips_done:
+            strips_done.add("y")
+            for left in xs:
+                ocr_rect(
+                    left, 0,
+                    min(width, left + _NATIVE_TILE), height,
+                )
+            kept = dedupe(found)
+            continue
+        break
     x_clipped, y_clipped = fragments(kept)
-    if x_clipped:
-        # Row strips: full width, tile-height bands.
-        for top in ys:
-            ocr_rect(
-                0, top, width,
-                min(height, top + _NATIVE_TILE),
-            )
-        kept = dedupe(found)
-        x_clipped, y_clipped = fragments(kept)
-    if y_clipped:
-        for left in xs:
-            ocr_rect(
-                left, 0,
-                min(width, left + _NATIVE_TILE), height,
-            )
-        kept = dedupe(found)
-        x_clipped, y_clipped = fragments(kept)
     if x_clipped or y_clipped:
         raise ValueError("native image tile fragment")
     for line in kept:
@@ -3490,7 +3607,6 @@ def _ocr_native_image(
         round(item["bbox"][1] / 12), item["bbox"][0]
     ))
     return kept
-
 
 def _native_placement_bboxes(
     line: dict[str, Any], image_size: Any,
@@ -4441,7 +4557,7 @@ def _locate(
     # real match (the fresh rebuild removes it).
     if text_targets:
         deadline.check()
-        graph = _document_graph(doc)
+        graph = _document_graph(doc, deadline)
         merge_graph_match(
             _match_graph(targets, regexes, graph, deadline)
         )
@@ -4465,7 +4581,8 @@ def _locate(
                 continue
             deadline.check()
             scan = _scan_copied_page(
-                doc._pdf.pages[page_no - 1], mutate=False
+                doc._pdf.pages[page_no - 1], mutate=False,
+                deadline=deadline,
             )
             if scan["carrier"]:
                 carrier_pages.append(page_no)
@@ -4504,7 +4621,7 @@ def _locate(
                             needle not in insensitive_needles,
                         ))
             if halves and not burn_whole:
-                if _surviving_half_leak(scan, halves):
+                if _surviving_half_leak(scan, halves, deadline):
                     burn_whole = True
             if burn_whole:
                 geom = doc.geometry[page_no - 1]
@@ -4820,7 +4937,8 @@ def redact_document(
                         if inherited is not None:
                             copied[key] = inherited
                 cleaned = _scan_copied_page(
-                    copied, mutate=True, deferred=shared_deferred
+                    copied, mutate=True, deferred=shared_deferred,
+                    deadline=deadline,
                 )
                 if cleaned["carrier"] or cleaned["overflow"]:
                     # Scan and mutate share one traversal, so a
@@ -4959,6 +5077,7 @@ def redact_document(
                 affected_pages=affected,
                 raster_checks=raster_checks,
                 tmp_dir=tmp_dir,
+                deadline=deadline,
             )
         except engine.ResidueError as exc:
             _fail(
