@@ -334,7 +334,9 @@ def test_preview_apply_binding_gate(tmp_path):
     ctx, _ = make_ctx(tmp_path, data, {
         "mode": "preview", "targets": targets, "re_ocr": False,
     })
-    preview = redact.run(ctx)["data"]
+    preview_result = redact.run(ctx)
+    preview = preview_result["data"]
+    preview_bytes = produced_bytes(ctx, preview_result)
     # Apply without preview refuses.
     ctx2, _ = make_ctx(tmp_path / "b", data, {
         "mode": "apply", "targets": targets, "re_ocr": False,
@@ -367,6 +369,36 @@ def test_preview_apply_binding_gate(tmp_path):
     assert result["data"]["preview_deleted"] is True
     assert result["produced_files"][0]["retention"] == "derivative"
     assert b"TOKENAPPLY123" not in produced_bytes(ctx5, result)
+    # Preview bytes differ from apply bytes: identical bytes could
+    # never be re-granted derivative after the ephemeral preview
+    # grant (docstore retention-class rule), so the preview carries
+    # a trailing ephemeral marker comment.
+    assert preview_bytes != produced_bytes(ctx5, result)
+    assert preview["preview_artifact_id"] != (
+        result["data"]["output_artifact_id"]
+    )
+
+
+def test_whole_word_substring_survivor_is_not_residue(tmp_path):
+    # whole_word CAT burns the standalone word; CATCH on the copied
+    # page is not residue and must not fail the proof.
+    import pikepdf as _pikepdf
+    pdf = _pikepdf.new()
+    _text_page(pdf, ["the CAT sat"])
+    _text_page(pdf, ["a CATCH phrase"])
+    buf = io.BytesIO()
+    pdf.save(buf)
+    ctx, _ = make_ctx(tmp_path, buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{
+            "kind": "text", "query": "CAT", "whole_word": True,
+            "pages": "1",
+        }],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"]["residue_count"] == 0
+    assert result["data"]["verification_report"]["affected_pages"] == [1]
 
 
 def test_explicit_bbox_apply_without_preview(tmp_path):

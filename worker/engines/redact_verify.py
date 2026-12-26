@@ -465,10 +465,12 @@ def verify_output(
     data: bytes,
     *,
     needles: Sequence[str],
+    word_needles: Sequence[str] = (),
     regex_finders: Sequence[Callable[[str], Sequence[Any]]] = (),
     pii_detector: Callable[[str], Sequence[Any]] | None = None,
     affected_pages: Sequence[int] = (),
     page_rasters: Sequence[tuple[Any, Any, Sequence[Sequence[float]]]] = (),
+    raster_checks: Sequence[tuple[bool, float]] = (),
     tmp_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Run the residue battery; return the VerificationReport dict.
@@ -476,9 +478,13 @@ def verify_output(
     Raises ResidueError (carrying the report) on any residue,
     detector hit, non-uniform mask, or outside SSIM < 0.995.
     ``page_rasters`` entries are (before_image, after_image,
-    mask_rects_px) for affected pages.
+    mask_rects_px) for affected pages; ``raster_checks`` entries
+    are precomputed (mask_uniform, outside_ssim) per affected
+    page (the op computes them inline to bound memory).
+    ``word_needles`` (whole_word text targets) count only as
+    standalone words, never as substrings of larger words.
     """
-    unique_needles = sorted({n for n in needles if n and len(n) >= 2})
+    unique_needles = sorted({n for n in needles if n})
     page_texts = extract_text_pdfium(data)
     joined_text = "\n".join(page_texts)
     poppler_text = extract_text_pdftotext(data, tmp_dir)
@@ -488,13 +494,18 @@ def verify_output(
     residue = 0
     # Needle routes: extracted text (pdfium + poppler), raw bytes,
     # decompressed bytes; UTF-8 + UTF-16BE; split halves for long
-    # needles in decompressed bytes.
+    # needles in decompressed bytes. Single-character needles are
+    # counted in extracted text only (raw-byte search for one
+    # letter is meaningless); location already burned every page
+    # containing them, so any extracted survivor is residue.
     haystacks_text = [joined_text]
     if poppler_text is not None:
         haystacks_text.append(poppler_text)
     for needle in unique_needles:
         for haystack in haystacks_text:
             residue += haystack.count(needle)
+        if len(needle) < 2:
+            continue
         for encoding in ("utf-8", "utf-16-be"):
             encoded = needle.encode(encoding, "ignore")
             if encoded:
@@ -506,6 +517,20 @@ def verify_output(
             tail = needle[half:].encode()
             if decompressed.count(head) and decompressed.count(tail):
                 residue += 1
+    # Whole-word needles: standalone-word matches in extracted
+    # text and in decompressed bytes decoded both ways (covers
+    # metadata/attachment/annotation survivors).
+    decompressed_texts = [
+        decompressed.decode("utf-8", "ignore"),
+        decompressed.decode("utf-16-be", "ignore"),
+    ]
+    for needle in sorted({n for n in word_needles if n}):
+        pattern = re.compile(
+            r"(?<![0-9A-Za-z_])" + re.escape(needle)
+            + r"(?![0-9A-Za-z_])"
+        )
+        for haystack in haystacks_text + decompressed_texts:
+            residue += len(pattern.findall(haystack))
     residue += sum(inventory.values())
 
     detector_hits = 0
@@ -522,6 +547,10 @@ def verify_output(
         if not mask_uniform(after, rects):
             uniform = False
         ssim_min = min(ssim_min, outside_ssim(before, after, rects))
+    for page_uniform, page_ssim in raster_checks:
+        if not page_uniform:
+            uniform = False
+        ssim_min = min(ssim_min, page_ssim)
 
     report: dict[str, Any] = {
         "channels_checked": list(CHANNELS),

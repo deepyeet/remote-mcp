@@ -29,9 +29,13 @@ Invariants (plan v3 B-08):
   not license residue elsewhere: the verification battery is
   global, so a match outside the restricted pages fails
   ``redaction_residue`` (remove the restriction to redact it).
-- Preview-then-apply: ``preview`` produces the exact burned
-  rebuild as an ``ephemeral_sensitive`` artifact (1 h TTL) plus
-  the canonical ``preview_binding_hash`` binding source, scope,
+- Preview-then-apply: ``preview`` produces the burned rebuild
+  (plus a trailing PDF comment marking it ephemeral, so its
+  artifact id can never collide with the apply output's
+  derivative grant -- docstore refuses ephemeral->derivative
+  re-grants of identical bytes) as an ``ephemeral_sensitive``
+  artifact (1 h TTL) plus the canonical
+  ``preview_binding_hash`` binding source, scope,
   dpi, re_ocr, and normalized targets. ``apply`` requires the
   preview id + hash unless ``explicit_bboxes_only`` with all-bbox
   targets; the Go handler additionally verifies the stored
@@ -480,6 +484,7 @@ def _locate(
     find = _find()
     regions: dict[int, list[list[float]]] = {}
     needles: list[str] = []
+    word_needles: list[str] = []
     matched_targets: set[int] = set()
     field_values: list[str] = []
 
@@ -587,14 +592,18 @@ def _locate(
                 if page_no not in pages:
                     continue
                 spans: list[tuple[int, int]] = []
+                whole_word = (
+                    target["kind"] == "text"
+                    and bool(target.get("whole_word", False))
+                )
                 if target["kind"] == "text":
                     spans = _text_spans(
                         joined,
                         target["query"],
                         bool(target.get("case_sensitive", False)),
-                        bool(target.get("whole_word", False)),
+                        whole_word,
                     )
-                    if spans:
+                    if spans and not whole_word:
                         needles.append(target["query"])
                 elif target["kind"] == "regex":
                     spans = [
@@ -612,7 +621,13 @@ def _locate(
                 for span in spans:
                     matched = joined[span[0]:span[1]]
                     if matched.strip():
-                        needles.append(matched)
+                        # whole_word targets prove absence as a
+                        # standalone word; the same letters inside
+                        # a larger surviving word are not residue.
+                        if whole_word:
+                            word_needles.append(matched)
+                        else:
+                            needles.append(matched)
                     for bbox in _fragment_bboxes(
                         span, origin, line_data, geom
                     ):
@@ -638,7 +653,10 @@ def _locate(
                     bool(target.get("case_sensitive", False)),
                     bool(target.get("whole_word", False)),
                 ):
-                    needles.append(target["query"])
+                    if target.get("whole_word"):
+                        word_needles.append(target["query"])
+                    else:
+                        needles.append(target["query"])
                     found = True
                     break
             else:
@@ -670,6 +688,7 @@ def _locate(
     stats = {
         "matched_targets": len(matched_targets),
         "field_values": field_values,
+        "word_needles": word_needles,
     }
     return regions, needles, stats
 
@@ -948,7 +967,10 @@ def redact_document(
         affected_set = set(affected)
 
         out = pikepdf.Pdf.new()
-        page_rasters: list[tuple[Any, Any, list[list[float]]]] = []
+        # Per-page (mask_uniform, outside_ssim) computed while the
+        # raster pair is in hand; retaining every before/after
+        # image for a many-page document would blow worker memory.
+        raster_checks: list[tuple[bool, float]] = []
         total_regions = 0
         for page_no in range(1, doc.page_count + 1):
             deadline.check()
@@ -983,7 +1005,10 @@ def redact_document(
                     fill=(0, 0, 0),
                 )
                 total_regions += 1
-            page_rasters.append((before, after, rects_px))
+            raster_checks.append((
+                engine.mask_uniform(after, rects_px),
+                engine.outside_ssim(before, after, rects_px),
+            ))
 
             image_stream = out.make_stream(after.tobytes())
             image_stream.Type = Name("/XObject")
@@ -1075,10 +1100,11 @@ def redact_document(
             report = engine.verify_output(
                 data,
                 needles=needles,
+                word_needles=stats["word_needles"],
                 regex_finders=regex_finders,
                 pii_detector=pii_detector,
                 affected_pages=affected,
-                page_rasters=page_rasters,
+                raster_checks=raster_checks,
                 tmp_dir=tmp_dir,
             )
         except engine.ResidueError as exc:
@@ -1217,8 +1243,16 @@ def run(ctx: Any) -> dict[str, Any]:
     ctx.progress(2, 3, "verify")
     data = result["data"]
     if mode == "preview":
+        # Distinct bytes from the apply output (see module
+        # docstring): identical bytes could never be re-granted
+        # derivative after the ephemeral preview grant.
+        preview_data = data + (
+            b"\n% remote-mcp redaction preview "
+            b"(ephemeral; not the apply output)\n"
+        )
         produced = _produced(
-            ctx, "preview.pdf", data, "preview", "ephemeral_sensitive"
+            ctx, "preview.pdf", preview_data,
+            "preview", "ephemeral_sensitive",
         )
         preview_id = "sha256:" + produced["sha256"]
         payload: dict[str, Any] = {
