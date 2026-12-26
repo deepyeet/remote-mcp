@@ -3,9 +3,16 @@
 One SQLite database per principal at ``cache/corpus_<p_hash>.sqlite``
 (WAL, ``busy_timeout=5000``, ``wal_autocheckpoint=1000``) with an FTS5
 ``trigram`` tokenizer so ja/zh/en substring search works without word
-segmentation. Trigram MATCH needs >= 3 characters; shorter queries
-(1-2 chars, common for CJK) fall back to an ``instr`` scan over a
-casefolded copy of the page text, bounded by the corpus caps below.
+segmentation. Indexed text and queries share one normalization
+(NFC + casefold, see ``normalize_text``) in both the FTS table and
+the ``text_folded`` column, so composed/decomposed accents and
+casefold expansions (ß -> ss, ﬀ -> ff) match identically on every
+path. Trigram MATCH needs >= 3 normalized characters; shorter
+queries (1-2 chars, common for CJK) fall back to an ``instr`` scan
+over the normalized copy, bounded by the corpus caps below. FTS
+candidates are additionally ``instr``-filtered, so every counted
+hit is an exact normalized substring the caller can locate --
+``hit_count`` never exceeds the reachable results.
 
 Isolation invariants:
 
@@ -24,6 +31,22 @@ Isolation invariants:
   ``discovered_pages`` summed over the documents table, never an
   estimate. Skipped documents keep their discovered-page count and
   skip reason so coverage cannot be inflated by dropping hard docs.
+  That includes cap-dropped documents: ``MAX_DOCUMENTS`` /
+  ``MAX_PAGES`` bound indexed content, while zero-indexed coverage
+  records are exempt from the indexed-document cap (bounded only by
+  ``MAX_COVERAGE_DOCUMENTS``), so a document refused by a cap is
+  still recorded ``size_limit`` with its discovered pages.
+- Re-ingest is content-hash driven: ``documents.content_hash``
+  covers media type, page counts, basis, skip reason, findings and
+  every stored page field. An identical hash is a no-op (snapshot
+  stable); any difference refreshes the stored pages/findings and
+  bumps the generation, even when page counts are unchanged.
+
+Schema v2 added ``content_hash`` and normalized FTS/folded text.
+A v1 database is migrated in place on the next open, including a
+read-only search open (folded text and FTS rebuilt normalized,
+content hashes backfilled from stored rows, generation bumped);
+if migration cannot run, the open fails closed.
 
 This module is storage only: document parsing, OCR, PII masking and
 cursor encoding live in ``worker/ops/corpus.py``.
@@ -36,19 +59,26 @@ import json
 import os
 import re
 import sqlite3
+import unicodedata
 from pathlib import Path
 from typing import Any
 
 PRINCIPAL_RE = re.compile(r"\A[0-9a-f]{16,64}\Z")
 ARTIFACT_RE = re.compile(r"\Asha256:[0-9a-f]{64}\Z")
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 # Corpus caps: a principal index is a cache, not an archive. Bounds
 # keep the <3-char fallback scan and snapshot accounting cheap.
+# MAX_DOCUMENTS bounds documents with indexed pages; zero-indexed
+# coverage records (skip reasons, incl. cap-dropped size_limit) are
+# exempt so exact coverage survives a full index, bounded instead
+# by MAX_COVERAGE_DOCUMENTS total document rows.
 MAX_DOCUMENTS = 20_000
+MAX_COVERAGE_DOCUMENTS = 100_000
 MAX_PAGES = 200_000
 MAX_PAGE_TEXT_CHARS = 200_000
 MAX_LINES_PER_PAGE = 2_000
+MAX_FINDINGS = 256
 
 UNINDEXED_REASONS = (
     "encrypted",
@@ -59,6 +89,58 @@ UNINDEXED_REASONS = (
     "duplicate",
     "size_limit",
 )
+
+
+def normalize_text(text: str) -> str:
+    """The one corpus normalization: NFC, casefold, NFC again.
+
+    Applied identically to indexed text (FTS + text_folded), to
+    queries, and to the caller's excerpt scan, so a composed query
+    matches decomposed document text and casefold expansions match
+    their expanded spelling on every search path.
+    """
+    return unicodedata.normalize(
+        "NFC", unicodedata.normalize("NFC", text).casefold())
+
+
+def _canonical_pages(
+    pages: list[dict[str, Any]], basis: str
+) -> list[dict[str, Any]]:
+    """Page entries exactly as stored (truncation/caps applied)."""
+    canonical = []
+    for entry in pages:
+        canonical.append({
+            "page": int(entry["page"]),
+            "section": str(entry.get("section") or "")[:256],
+            "bbox": list(entry.get("bbox") or [0.0, 0.0, 1.0, 1.0]),
+            "basis": str(entry.get("basis") or basis),
+            "text": str(entry.get("text") or "")[
+                :MAX_PAGE_TEXT_CHARS],
+            "lines": (entry.get("lines") or [])[:MAX_LINES_PER_PAGE],
+        })
+    return canonical
+
+
+def _content_hash(
+    *, media_type: str, page_count: int, discovered_pages: int,
+    basis: str, skip_reason: str | None,
+    findings: list[dict[str, Any]],
+    canonical_pages: list[dict[str, Any]],
+) -> str:
+    payload = {
+        "media_type": media_type,
+        "page_count": int(page_count),
+        "discovered_pages": int(discovered_pages),
+        "indexed_pages": len(canonical_pages),
+        "basis": basis,
+        "skip_reason": skip_reason,
+        "findings": findings[:MAX_FINDINGS],
+        "pages": canonical_pages,
+    }
+    material = json.dumps(
+        payload, ensure_ascii=False, sort_keys=True,
+        separators=(",", ":"))
+    return hashlib.sha256(material.encode("utf-8")).hexdigest()
 
 
 class IndexError_(Exception):
@@ -135,6 +217,21 @@ class CorpusIndex:
                 conn.execute("PRAGMA wal_autocheckpoint=1000")
                 conn.execute("PRAGMA synchronous=NORMAL")
                 self._init_schema()
+            elif self._stored_version() == "1":
+                # Search must not break on a pre-v2 corpus: reopen
+                # read-write just to migrate, then serve the search
+                # from that connection. self.read_only stays True,
+                # so upserts remain refused on this handle.
+                conn.close()
+                self._conn = sqlite3.connect(
+                    f"file:{self.path}?mode=rw", uri=True, timeout=5.0)
+                conn = self._conn
+                conn.row_factory = sqlite3.Row
+                conn.execute("PRAGMA busy_timeout=5000")
+                conn.execute("PRAGMA journal_mode=WAL")
+                conn.execute("PRAGMA wal_autocheckpoint=1000")
+                conn.execute("PRAGMA synchronous=NORMAL")
+                self._init_schema()
             else:
                 self._check_schema()
         except IndexError_:
@@ -145,6 +242,17 @@ class CorpusIndex:
             conn.close()
             self._conn = None
             _fail("worker_unavailable", "corpus index is unreadable")
+
+    def _stored_version(self) -> str | None:
+        conn = self._conn
+        assert conn is not None
+        try:
+            row = conn.execute(
+                "SELECT value FROM meta WHERE key='schema_version'"
+            ).fetchone()
+        except sqlite3.Error:
+            return None
+        return row[0] if row else None
 
     # -- lifecycle ---------------------------------------------------
 
@@ -169,6 +277,19 @@ class CorpusIndex:
     def _init_schema(self) -> None:
         conn = self._conn
         assert conn is not None
+        # Read the stored version before creating anything: a v1
+        # database must be migrated, not silently relabelled v2.
+        stored_version = self._stored_version()
+        if stored_version is None:
+            existing = conn.execute(
+                "SELECT COUNT(*) FROM sqlite_master "
+                "WHERE type='table' AND name='documents'"
+            ).fetchone()[0]
+            if existing:
+                _fail(
+                    "worker_unavailable",
+                    "corpus index schema version is missing",
+                )
         with conn:
             conn.executescript(
                 """
@@ -185,7 +306,8 @@ class CorpusIndex:
                     basis TEXT NOT NULL,
                     skip_reason TEXT,
                     findings_json TEXT NOT NULL DEFAULT '[]',
-                    generation INTEGER NOT NULL
+                    generation INTEGER NOT NULL,
+                    content_hash TEXT NOT NULL DEFAULT ''
                 );
                 CREATE TABLE IF NOT EXISTS pages (
                     artifact_id TEXT NOT NULL,
@@ -206,12 +328,90 @@ class CorpusIndex:
                 );
                 """
             )
+            columns = {
+                row[1] for row in conn.execute(
+                    "PRAGMA table_info(documents)")
+            }
+            if "content_hash" not in columns:
+                conn.execute(
+                    "ALTER TABLE documents ADD COLUMN "
+                    "content_hash TEXT NOT NULL DEFAULT ''")
             conn.execute(
                 "INSERT OR IGNORE INTO meta(key, value) VALUES "
-                "('schema_version', ?), ('generation', '0')",
-                (str(SCHEMA_VERSION),),
+                "('generation', '0')",
             )
+            if stored_version is None:
+                conn.execute(
+                    "INSERT OR REPLACE INTO meta(key, value) "
+                    "VALUES ('schema_version', ?)",
+                    (str(SCHEMA_VERSION),),
+                )
+            elif stored_version != str(SCHEMA_VERSION):
+                self._migrate(conn)
         self._check_schema()
+
+    def _migrate(self, conn: sqlite3.Connection) -> None:
+        """v1 -> v2: normalized folded/FTS text + content hashes.
+
+        Hashes are backfilled from the stored rows (canonical form),
+        so an identical re-ingest after migration stays a no-op.
+        The generation bumps when the corpus is non-empty because
+        search semantics changed; outstanding cursors go stale.
+        """
+        page_rows = conn.execute(
+            "SELECT artifact_id, page, section, bbox_json, basis, "
+            "text, lines_json FROM pages ORDER BY artifact_id, page"
+        ).fetchall()
+        conn.execute("DELETE FROM page_fts")
+        pages_by_doc: dict[str, list[dict[str, Any]]] = {}
+        for row in page_rows:
+            normalized = normalize_text(row[5])
+            conn.execute(
+                "UPDATE pages SET text_folded=? "
+                "WHERE artifact_id=? AND page=?",
+                (normalized, row[0], row[1]),
+            )
+            conn.execute(
+                "INSERT INTO page_fts VALUES (?,?,?)",
+                (row[0], row[1], normalized),
+            )
+            pages_by_doc.setdefault(row[0], []).append({
+                "page": int(row[1]),
+                "section": row[2],
+                "bbox": json.loads(row[3]),
+                "basis": row[4],
+                "text": row[5],
+                "lines": json.loads(row[6] or "[]"),
+            })
+        documents = conn.execute(
+            "SELECT artifact_id, media_type, page_count, "
+            "discovered_pages, basis, skip_reason, findings_json "
+            "FROM documents"
+        ).fetchall()
+        for doc in documents:
+            digest = _content_hash(
+                media_type=doc[1], page_count=int(doc[2]),
+                discovered_pages=int(doc[3]), basis=doc[4],
+                skip_reason=doc[5],
+                findings=json.loads(doc[6] or "[]"),
+                canonical_pages=pages_by_doc.get(doc[0], []),
+            )
+            conn.execute(
+                "UPDATE documents SET content_hash=? "
+                "WHERE artifact_id=?",
+                (digest, doc[0]),
+            )
+        conn.execute(
+            "INSERT OR REPLACE INTO meta(key, value) "
+            "VALUES ('schema_version', ?)",
+            (str(SCHEMA_VERSION),),
+        )
+        if documents:
+            generation = self._meta_int("generation") + 1
+            conn.execute(
+                "UPDATE meta SET value=? WHERE key='generation'",
+                (str(generation),),
+            )
 
     def _check_schema(self) -> None:
         conn = self._conn
@@ -320,8 +520,18 @@ class CorpusIndex:
         """Insert/replace one document atomically.
 
         Returns True when indexed content changed (generation bumped).
-        Re-ingesting an identical content-addressed document is a
-        no-op so snapshot-bound cursors stay valid.
+        Re-ingesting a document whose content hash (counts, basis,
+        skip reason, findings, every stored page field) is identical
+        is a no-op so snapshot-bound cursors stay valid; any hash
+        difference refreshes the stored content even when the page
+        counts are unchanged.
+
+        Caps bound indexed content only: a zero-indexed coverage
+        record (skip reason, including a cap-dropped ``size_limit``
+        placeholder) is exempt from ``MAX_DOCUMENTS`` so exact
+        coverage records the dropped document, bounded by
+        ``MAX_COVERAGE_DOCUMENTS`` total rows. Refusing that record
+        raises ``resource_limit`` -- it is never silently dropped.
         """
         if self.read_only or self._conn is None:
             _fail("worker_unavailable", "corpus index is read-only")
@@ -331,21 +541,37 @@ class CorpusIndex:
             _fail("validation_failed", "skip reason is not in the enum")
         conn = self._conn
         existing = self.document(artifact_id)
-        new_indexed = len(pages)
-        if (
-            existing is not None
-            and int(existing["discovered_pages"]) == discovered_pages
-            and int(existing["indexed_pages"]) == new_indexed
-            and existing["skip_reason"] == skip_reason
-            and existing["basis"] == basis
-        ):
+        canonical = _canonical_pages(pages, basis)
+        new_indexed = len(canonical)
+        digest = _content_hash(
+            media_type=media_type, page_count=page_count,
+            discovered_pages=discovered_pages, basis=basis,
+            skip_reason=skip_reason, findings=findings,
+            canonical_pages=canonical,
+        )
+        if existing is not None and existing.get("content_hash") == digest:
             return False
         counts = self.counts()
-        if existing is None and counts["documents"] >= MAX_DOCUMENTS:
+        if (
+            existing is None
+            and counts["documents"] >= MAX_COVERAGE_DOCUMENTS
+        ):
             _fail(
                 "resource_limit",
-                "corpus document cap reached for this principal",
+                "corpus coverage-record cap reached for this principal",
             )
+        if new_indexed > 0 and (
+            existing is None or int(existing["indexed_pages"]) == 0
+        ):
+            indexed_documents = int(conn.execute(
+                "SELECT COUNT(*) FROM documents "
+                "WHERE indexed_pages > 0"
+            ).fetchone()[0])
+            if indexed_documents >= MAX_DOCUMENTS:
+                _fail(
+                    "resource_limit",
+                    "corpus document cap reached for this principal",
+                )
         replaced_pages = (
             int(existing["indexed_pages"]) if existing else 0
         )
@@ -368,38 +594,36 @@ class CorpusIndex:
             )
             conn.execute(
                 "INSERT OR REPLACE INTO documents VALUES "
-                "(?,?,?,?,?,?,?,?,?)",
+                "(?,?,?,?,?,?,?,?,?,?)",
                 (
                     artifact_id, media_type, int(page_count),
                     int(discovered_pages), new_indexed, basis,
                     skip_reason,
-                    json.dumps(findings[:256], ensure_ascii=False),
+                    json.dumps(findings[:MAX_FINDINGS],
+                               ensure_ascii=False),
                     generation,
+                    digest,
                 ),
             )
-            for entry in pages:
-                text = str(entry.get("text") or "")[
-                    :MAX_PAGE_TEXT_CHARS
-                ]
-                lines = entry.get("lines") or []
+            for entry in canonical:
+                normalized = normalize_text(entry["text"])
                 conn.execute(
                     "INSERT INTO pages VALUES (?,?,?,?,?,?,?,?)",
                     (
                         artifact_id,
-                        int(entry["page"]),
-                        str(entry.get("section") or "")[:256],
-                        json.dumps(entry.get("bbox")
-                                   or [0.0, 0.0, 1.0, 1.0]),
-                        str(entry.get("basis") or basis),
-                        text,
-                        text.casefold(),
-                        json.dumps(lines[:MAX_LINES_PER_PAGE],
+                        entry["page"],
+                        entry["section"],
+                        json.dumps(entry["bbox"]),
+                        entry["basis"],
+                        entry["text"],
+                        normalized,
+                        json.dumps(entry["lines"],
                                    ensure_ascii=False),
                     ),
                 )
                 conn.execute(
                     "INSERT INTO page_fts VALUES (?,?,?)",
-                    (artifact_id, int(entry["page"]), text),
+                    (artifact_id, entry["page"], normalized),
                 )
             conn.execute(
                 "UPDATE meta SET value=? WHERE key='generation'",
@@ -417,19 +641,29 @@ class CorpusIndex:
         Returns (total_matches, page rows for offset..offset+limit).
         Ranking: bm25 for trigram MATCH; artifact/page order for the
         short-query fallback. Ties break deterministically so cursor
-        pagination over one snapshot is stable.
+        pagination over one snapshot is stable. The query is
+        normalized (NFC + casefold) exactly like the indexed text,
+        and FTS candidates are instr-filtered against the normalized
+        text, so the total counts only exact normalized substrings
+        the caller can locate in the original page text.
         """
         if self._conn is None or not query:
             return 0, []
         conn = self._conn
-        use_fts = len(query) >= 3
+        folded = normalize_text(query)
+        if not folded:
+            return 0, []
+        use_fts = len(folded) >= 3
         if use_fts:
-            phrase = '"' + query.replace('"', '""') + '"'
+            phrase = '"' + folded.replace('"', '""') + '"'
             try:
                 total = int(conn.execute(
-                    "SELECT COUNT(*) FROM page_fts "
-                    "WHERE page_fts MATCH ?",
-                    (phrase,),
+                    "SELECT COUNT(*) FROM page_fts f "
+                    "JOIN pages p ON p.artifact_id=f.artifact_id "
+                    "AND p.page=f.page "
+                    "WHERE page_fts MATCH ? "
+                    "AND instr(p.text_folded, ?) > 0",
+                    (phrase, folded),
                 ).fetchone()[0])
             except sqlite3.Error:
                 # Punctuation-only queries tokenize to nothing in
@@ -444,12 +678,12 @@ class CorpusIndex:
                 "ON p.artifact_id=f.artifact_id AND p.page=f.page "
                 "JOIN documents d ON d.artifact_id=p.artifact_id "
                 "WHERE page_fts MATCH ? "
+                "AND instr(p.text_folded, ?) > 0 "
                 "ORDER BY bm25(page_fts), p.artifact_id, p.page "
                 "LIMIT ? OFFSET ?",
-                (phrase, int(limit), int(offset)),
+                (phrase, folded, int(limit), int(offset)),
             ).fetchall()
         else:
-            folded = query.casefold()
             total = int(conn.execute(
                 "SELECT COUNT(*) FROM pages "
                 "WHERE instr(text_folded, ?) > 0",

@@ -190,6 +190,12 @@ def ingest(store: Store, sources: list[str],
     args = {"sources": sources, **extra}
     result = corpus.run(store.ctx(args, principal))
     validate_output("corpus_ingest", result["data"])
+    # Go/Python CompletedOutput coherence on every ingest path:
+    # skipped_count is exactly the unindexed_reasons sum, partial
+    # and error documents included.
+    data = result["data"]
+    assert data["skipped_count"] == sum(
+        data["unindexed_reasons"].values()), data
     return result["data"]
 
 
@@ -283,6 +289,9 @@ def test_coverage_skip_reasons_and_duplicate(store: Store) -> None:
     data = ingest(store, [good, image, encrypted, corrupt, unknown,
                           good])
     assert data["indexed_count"] == 1
+    # Error documents count in error_count AND skipped_count.
+    assert data["error_count"] == 2
+    assert data["skipped_count"] == 5
     reasons = data["unindexed_reasons"]
     assert reasons.get("scanned_no_ocr") == 1
     assert reasons.get("encrypted") == 1
@@ -295,6 +304,241 @@ def test_coverage_skip_reasons_and_duplicate(store: Store) -> None:
     again = ingest(store, [good])
     assert again["unindexed_reasons"].get("duplicate") == 1
     assert again["snapshot_id"] == data["snapshot_id"]
+
+
+def test_partial_document_counts_indexed_and_skipped(
+    store: Store,
+) -> None:
+    # One text page + one blank page: partially indexed. The
+    # scanned_no_ocr reason must be inside skipped_count or the
+    # Go coherence check rejects the completed result.
+    doc = store.put(born_pdf([["partial needle page"], []]))
+    data = ingest(store, [doc])
+    assert data["indexed_count"] == 1
+    assert data["skipped_count"] == 1
+    assert data["error_count"] == 0
+    assert data["unindexed_reasons"] == {"scanned_no_ocr": 1}
+    assert data["corpus_coverage_pct"] == pytest.approx(50.0)
+    assert search(store, "partial needle")["hit_count"] == 1
+
+
+def test_cap_dropped_document_recorded_for_coverage(
+    store: Store, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Page cap full after the first doc: the second is dropped by
+    # the cap but recorded size_limit with its discovered page, so
+    # coverage is 1/2, not an inflated 100%.
+    monkeypatch.setattr(corpus._fts(), "MAX_PAGES", 1)
+    first = store.put(born_pdf([["first cap needle"]]))
+    second = store.put(born_pdf([["second cap needle"]]))
+    data = ingest(store, [first, second])
+    assert data["indexed_count"] == 1
+    assert data["unindexed_reasons"] == {"size_limit": 1}
+    assert data["corpus_coverage_pct"] == pytest.approx(50.0)
+    assert search(store, "second cap")["hit_count"] == 0
+    # Re-ingesting the dropped doc keeps the record, still counted.
+    again = ingest(store, [second])
+    assert again["unindexed_reasons"] == {"size_limit": 1}
+    assert again["corpus_coverage_pct"] == pytest.approx(50.0)
+
+
+def test_document_cap_records_coverage_placeholder(
+    store: Store, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Indexed-document cap: the coverage record is exempt, so the
+    # dropped doc still lands in the denominator.
+    monkeypatch.setattr(corpus._fts(), "MAX_DOCUMENTS", 1)
+    first = store.put(born_pdf([["doc cap first"]]))
+    second = store.put(born_pdf([["doc cap second"]]))
+    data = ingest(store, [first, second])
+    assert data["indexed_count"] == 1
+    assert data["unindexed_reasons"] == {"size_limit": 1}
+    assert data["corpus_coverage_pct"] == pytest.approx(50.0)
+
+
+def test_coverage_record_failure_is_not_swallowed(
+    store: Store, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Even the coverage-record cap refusing a skip record must
+    # fail the ingest explicitly, never report coverage that
+    # silently dropped the document.
+    monkeypatch.setattr(
+        corpus._fts(), "MAX_COVERAGE_DOCUMENTS", 1)
+    good = store.put(born_pdf([["coverage cap needle"]]))
+    corrupt = store.put(b"%PDF-1.7\n%fake not a pdf\n")
+    ingest(store, [good])
+    with pytest.raises(OpError) as exc:
+        corpus.run(store.ctx({"sources": [corrupt]}))
+    assert exc.value.error_code == "resource_limit"
+
+
+def test_reingest_content_hash_refresh(store: Store) -> None:
+    cache = store.root / "cache"
+    artifact = "sha256:" + "3" * 64
+
+    def upsert(index: Any, text: str, findings: list) -> bool:
+        return index.upsert_document(
+            artifact_id=artifact, media_type="application/pdf",
+            page_count=1, discovered_pages=1, basis="native",
+            skip_reason=None, findings=findings,
+            pages=[{
+                "page": 1, "section": "", "bbox": [0, 0, 100, 100],
+                "basis": "native", "text": text, "lines": [],
+            }],
+        )
+
+    with fts.CorpusIndex(cache, PRINCIPAL_A) as index:
+        assert upsert(index, "original needle text", []) is True
+        snapshot = index.snapshot_id()
+        # Identical hash: no-op, snapshot stable.
+        assert upsert(index, "original needle text", []) is False
+        assert index.snapshot_id() == snapshot
+        # Same page counts, different text: refresh, not no-op.
+        assert upsert(index, "refreshed needle text", []) is True
+        assert index.snapshot_id() != snapshot
+        assert index.search("refreshed", offset=0, limit=10)[0] == 1
+        assert index.search("original", offset=0, limit=10)[0] == 0
+        # Findings-only change also refreshes.
+        finding = [{"channel": "metadata", "stripped": True}]
+        assert upsert(index, "refreshed needle text", finding) is True
+        assert upsert(index, "refreshed needle text", finding) is False
+
+
+def test_reingest_op_refreshes_changed_extraction(
+    store: Store, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    doc = store.put(born_pdf([["before refresh needle"]]))
+    first = ingest(store, [doc])
+    assert search(store, "before refresh")["hit_count"] == 1
+
+    def changed(ctx: Any, source: str, deadline: Any) -> dict:
+        return {
+            "media_type": "application/pdf", "page_count": 1,
+            "discovered_pages": 1, "kind": "pdf", "findings": [],
+            "pages": [{
+                "page": 1, "section": "", "bbox": [0, 0, 100, 100],
+                "basis": "native",
+                "text": "after refresh needle", "lines": [],
+            }],
+        }
+
+    monkeypatch.setattr(corpus, "_extract_native", changed)
+    second = ingest(store, [doc])
+    assert second["indexed_count"] == 1
+    assert second["unindexed_reasons"] == {}
+    assert second["snapshot_id"] != first["snapshot_id"]
+    assert search(store, "after refresh")["hit_count"] == 1
+    assert search(store, "before refresh")["hit_count"] == 0
+    # Identical re-extraction is a duplicate no-op again.
+    third = ingest(store, [doc])
+    assert third["unindexed_reasons"] == {"duplicate": 1}
+    assert third["snapshot_id"] == second["snapshot_id"]
+
+
+def test_nfc_casefold_normalization_hit_count(store: Store) -> None:
+    # Decomposed accent + casefold expansions in the document;
+    # composed / expanded / short queries must all hit, and
+    # hit_count must equal the reachable results on every path.
+    cache = store.root / "cache"
+    with fts.CorpusIndex(cache, PRINCIPAL_A) as index:
+        index.upsert_document(
+            artifact_id="sha256:" + "4" * 64,
+            media_type="application/pdf", page_count=1,
+            discovered_pages=1, basis="native", skip_reason=None,
+            findings=[],
+            pages=[{
+                "page": 1, "section": "", "bbox": [0, 0, 100, 100],
+                "basis": "native",
+                "text": "Cafe\u0301 STRASSE \u00df \ufb00 needle",
+                "lines": [{
+                    "text": "Cafe\u0301 STRASSE \u00df \ufb00 needle",
+                    "bbox": [0, 0, 100, 20], "section": "",
+                }],
+            }],
+        )
+    for query in ("caf\u00e9", "CAF\u00c9", "cafe\u0301",
+                  "stra\u00dfe", "strasse", "ff", "\ufb00"):
+        hits = search(store, query)
+        assert hits["hit_count"] == 1, query
+        assert len(hits["results"]) == 1, query
+    excerpt = search(store, "caf\u00e9")["results"][0]["excerpt"]
+    assert "Cafe\u0301" in excerpt or "Caf\u00e9" in excerpt
+
+
+def test_schema_v1_migration_normalizes_and_hashes(
+    tmp_path: Path,
+) -> None:
+    # A v1 database (raw FTS text, casefold-only folded column, no
+    # content_hash) migrates on write open: normalized search
+    # works and an identical re-upsert is a no-op.
+    import sqlite3
+
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    db = cache / f"corpus_{PRINCIPAL_A}.sqlite"
+    artifact = "sha256:" + "5" * 64
+    text = "Cafe\u0301 migration needle"
+    conn = sqlite3.connect(db)
+    conn.executescript(
+        """
+        CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        INSERT INTO meta VALUES ('schema_version', '1'),
+            ('generation', '7');
+        CREATE TABLE documents (
+            artifact_id TEXT PRIMARY KEY, media_type TEXT NOT NULL,
+            page_count INTEGER NOT NULL,
+            discovered_pages INTEGER NOT NULL,
+            indexed_pages INTEGER NOT NULL, basis TEXT NOT NULL,
+            skip_reason TEXT,
+            findings_json TEXT NOT NULL DEFAULT '[]',
+            generation INTEGER NOT NULL);
+        CREATE TABLE pages (
+            artifact_id TEXT NOT NULL, page INTEGER NOT NULL,
+            section TEXT NOT NULL DEFAULT '', bbox_json TEXT NOT NULL,
+            basis TEXT NOT NULL, text TEXT NOT NULL,
+            text_folded TEXT NOT NULL,
+            lines_json TEXT NOT NULL DEFAULT '[]',
+            PRIMARY KEY (artifact_id, page));
+        CREATE VIRTUAL TABLE page_fts USING fts5(
+            artifact_id UNINDEXED, page UNINDEXED, text,
+            tokenize='trigram');
+        """)
+    conn.execute(
+        "INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?)",
+        (artifact, "application/pdf", 1, 1, 1, "native", None,
+         "[]", 7))
+    conn.execute(
+        "INSERT INTO pages VALUES (?,?,?,?,?,?,?,?)",
+        (artifact, 1, "", "[0, 0, 100, 100]", "native", text,
+         text.casefold(), "[]"))
+    conn.execute(
+        "INSERT INTO page_fts VALUES (?,?,?)", (artifact, 1, text))
+    conn.commit()
+    conn.close()
+
+    # Read-only search open migrates too; upserts stay refused.
+    with fts.CorpusIndex(cache, PRINCIPAL_A, read_only=True) as index:
+        assert index.search("caf\u00e9", offset=0, limit=10)[0] == 1
+        with pytest.raises(fts.IndexError_) as exc:
+            index.upsert_document(
+                artifact_id=artifact, media_type="application/pdf",
+                page_count=1, discovered_pages=1, basis="native",
+                skip_reason=None, findings=[], pages=[])
+        assert exc.value.error_code == "worker_unavailable"
+
+    with fts.CorpusIndex(cache, PRINCIPAL_A) as index:
+        assert index.search("caf\u00e9", offset=0, limit=10)[0] == 1
+        assert index.document(artifact)["content_hash"]
+        changed = index.upsert_document(
+            artifact_id=artifact, media_type="application/pdf",
+            page_count=1, discovered_pages=1, basis="native",
+            skip_reason=None, findings=[],
+            pages=[{
+                "page": 1, "section": "", "bbox": [0, 0, 100, 100],
+                "basis": "native", "text": text, "lines": [],
+            }],
+        )
+        assert changed is False
 
 
 def test_search_cursor_pagination_and_staleness(
@@ -522,6 +766,10 @@ def test_v11_recipes_missing_dependency_until_ops_land(
 ) -> None:
     if (WORKER_DIR / "ops" / f"{module}.py").is_file():
         pytest.skip(f"{module} landed; covered by its own unit")
+    if recipe != "form_fill_batch":
+        # page_photo() draws with cv2; guard like the book_scan
+        # tests so a venv without opencv skips instead of failing.
+        pytest.importorskip("cv2")
     photo, _quad = page_photo() if recipe != "form_fill_batch" \
         else (born_pdf([["Template"]]), None)
     blobs = [photo, photo] if recipe == "stitch_and_ocr" \

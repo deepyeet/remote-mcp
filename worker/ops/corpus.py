@@ -21,6 +21,17 @@ and stricter than document-scope search.
 Coverage is exact: indexed/discovered pages summed over the whole
 corpus, with per-document skip reasons (encrypted, unsupported,
 scanned-without-OCR, corrupt, budget, duplicate, size limit).
+``skipped_count`` is defined as the sum of ``unindexed_reasons``
+(the Go/Python CompletedOutput coherence rule): a partially indexed
+document counts in both ``indexed_count`` and ``skipped_count``, and
+an error document counts in both ``error_count`` and
+``skipped_count``. A document dropped by an index cap is recorded
+``size_limit`` with its discovered pages so coverage keeps it in
+the denominator; recording failures propagate, never swallowed.
+Re-ingest re-extracts and refreshes stored content when its content
+hash changed (identical hash = duplicate, snapshot stable), but
+never downgrades a document to fewer indexed pages than it already
+has (e.g. an OCR-upgraded document re-ingested without OCR).
 ``ocr_as_needed`` routes text-less documents through the verified
 ``document_ocr`` op in a private content-addressed store; if OCR is
 unavailable the document is recorded ``scanned_no_ocr``, never
@@ -29,6 +40,9 @@ silently counted as indexed.
 Cursors are snapshot-bound: ingest continuation and search
 pagination both carry the snapshot id + params hash, and any
 intervening corpus change fails the next page with ``cursor_stale``.
+Search normalization is NFC + casefold end to end (index, query,
+excerpt scan), so ``hit_count`` counts exactly the results the
+caller can page through.
 Synthetic fixtures only in tests.
 """
 
@@ -41,6 +55,7 @@ import re
 import shutil
 import sys
 import time
+import unicodedata
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -84,10 +99,6 @@ def _load(path: Path, cache_key: str) -> Any:
 
 def _core() -> Any:
     return _load(_HERE / "inspect.py", "u22_read_core")
-
-
-def _find() -> Any:
-    return _load(_HERE / "find.py", "u22_read_find")
 
 
 def _fts() -> Any:
@@ -164,6 +175,61 @@ def _make_cursor(
         "params_hash": _proto.compute_cursor_params_hash(args, tool),
         "exp": int(time.time()) + 3600,
     })
+
+
+def _normalized_map(
+    text: str,
+) -> tuple[str, list[tuple[int, int]]]:
+    """NFC+casefold text plus per-character original spans.
+
+    Normalization composes (e + combining acute -> é) and expands
+    (ß -> ss), so a normalized index is not an original index. Text
+    is normalized cluster by cluster (a starter plus its combining
+    marks, with Hangul jamo composition grouped) and every output
+    character maps to the original cluster span it came from, so
+    excerpt/bbox spans cover the full original grapheme.
+    """
+    clusters: list[tuple[int, int]] = []
+    for index, char in enumerate(text):
+        joins = bool(clusters) and (
+            unicodedata.combining(char)
+            or unicodedata.category(char).startswith("M")
+            # Hangul: L jamo + V jamo, then + T jamo, compose
+            # under NFC although all three are starters.
+            or (
+                "\u1160" <= char <= "\u11ff"
+                and clusters[-1][1] == index
+                and "\u1100" <= text[clusters[-1][0]] <= "\u11ff"
+            )
+        )
+        if joins:
+            clusters[-1] = (clusters[-1][0], index + 1)
+        else:
+            clusters.append((index, index + 1))
+    parts: list[str] = []
+    spans: list[tuple[int, int]] = []
+    normalize = _fts().normalize_text
+    for start, end in clusters:
+        folded = normalize(text[start:end])
+        parts.append(folded)
+        spans.extend([(start, end)] * len(folded))
+    return "".join(parts), spans
+
+
+def _record_or_raise(index: Any, **kwargs: Any) -> bool:
+    """upsert_document, converting storage errors to OpError.
+
+    Coverage records are never swallowed: if a skip/cap record
+    cannot be stored, the ingest fails explicitly instead of
+    reporting coverage that silently dropped the document.
+    """
+    try:
+        return index.upsert_document(**kwargs)
+    except Exception as exc:
+        code = getattr(exc, "error_code", None)
+        if isinstance(code, str) and code:
+            raise OpError(code, str(exc)) from exc
+        raise
 
 
 # --- per-document extraction -----------------------------------------
@@ -412,6 +478,17 @@ def run(ctx: Any) -> dict[str, Any]:
     indexed = skipped = errors = 0
     reasons: dict[str, int] = {}
     next_cursor = None
+
+    def add_reason(reason: str, count: int = 1) -> None:
+        # Coherence invariant (Go/Python CompletedOutput):
+        # skipped_count == sum(unindexed_reasons.values()) on every
+        # path -- partial and error documents included. Every
+        # reason therefore also counts as skipped; indexed_count
+        # and error_count are orthogonal tallies.
+        nonlocal skipped
+        reasons[reason] = reasons.get(reason, 0) + count
+        skipped += count
+
     with fts.CorpusIndex(Path(ctx.cache_dir), principal) as index:
         offset = _cursor_payload(
             args.get("cursor"), kind="corpus", tool="corpus_ingest",
@@ -425,10 +502,7 @@ def run(ctx: Any) -> dict[str, Any]:
             source = sources[pos]
             if time.monotonic() > budget_end:
                 remaining = len(sources) - pos
-                reasons["budget_exhausted"] = (
-                    reasons.get("budget_exhausted", 0) + remaining
-                )
-                skipped += remaining
+                add_reason("budget_exhausted", remaining)
                 next_cursor = _make_cursor(
                     kind="corpus", tool="corpus_ingest", args=args,
                     snapshot_id=index.snapshot_id(), offset=pos,
@@ -436,57 +510,54 @@ def run(ctx: Any) -> dict[str, Any]:
                 break
             pos += 1
             ctx.progress(pos, len(sources), "corpus_ingest")
-            existing = index.document(source)
-            upgradeable = (
-                existing is not None
-                and ocr_as_needed
-                and int(existing["indexed_pages"])
-                < int(existing["discovered_pages"])
-            )
-            if source in seen or (existing is not None
-                                  and not upgradeable):
-                # Content-addressed: already indexed (or repeated in
-                # this batch). Counted once in corpus coverage. A
-                # partially indexed doc may be re-run with OCR to
-                # upgrade its missing pages.
-                reasons["duplicate"] = reasons.get("duplicate", 0) + 1
-                skipped += 1
+            if source in seen:
+                # Repeated in this batch: counted once in coverage.
+                add_reason("duplicate")
                 continue
             seen.add(source)
+            # An already-indexed document is re-extracted so a
+            # changed content hash refreshes the stored pages and
+            # findings; an identical hash is a duplicate no-op
+            # (snapshot stable). Downgrade guards below keep a
+            # re-ingest from ever losing indexed pages.
+            existing = index.document(source)
             try:
                 extracted = _extract_native(ctx, source, deadline)
             except OpError as exc:
                 reason = _SKIP_BY_CODE.get(exc.error_code, "corrupt")
-                reasons[reason] = reasons.get(reason, 0) + 1
+                add_reason(reason)
                 if reason in ("corrupt", "unsupported_format"):
                     errors += 1
-                else:
-                    skipped += 1
+                if existing is not None and int(
+                    existing["indexed_pages"]
+                ) > 0:
+                    # Never overwrite a good index with an error
+                    # record; the failure is counted above and the
+                    # stored coverage stays as it was.
+                    continue
                 # Record the skip so coverage stays honest for
                 # unreadable docs. Encrypted PDFs still report a
                 # page count via inspect mode; others floor at 1.
+                # Neither the inspect nor the record is swallowed:
+                # a failure to account for the document fails the
+                # ingest instead of inflating coverage.
                 page_count = 1
                 media_type = "application/octet-stream"
                 if reason == "encrypted":
-                    try:
-                        with core.open_document(
-                            ctx, source, {}, for_inspect=True
-                        ) as locked:
-                            page_count = max(1, locked.page_count)
-                            media_type = locked.media_type
-                    except Exception:
-                        pass
-                try:
-                    index.upsert_document(
-                        artifact_id=source,
-                        media_type=media_type,
-                        page_count=page_count,
-                        discovered_pages=page_count,
-                        basis="native", skip_reason=reason,
-                        findings=[], pages=[],
-                    )
-                except Exception:
-                    pass
+                    with core.open_document(
+                        ctx, source, {}, for_inspect=True
+                    ) as locked:
+                        page_count = max(1, locked.page_count)
+                        media_type = locked.media_type
+                _record_or_raise(
+                    index,
+                    artifact_id=source,
+                    media_type=media_type,
+                    page_count=page_count,
+                    discovered_pages=page_count,
+                    basis="native", skip_reason=reason,
+                    findings=[], pages=[],
+                )
                 continue
             pages = extracted["pages"]
             discovered = extracted["discovered_pages"]
@@ -508,8 +579,16 @@ def run(ctx: Any) -> dict[str, Any]:
                         )
                 if len(pages) < discovered:
                     skip_reason = "scanned_no_ocr"
+            if existing is not None and len(pages) < int(
+                existing["indexed_pages"]
+            ):
+                # Downgrade guard: re-ingesting without OCR (or a
+                # weaker extraction) must not lose indexed pages
+                # an earlier ingest already stored.
+                add_reason("duplicate")
+                continue
             try:
-                index.upsert_document(
+                changed = index.upsert_document(
                     artifact_id=source,
                     media_type=extracted["media_type"],
                     page_count=extracted["page_count"],
@@ -520,20 +599,51 @@ def run(ctx: Any) -> dict[str, Any]:
                     pages=pages,
                 )
             except Exception as exc:
-                code = getattr(exc, "error_code", "worker_crashed")
-                if code == "resource_limit":
-                    reasons["size_limit"] = (
-                        reasons.get("size_limit", 0) + 1
+                if getattr(exc, "error_code", None) != "resource_limit":
+                    code = getattr(exc, "error_code", None)
+                    if isinstance(code, str) and code:
+                        raise OpError(code, str(exc)) from exc
+                    raise
+                # Cap path: record the dropped document size_limit
+                # with its discovered pages so exact coverage keeps
+                # it in the denominator. The zero-indexed record
+                # is exempt from the indexed-document cap; if even
+                # the coverage-record cap refuses it, that failure
+                # propagates instead of being swallowed. An
+                # already-indexed document keeps its stored record
+                # rather than being replaced by the placeholder.
+                if existing is None or int(
+                    existing["indexed_pages"]
+                ) == 0:
+                    _record_or_raise(
+                        index,
+                        artifact_id=source,
+                        media_type=extracted["media_type"],
+                        page_count=extracted["page_count"],
+                        discovered_pages=discovered,
+                        basis=basis, skip_reason="size_limit",
+                        findings=extracted["findings"], pages=[],
                     )
-                    skipped += 1
-                    continue
-                raise
-            if pages:
+                add_reason("size_limit")
+                continue
+            if not changed:
+                # Identical content hash: duplicate no-op, snapshot
+                # and stored content untouched.
+                add_reason("duplicate")
+                continue
+            if pages or discovered == 0:
                 indexed += 1
-            else:
-                skipped += 1
             if skip_reason:
-                reasons[skip_reason] = reasons.get(skip_reason, 0) + 1
+                # Partially indexed documents count here too (and
+                # in indexed_count above); fully unindexed ones
+                # count only here. Either way skipped == reasons.
+                add_reason(skip_reason)
+            elif not pages and discovered > 0:
+                # Defensive: extraction produced no pages and no
+                # reason; never emit skipped without a reason.
+                add_reason("scanned_no_ocr")
+        assert skipped == sum(reasons.values()), (
+            "skipped_count must equal unindexed_reasons sum")
         data: dict[str, Any] = {
             "job_id": job_id,
             "state": "completed",
@@ -569,10 +679,11 @@ def corpus_search(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
         )
     principal = _principal(ctx)
     core = _core()
-    find = _find()
     fts = _fts()
     deadline = core.Deadline(ctx)
-    needle = query.casefold()
+    # Same NFC + casefold normalization as the index, so the
+    # excerpt scan locates exactly what search counted.
+    needle = fts.normalize_text(query)
 
     with fts.CorpusIndex(
         Path(ctx.cache_dir), principal, read_only=True
@@ -590,15 +701,18 @@ def corpus_search(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
         for row in rows:
             deadline.check()
             text = row["text"]
-            haystack, index_map = find.casefold_map(text)
+            haystack, spans = _normalized_map(text)
             found = haystack.find(needle)
             if found < 0:
-                # FTS trigram matched a normalized form the exact
-                # substring scan cannot locate; skip rather than
-                # fabricate an excerpt/bbox.
-                continue
-            orig_start, orig_end = find.folded_span(
-                index_map, found, found + len(needle), len(text))
+                # Search instr-filters on the same normalization,
+                # so this is unreachable unless the index and this
+                # scan drift. Never drop the row: hit_count must
+                # equal the reachable results. Fall back to the
+                # page start for the excerpt window.
+                orig_start, orig_end = 0, min(len(text), len(needle))
+            else:
+                orig_start = spans[found][0]
+                orig_end = spans[found + len(needle) - 1][1]
             bbox = json.loads(row["bbox_json"])
             section = row["section"] or ""
             # Prefer the matching line's bbox/section when stored.
@@ -608,7 +722,7 @@ def corpus_search(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
                 lines = []
             for line in lines:
                 line_text = str(line.get("text") or "")
-                if needle in line_text.casefold():
+                if needle in fts.normalize_text(line_text):
                     if isinstance(line.get("bbox"), list):
                         bbox = line["bbox"]
                     if line.get("section"):
