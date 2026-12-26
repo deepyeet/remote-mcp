@@ -1129,3 +1129,52 @@ def test_duplicate_source_override_semantics(store: Store) -> None:
     assert calls["n"] == 1
     assert result["data"]["needs_review"] is True
     assert result["data"]["review_items"][0]["source_index"] == 1
+
+
+def test_docaligner_predict_letterbox_fake_session():
+    """U2.0c letterbox preprocessing, exercised without a model.
+
+    A fake ONNX session captures the input tensor and returns a
+    heatmap with known peaks. For a tall 512x256 image the
+    letterbox scale is 0.5, the resized image occupies columns
+    64..192 of the 256x256 canvas, pad columns are the
+    normalization mean (exactly zero after 0.5/0.5 normalization),
+    and the decoded quad is unmapped back to full-resolution
+    coordinates.
+    """
+    captured = {}
+
+    class FakeSession:
+        def run(self, _outputs, feeds):
+            captured["tensor"] = feeds["input"]
+            heat = np.zeros((1, 4, 128, 128), dtype=np.float32)
+            # TL/TR/BR/BL cells: letterbox (80,16)/(176,16)/
+            # (176,240)/(80,240) at heatmap half resolution.
+            for channel, (cy, cx) in enumerate(
+                    ((8, 40), (8, 88), (120, 88), (120, 40))):
+                heat[0, channel, cy, cx] = 0.9
+            return [heat]
+
+    aligner = scan._DocAligner.__new__(scan._DocAligner)
+    aligner.model_name = "lcnet100"
+    _filename, _cap, aligner.mean, aligner.std = scan.MODELS["lcnet100"]
+    assert aligner.mean == aligner.std == (0.5, 0.5, 0.5)
+    aligner.input_name = "input"
+    aligner.session = FakeSession()
+
+    img = np.full((512, 256, 3), 255, dtype=np.uint8)
+    prediction = aligner.predict(img)
+
+    tensor = captured["tensor"]
+    assert tensor.shape == (1, 3, 256, 256)
+    # Pad columns normalize to exactly zero; image columns (white)
+    # normalize to +1 under mean/std 0.5.
+    assert np.all(tensor[:, :, :, :64] == 0)
+    assert np.all(tensor[:, :, :, 192:] == 0)
+    assert np.allclose(tensor[:, :, :, 64:192], 1.0)
+    # Quad unmapped: (letterbox - offset) / scale, centroid-exact.
+    expected = [[33, 33], [225, 33], [225, 481], [33, 481]]
+    assert prediction["valid"] is True
+    assert prediction["peaks"] == [0.9, 0.9, 0.9, 0.9]
+    for got, want in zip(prediction["quad"], expected):
+        assert got == pytest.approx(want, abs=1.5)

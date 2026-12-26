@@ -141,3 +141,106 @@ def test_merchant_normalization_and_money():
     assert not gate.money_equal(12.35, 12.34)
     assert gate.date_in_text("2026-01-05", "Jan 5, 2026 total")
     assert gate.total_in_text(1234, "TOTAL 1,234 USD")
+
+
+def test_merchant_normalization_unicode_and_empty_never_matches():
+    # As-scored bug: non-ASCII was stripped, so a missing merchant
+    # matched a CJK ground-truth merchant (both normalized empty),
+    # inflating heldout_v3_supp merchant 66/100 -> 90/100.
+    assert gate.normalize_merchant("合成茶屋") == "合成茶屋"
+    assert gate.normalize_merchant("ＴＵＮＥ　茶屋!") == "tune 茶屋"
+    assert gate.merchant_match("合成茶屋", "合成茶屋")
+    assert gate.merchant_match("TUNE 茶屋", "tune-茶屋")
+    assert not gate.merchant_match(None, "合成茶屋")
+    assert not gate.merchant_match("", "合成茶屋")
+    assert not gate.merchant_match("0000000", "合成茶屋")
+    assert not gate.merchant_match("!!!", "合成茶屋")
+    # Empty normalization never matches, even empty-vs-empty.
+    assert not gate.merchant_match(None, None)
+    assert not gate.merchant_match("", "")
+    assert not gate.merchant_match("!!!", "???")
+
+
+def test_spent_split_scoring_refused(tmp_path):
+    # heldout_v3_supp was scored once (2026-12-26) and is spent:
+    # plain scoring (not just calibration/subset knobs) is refused
+    # before any worker or fixture is touched.
+    with pytest.raises(SystemExit):
+        gate.main(["--split", "heldout_v3_supp",
+                   "--out", str(tmp_path / "fresh.json"),
+                   "--pdfa-out", str(tmp_path / "pdfa")])
+    with pytest.raises(SystemExit, match="spent"):
+        gate.score_supp({}, tmp_path, tmp_path, tmp_path / "pdfa")
+
+
+def test_check_frozen_covers_every_frozen_key():
+    # Fake worker modules carrying exactly the preregistered
+    # constants: check passes; drifting any previously-unchecked
+    # key (edgesnap, preprocessing, RapidOCR params, KV floor)
+    # or adding an unmapped frozen key fails closed.
+    import copy
+    from types import SimpleNamespace as NS
+
+    supp = gf.load_supp()
+    mods = {
+        "scan": NS(
+            DEFAULT_MODEL="lcnet100", DOCALIGNER_MIN_PEAK=0.35,
+            DOCALIGNER_MEAN_PEAK=0.5, AGREEMENT_IOU=0.92,
+            DOCALIGNER_MODE="advisory_crosscheck",
+            EDGESNAP_MIN_SUPPORT=0.2,
+            MODELS={"lcnet100": ("f.onnx", "cap",
+                                 (0.5, 0.5, 0.5), (0.5, 0.5, 0.5))}),
+        "receipt_kv": NS(EN_KV_ALWAYS_REVIEW=True,
+                         FIELD_SCORE_FLOOR=0.8),
+        "ocr_tesseract": NS(PSM=6),
+        "ocr_rapid": NS(
+            LIMIT_SIDE_LEN=736, BOX_THRESH=0.5, UNCLIP_RATIO=1.6,
+            MODEL_PINS={"small": {
+                "det": ("PP-OCRv6_det_small.onnx", "x"),
+                "rec": ("PP-OCRv6_rec_small.onnx", "y")}},
+            CLS_PIN=("ch_ppocr_mobile_v2.0_cls_mobile.onnx", "z")),
+    }
+    gate.check_frozen(mods, supp)
+    for key, bad in (("edgesnap_min_support", 0.3),
+                     ("docaligner_preprocessing", "squash"),
+                     ("rapidocr_limit_side_len", 640),
+                     ("rapidocr_box_thresh", 0.6),
+                     ("rapidocr_unclip_ratio", 2.0),
+                     ("kv_field_score_floor", 0.7)):
+        drifted = copy.deepcopy(supp)
+        drifted["frozen_thresholds"][key] = bad
+        with pytest.raises(SystemExit):
+            gate.check_frozen(mods, drifted)
+    unmapped = copy.deepcopy(supp)
+    unmapped["frozen_thresholds"]["new_threshold"] = 1
+    with pytest.raises(SystemExit, match="not checked"):
+        gate.check_frozen(mods, unmapped)
+
+
+def test_merge_verapdf_duplicate_and_flavour_refused(tmp_path):
+    import hashlib
+
+    report = _fabricated_report()
+    report["preregistration_sha256"] = hashlib.sha256(
+        gf.SUPP_PATH.read_bytes()).hexdigest()
+    report_path = tmp_path / "report.json"
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+    rows = [r for r in report["ocr_rows"]
+            if r["class"] in ("ocr_ja", "ocr_zh", "ocr_en")]
+    good = "".join(f"PASS {r['pdf_file']}\n" for r in rows)
+    vera = tmp_path / "vera.txt"
+    vera.write_text(good, encoding="utf-8")
+    summary = gate.merge_verapdf(report_path, vera,
+                                 tmp_path / "summary.json")
+    assert summary["gates"]["ocrmypdf_pdfa"]["verdict"] == "pass"
+    # Duplicate verdict (even agreeing) is refused.
+    vera.write_text(good + f"FAIL {rows[0]['pdf_file']}\n",
+                    encoding="utf-8")
+    with pytest.raises(SystemExit, match="duplicate"):
+        gate.merge_verapdf(report_path, vera, tmp_path / "s2.json")
+    # A declared non-preregistered flavour is refused.
+    vera.write_text("flavour: 1b\n" + good, encoding="utf-8")
+    with pytest.raises(SystemExit, match="flavour"):
+        gate.merge_verapdf(report_path, vera, tmp_path / "s3.json")
+    vera.write_text("flavour: 2b\n" + good, encoding="utf-8")
+    gate.merge_verapdf(report_path, vera, tmp_path / "s4.json")

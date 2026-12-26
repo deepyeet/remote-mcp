@@ -34,6 +34,13 @@ the preregistered frozen thresholds must match the worker constants
 exactly or scoring fails closed. Spent heldout_v2 and the U0.4 test
 split are never touched. This runner never promotes a default:
 pass/fail per gate is reported for E6 adjudication.
+
+SPENT (2026-12-26): heldout_v3_supp was scored once (see
+docs/u20c-supp-report.md) and is now spent like heldout_v2.
+Scoring it again is refused unconditionally in main() and
+score_supp(); only --merge-verapdf (folding host verdicts into an
+existing report, no rescoring) and tune calibration remain.
+A fresh supplementary split is required for any re-run.
 """
 from __future__ import annotations
 
@@ -273,9 +280,31 @@ def eval_corner(mods, entry, data, aligners: dict) -> dict:
 
 
 def normalize_merchant(text: str | None) -> str:
+    """Unicode-aware merchant normalization.
+
+    The as-scored heldout_v3_supp version stripped every non-ASCII
+    character, so a missing merchant and a CJK ground-truth merchant
+    both normalized to "" and compared equal (merchant inflated
+    66/100 -> 90/100; see docs/u20c-supp-report.md). Keep every
+    Unicode alphanumeric (CJK included), casefold, and collapse
+    separator runs to single spaces.
+    """
     if not text:
         return ""
-    return re.sub(r"[^0-9a-z]+", " ", text.casefold()).strip()
+    import unicodedata
+    folded = unicodedata.normalize("NFKC", text).casefold()
+    return " ".join(
+        "".join(ch if ch.isalnum() else " " for ch in folded).split())
+
+
+def merchant_match(extracted: str | None, ground_truth: str | None) -> bool:
+    """Merchant equality; an empty normalization never matches.
+
+    Missing/blank/punctuation-only on either side is a miss, never
+    a match -- including empty-vs-empty.
+    """
+    left = normalize_merchant(extracted)
+    return bool(left) and left == normalize_merchant(ground_truth)
 
 
 def money_equal(value: Any, gt_total: Any) -> bool:
@@ -304,8 +333,8 @@ def kv_metrics(mods, lines, lang: str, gt: dict) -> dict:
         "merchant": fields.get("merchant"),
         "total_exact": total_exact, "date_exact": date_exact,
         "total_date_exact": total_exact and date_exact,
-        "merchant_exact": (normalize_merchant(fields.get("merchant"))
-                           == normalize_merchant(gt["merchant"])),
+        "merchant_exact": merchant_match(fields.get("merchant"),
+                                         gt["merchant"]),
         "arithmetic_ok": kv["arithmetic_ok"] is True,
         "needs_review_promoted": kv["needs_review"],
         "review_reasons_promoted": kv["review_reasons"],
@@ -387,7 +416,12 @@ def eval_ocr_op(mods, store: Store, entry, data, pdfa_out: Path | None):
         "pdf_file": pdf_name,
         "pdf_sha256": hashlib.sha256(pdf_bytes).hexdigest(),
         "pdfa_verdict": result["data"]["pdfa_verdict"],
-        "pdfa_claim": result["data"].get("pdfa_claim"),
+        # pdfa_claim lives in the confidence components, not at
+        # data top level; the as-scored harness read data.pdfa_claim
+        # and recorded null for every fixture (op value is
+        # "claim_unverified").
+        "pdfa_claim": (result["data"].get("confidence_summary", {})
+                       .get("components", {}).get("pdfa_claim")),
         "needs_review": result["data"]["needs_review"],
         "extracted_fields": result["data"].get("extracted_fields"),
         "line_count": len(lines),
@@ -529,9 +563,22 @@ def supp_fixtures():
 
 
 def check_frozen(mods, supp: dict) -> None:
-    """Frozen thresholds must match worker constants, fail closed."""
+    """Frozen thresholds must match worker constants, fail closed.
+
+    Every frozen key except the free-text note must be checked --
+    the as-scored version checked only a subset (edgesnap,
+    preprocessing, RapidOCR params and the KV score floor could
+    drift unchecked), so an unmapped frozen key now fails closed
+    instead of being silently skipped.
+    """
     frozen = supp["frozen_thresholds"]
     scan = mods["scan"]
+    _filename, _cap, mean, std = scan.MODELS[frozen["docaligner_model"]]
+    preprocessing = (
+        "letterbox_256_rgb_mean0.5_std0.5_pad_mean"
+        if mean == (0.5, 0.5, 0.5) and std == (0.5, 0.5, 0.5)
+        else f"letterbox_256_rgb_mean{mean}_std{std}_pad_mean")
+    rapid = mods["ocr_rapid"]
     checks = {
         "docaligner_model": (frozen["docaligner_model"],
                              scan.DEFAULT_MODEL),
@@ -542,12 +589,38 @@ def check_frozen(mods, supp: dict) -> None:
         "agreement_iou": (frozen["agreement_iou"], scan.AGREEMENT_IOU),
         "docaligner_mode": (frozen.get("docaligner_mode"),
                             scan.DOCALIGNER_MODE),
+        "docaligner_preprocessing": (
+            frozen["docaligner_preprocessing"], preprocessing),
+        "edgesnap_min_support": (frozen["edgesnap_min_support"],
+                                 scan.EDGESNAP_MIN_SUPPORT),
         "en_kv_always_review": (
             frozen["en_kv_always_review"],
             mods["receipt_kv"].EN_KV_ALWAYS_REVIEW),
+        "kv_field_score_floor": (
+            frozen["kv_field_score_floor"],
+            mods["receipt_kv"].FIELD_SCORE_FLOOR),
         "tesseract_psm": (frozen["tesseract_psm"],
                           getattr(mods["ocr_tesseract"], "PSM", 6)),
+        "rapidocr_model": (
+            frozen["rapidocr_model"],
+            "PP-OCRv6-small+PP-OCRv4-cls"
+            if (rapid.MODEL_PINS["small"]["det"][0]
+                == "PP-OCRv6_det_small.onnx"
+                and rapid.MODEL_PINS["small"]["rec"][0]
+                == "PP-OCRv6_rec_small.onnx"
+                and "cls" in rapid.CLS_PIN[0])
+            else "drifted-model-pins"),
+        "rapidocr_limit_side_len": (frozen["rapidocr_limit_side_len"],
+                                    rapid.LIMIT_SIDE_LEN),
+        "rapidocr_box_thresh": (frozen["rapidocr_box_thresh"],
+                                rapid.BOX_THRESH),
+        "rapidocr_unclip_ratio": (frozen["rapidocr_unclip_ratio"],
+                                  rapid.UNCLIP_RATIO),
     }
+    unchecked = set(frozen) - set(checks) - {"note"}
+    if unchecked:
+        raise SystemExit(
+            f"frozen thresholds not checked vs worker: {sorted(unchecked)}")
     drift = {k: v for k, v in checks.items() if v[0] != v[1]}
     if drift:
         raise SystemExit(f"frozen threshold drift vs worker: {drift}")
@@ -766,7 +839,14 @@ def gate_summary(report: dict, supp: dict,
 
 def score_supp(mods, models_dir: Path, work: Path,
                pdfa_out: Path) -> dict:
-    supp, fixtures = supp_fixtures()
+    # Spent-split lock: heldout_v3_supp was scored once on
+    # 2026-12-26 and must never be rescored, whatever the caller
+    # passes. Refuse before generating or touching any fixture.
+    raise SystemExit(
+        "heldout_v3_supp is spent (scored 2026-12-26); "
+        "rescoring refused -- a fresh supplementary split is "
+        "required")
+    supp, fixtures = supp_fixtures()  # pragma: no cover - spent lock
     check_frozen(mods, supp)
     started = time.monotonic()
     model = supp["frozen_thresholds"]["docaligner_model"]
@@ -811,10 +891,24 @@ def merge_verapdf(report_path: Path, verapdf_path: Path,
             gf.SUPP_PATH.read_bytes()).hexdigest():
         raise SystemExit("report preregistration hash mismatch")
     verapdf: dict[str, bool] = {}
+    want_flavour = supp["gates"]["ocrmypdf_pdfa"]["verapdf_flavour"]
     for line in verapdf_path.read_text(encoding="utf-8").splitlines():
+        # A declared flavour in the verdict file must be the
+        # preregistered one; merging e.g. flavour-1b verdicts into
+        # the 2b gate would silently corrupt the summary.
+        declared = re.search(
+            r"flavou?r[:=\s]+([0-9][a-z]*)", line, re.IGNORECASE)
+        if declared and declared.group(1).lower() != want_flavour:
+            raise SystemExit(
+                f"veraPDF flavour {declared.group(1)} != "
+                f"preregistered {want_flavour}")
         parts = line.split()
         if len(parts) >= 2 and parts[0] in ("PASS", "FAIL"):
-            verapdf[Path(parts[1]).name] = parts[0] == "PASS"
+            name = Path(parts[1]).name
+            if name in verapdf:
+                raise SystemExit(
+                    f"duplicate veraPDF verdict for {name}")
+            verapdf[name] = parts[0] == "PASS"
     ocr_rows = [r for r in report["ocr_rows"]
                 if r["class"] in ("ocr_ja", "ocr_zh", "ocr_en")]
     missing = [r["pdf_file"] for r in ocr_rows
@@ -868,6 +962,12 @@ def main(argv=None) -> int:
         parser.error("--split and --out are required")
     args.work_dir.mkdir(parents=True, exist_ok=True)
     if args.split == "heldout_v3_supp":
+        # Spent-split lock (see module docstring): refuse scoring
+        # outright, before any worker/fixture is touched.
+        parser.error(
+            "heldout_v3_supp is spent (scored 2026-12-26); "
+            "rescoring refused -- a fresh supplementary split is "
+            "required")
         refused = [name for name, value in (
             ("--calibrate", args.calibrate), ("--sweeps", args.sweeps),
             ("--classes", args.classes),

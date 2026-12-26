@@ -19,6 +19,11 @@ The harness-computed gate summary (`benchmarks/out/u20c-gate-summary.json`,
 SHA-256 `440926e8b183d5f46845c99938f30350f1865c7dc221d48d08a59ed5bfe23eb2`)
 records EN KV as pass; that merchant number is wrong for the reason
 documented under EN KV, so this report does not claim the EN gate.
+The durable summary (`benchmarks/gate-artifacts/u20c-heldout-summary.json`)
+now records the corrected verdict of record -- en_kv **fail / invalid
+merchant subcheck**, merchant 66/100 -- with the as-scored verdict,
+checks and merchant 90/100 preserved alongside labeled `as_scored`
+for provenance. No split was rescored to make that correction.
 
 ## Protocol followed
 
@@ -125,7 +130,11 @@ backgrounds.
 veraPDF 2b pass rate 0/150 (gate >= 0.96); extract-back total+date
 0/50 in each of ja/zh/en (gate >= 0.92/lang); pikepdf verdicts 0 pass
 / 150 fail, so 0 false passes and the op never claimed a verified
-PDF/A pass (`pdfa_claim` null, review-routed); wrong_confident 0;
+PDF/A pass (`pdfa_claim: claim_unverified` in
+`data.confidence_summary.components`, review-routed; the harness
+read the absent top-level `data.pdfa_claim` and recorded null per
+fixture -- field path fixed post-score, no rescoring);
+wrong_confident 0;
 peak RSS 451 MiB (gate <= 2.0 GiB). OCR itself was not the problem:
 sidecar KV total+date was 50/50 in every OCR class including
 ocr_en_hard.
@@ -147,6 +156,38 @@ fabricated pass), but the PDF/A-2b default cannot be promoted until
 the detector stops false-firing on clean OCRmyPDF output and a fresh
 supplementary split re-runs this gate; heldout_v3_supp cannot be
 reused for that.
+
+Post-score fix round (same branch, tune/synthetic only, no
+rescoring): the false-fire was bisected to a family of
+bare-number/glyph-table joins in `_output_has_card_digits`, each
+deterministic on clean OCRmyPDF output -- (1) values-projection
+join of page Contents Length 77 + MediaBox `[0 0 134.4 172.8]`
+(560x720@300dpi) = `770013441728`, a 12-digit Luhn-valid run;
+(2) uniform 3-digit embedded-font Widths runs; (3) CJK FontBBox
+`[-1002, -1048, 2928, 1808]` sign-stripped into a uniform 4-digit
+run; (4) a Luhn-valid canonical window inside the ~100-value CJK
+font /W array; (5) the /Encoding CMap begincidchar table joining
+into a digit candidate under raw and token scans; (6) CID glyph-ID
+content strings (control bytes) joining as latin-1 text; plus
+tofu-merchant letter-run tails (`Oo000`) in the masking grammar.
+Fixes: PAN-sized grouping only (uniform >= 4 digits, or 4-8 digit
+integer groups + Luhn), negative operands are break tokens,
+canonical windows only in short (<= 8 token) stretches, referenced
+/ToUnicode//Encoding CMap tables are not text-scanned, control-
+bearing pieces are glyph data not text, and pure-letter placeholder
+runs need an exactly-4 tail. Residuals are documented at each site
+(bare-number PAN splits into < 4-digit/negative/mixed-real groups
+or inside long numeric arrays, and digits hidden in a referenced
+CMap, can evade the derivative scan; text/born-line scans still
+apply). Verified on tune/synthetic in the offline container:
+direct OCR output keeps pikepdf advisory verdict pass + XMP pdfaid
+2B claim and is not rebuilt, extract-back total/date intact; tune
+ocr_en/ja/zh op sweep (auto, 25 each) rebuilt 0/75 with advisory
+verdict pass 75/75; a PAN
+receipt is still detected and rebuilt (tesseract graft) or
+pre-masked by the RapidOCR plugin, with no card digits shipped.
+This does not change the gate verdict above: promotion still needs
+a fresh supplementary split.
 
 ## Tesseract fallback gate: PASS
 
@@ -203,10 +244,11 @@ locked `en_kv_always_review: true` is unchanged.
 1. Adjudicate DocAligner lcnet100 advisory_crosscheck promotion
    (gate passed; letterbox fix must land with it) and the no-doc
    review-load trade-off.
-2. Fix `_output_has_card_digits` false-firing on clean OCRmyPDF
-   PDF/A output (tune reproduction above), then run a fresh
-   supplementary split for the PDF/A gate; do not rescore
-   heldout_v3_supp.
+2. `_output_has_card_digits` false-firing fixed on this branch
+   (mechanisms + residuals above; tune/synthetic verification
+   only). Run a fresh supplementary split for the PDF/A gate;
+   do not rescore heldout_v3_supp -- the harness now refuses
+   heldout_v3_supp scoring unconditionally (spent-split lock).
 3. Adjudicate EN KV: merchant subcheck invalid; fresh Latin-merchant
    EN split and/or two-line merchant fix before any
    `en_kv_always_review` change. Arithmetic passed exactly at gate,

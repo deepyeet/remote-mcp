@@ -506,8 +506,16 @@
    }
   },
   "en_kv": {
-   "verdict": "pass",
+   "verdict": "fail",
+   "verdict_detail": "invalid merchant subcheck: corrected merchant 66/100 is below the 0.85 gate and 24/50 ocr_en ground-truth merchants are CJK rendered in a Latin font (impossible by construction), so the gate is not claimed. The as-scored harness verdict/checks/metrics are preserved below labeled as_scored; they are not the verdict of record.",
+   "verdict_as_scored": "pass",
    "checks": {
+    "total_date": true,
+    "zero_wrong_confident": true,
+    "arithmetic_ok": true,
+    "merchant": false
+   },
+   "checks_as_scored": {
     "total_date": true,
     "zero_wrong_confident": true,
     "arithmetic_ok": true,
@@ -536,20 +544,32 @@
     },
     "merchant": {
      "n": 100,
+     "passed": 66,
+     "rate": 0.66,
+     "wilson95": [
+      0.5628,
+      0.7454
+     ],
+     "basis": "corrected: unicode-aware recompute from stored rows against regenerated ground truth (engines not rerun, split not rescored)"
+    },
+    "merchant_as_scored": {
+     "n": 100,
      "passed": 90,
      "rate": 0.9,
      "wilson95": [
       0.8256,
       0.9448
-     ]
+     ],
+     "basis": "as scored by the harness, whose normalization stripped non-ASCII so a missing merchant matched a CJK ground-truth merchant (both empty); preserved for provenance, not claimed"
     }
    }
   },
   "promotion": "none (E6 adjudication)"
  },
  "post_hoc_corrections": {
-  "en_kv_merchant": "harness normalization stripped CJK, inflating merchant to 90/100; unicode-aware recompute from stored rows = 66/100, of which 24 ocr_en fixtures carry CJK ground-truth merchants rendered in a Latin font (impossible). Merchant subcheck is therefore not a valid pass; see docs/u20c-supp-report.md.",
-  "ocrmypdf_pdfa_mechanism": "op card-digit derivative detector fires on clean OCRmyPDF PDF/A output (verified on tune), forcing masked rebuild that drops PDF/A metadata and truncates regraft; direct OCRmyPDF on tune image passes veraPDF 2b."
+  "en_kv_merchant": "harness normalization stripped CJK, inflating merchant to 90/100; unicode-aware recompute from stored rows = 66/100, of which 24 ocr_en fixtures carry CJK ground-truth merchants rendered in a Latin font (impossible). Merchant subcheck is therefore not a valid pass; en_kv verdict above is corrected to fail/invalid with as-scored values preserved labeled. See docs/u20c-supp-report.md.",
+  "ocrmypdf_pdfa_mechanism": "op card-digit derivative detector fires on clean OCRmyPDF PDF/A output (verified on tune), forcing masked rebuild that drops PDF/A metadata and truncates regraft; direct OCRmyPDF on tune image passes veraPDF 2b. Root cause bisected post-score on tune/synthetic only: values-projection join of page Contents Length 77 + MediaBox [0 0 134.4 172.8] (560x720@300dpi) = 770013441728, a 12-digit Luhn-valid run; plus uniform 3-digit font Widths runs and tofu-merchant letter-run tails. Detector fix on doc-u20c; fresh supplementary split required, heldout_v3_supp not rescored.",
+  "pdfa_claim_field": "harness read result data.pdfa_claim (absent) and recorded null per fixture; the op value is data.confidence_summary.components.pdfa_claim = claim_unverified. Harness field path fixed post-score; no rescoring."
  },
  "promotion": "none (E6 adjudication)",
  "spent": true,

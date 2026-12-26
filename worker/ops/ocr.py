@@ -956,8 +956,18 @@ def _number_token(value: Any) -> _Token:
     reals are "real" tokens with the decimal point removed
     (42.42 -> "4242", 190.24 -> "19024"). The distinction keeps
     content-stream geometry reals (Td/Tz/Tf operands) out of the
-    canonical bare-integer PAN subrun scan."""
-    text = str(value).strip().lstrip("+-")
+    canonical bare-integer PAN subrun scan. A negative value is a
+    break token, never a PAN group: PAN groups are non-negative,
+    while font metrics are not -- U2.0c tune, the embedded CJK
+    font's FontBBox [-1002, -1048, 2928, 1808] joined sign-stripped
+    into a uniform 4-digit run and false-fired on every clean
+    RapidOCR PDF/A output. Residual: a PAN group disguised as a
+    negative bare number evades the bare-number scans (text scans
+    still apply)."""
+    text = str(value).strip()
+    if text.startswith("-"):
+        return ("break", "")
+    text = text.lstrip("+")
     if "." in text:
         int_part, _, frac_part = text.partition(".")
         if frac_part.strip("0"):
@@ -974,11 +984,31 @@ def _token_digits(token: _Token) -> str:
     return "".join(ch for ch in text if ch.isdecimal())
 
 
+def _piece_is_text(text: str) -> bool:
+    """A string/name piece is text, not glyph codes.
+
+    CID-font content strings are 2-byte glyph IDs full of control
+    bytes; joined as latin-1 they form digit candidates
+    (U2.0c tune ja: "*\\x11+,-./0123" from glyph IDs false-fired
+    on clean PDF/A output). A piece carrying Cc controls other
+    than tab/newline is glyph/binary data, not a text piece.
+    Residual: a PAN whose separator is a control byte inside a
+    content-stream string evades the joined scan (born-digital
+    line extraction and direct string-object checks still apply).
+    """
+    return not any(
+        unicodedata.category(ch) == "Cc" and ch not in "\t\n\r"
+        for ch in text
+    )
+
+
 def _token_is_digit_bearing(token: _Token) -> bool:
     kind, text = token
     if kind in ("number", "real"):
         return True
     if kind == "break":
+        return False
+    if not _piece_is_text(text):
         return False
     # Letters other than mask placeholders x/o break a run;
     # digit/separator/placeholder-only tokens continue it.
@@ -995,7 +1025,14 @@ def _canonical_number_subrun(tokens: list[_Token]) -> bool:
     12-19 digits and Luhn-valid (ISO/IEC 7812). Geometry/font
     metric arrays (MediaBox, FontBBox, Widths, coordinates) are
     ubiquitous digit sequences; Luhn + canonical grouping is what
-    distinguishes a split PAN from them without a key allowlist."""
+    distinguishes a split PAN from them without a key allowlist.
+    Only short stretches (<= 8 number tokens) are scanned: a long
+    stretch is a metric/coordinate array (U2.0c tune: the CJK
+    font /W array's ~100 CID/width values contain a Luhn-valid
+    4-digit-group window by chance, false-firing on every clean
+    ja/zh PDF/A output), and a PAN-sized window inside it is not
+    evidence. Residual: a PAN split among more than 8 bare
+    numbers, or inside a long numeric array, evades this scan."""
     numbers = [t for t in tokens if t[0] == "number"]
     # Only contiguous in the original token sequence: rebuild
     # maximal number-only stretches first.
@@ -1011,6 +1048,8 @@ def _canonical_number_subrun(tokens: list[_Token]) -> bool:
         stretches.append(current)
     del numbers
     for stretch in stretches:
+        if len(stretch) > 8:
+            continue
         for lo in range(len(stretch)):
             digits = ""
             for hi in range(lo, min(len(stretch), lo + 5)):
@@ -1041,13 +1080,38 @@ def _run_has_card(tokens: list[_Token]) -> bool:
             return True
     if all(t[0] in ("number", "real") for t in tokens):
         digits = "".join(t[1] for t in tokens)
-        if 12 <= len(digits) <= 19 and (
-            _luhn_ok(digits)
-            or (
-                len({len(t[1]) for t in tokens}) == 1
-                and len(tokens[0][1]) >= 2
-            )
-        ):
+        # Bare-number PAN evidence must be grouped like a PAN, not
+        # merely Luhn-coincidental geometry. U2.0c false-fire:
+        # clean OCRmyPDF PDF/A output joined (values projection)
+        # the page Contents stream Length 77, MediaBox origin 0 0 and the
+        # 560x720@300dpi page size reals 134.4/172.8 into the run
+        # [77, 0, 0, 1344, 1728] = "770013441728", 12 digits and
+        # Luhn-valid by construction for every fixture, forcing
+        # the masked rebuild (and PDF/A failure) on clean output.
+        # So: PAN-sized grouping only, mirroring the canonical
+        # subrun rule. Uniform groups of >= 4 digits (4242x4,
+        # 42.42x4, a single 12-19 digit number) always count;
+        # mixed-length groups count only when every token is an
+        # integer of 4-8 digits and the join is Luhn-valid. A
+        # mixed run containing reals (decimal geometry), 0/1-digit
+        # origin tokens, or 2-3 digit tokens is not PAN evidence:
+        # embedded-font Widths/W arrays are runs of uniform
+        # 3-digit glyph widths (519 586 741 566 = 12 digits,
+        # sometimes Luhn-valid), indistinguishable from a PAN
+        # split into 3-digit bare numbers. Residual: a PAN split
+        # into bare-number groups of < 4 digits, or mixed-length
+        # groups including a real, can evade this branch
+        # (text/canonical scans still apply).
+        uniform = (
+            len({len(t[1]) for t in tokens}) == 1
+            and len(tokens[0][1]) >= 4
+        )
+        integer_luhn = (
+            all(t[0] == "number" and 4 <= len(t[1]) <= 8
+                for t in tokens)
+            and _luhn_ok(digits)
+        )
+        if 12 <= len(digits) <= 19 and (uniform or integer_luhn):
             return True
     return _canonical_number_subrun(tokens)
 
@@ -1062,6 +1126,7 @@ def _joined_tokens_has_card(tokens: list[_Token]) -> bool:
         t[1]
         for t in tokens
         if t[0] in ("string", "name", "comment", "key")
+        and _piece_is_text(t[1])
     ]
     if text_pieces and _text_has_card(" ".join(text_pieces)):
         return True
@@ -1248,9 +1313,15 @@ def _stream_text_has_card(
     groups that are not text, and the token scan's pure-number
     rules (PAN length + Luhn/uniform grouping) distinguish a
     split PAN from coordinates. A stream actually referenced by a
-    /ToUnicode key is structured hex glyph codes, not text: it is
-    token-scanned only, never raw-scanned (its bfchar entries
-    would otherwise join into a digit candidate). Round 4: the
+    /ToUnicode or /Encoding key and carrying the begincmap marker
+    is a structured glyph-mapping table, not a text container:
+    it is not scanned at all (its bfchar/cidchar entries join
+    into a digit candidate under both the raw and token scans;
+    U2.0c tune: the CJK font's /Encoding CMap begincidchar table
+    false-fired on every clean ja/zh PDF/A output). Documented
+    residual, same class as binary font programs: card digits
+    hidden inside a referenced CMap table evade this scan (its
+    dictionary is still walked). Round 4: the
     begincmap marker alone earns no exemption -- an embedded file
     or metadata stream that merely contains the word begincmap is
     raw-scanned like any other text. A binary stream (font program,
@@ -1258,11 +1329,12 @@ def _stream_text_has_card(
     container: glyph/profile bytes join into digit candidates
     under the text grammar, so binary streams are not scanned
     (documented residual; their dictionaries are still walked)."""
+    if tounicode and b"begincmap" in raw[:8192]:
+        return False
     if raw_allowed:
         if not _is_text_like(raw):
             return False
-        cmap_exempt = tounicode and b"begincmap" in raw[:8192]
-        if not cmap_exempt and _bytes_has_card(raw):
+        if _bytes_has_card(raw):
             return True
     return _joined_tokens_has_card(_content_tokens(raw))
 
@@ -1314,13 +1386,20 @@ def _output_has_card_digits(data: bytes) -> bool:
     actions, direct AcroForm /DV, structure /Alt//ActualText and
     /PieceInfo. Content/Form streams are token-scanned including
     % comments and numeric operands. Documented residuals:
-    image XObject / SMask / inline-image raster bytes and binary
+    image XObject / SMask / inline-image raster bytes, binary
     program/profile streams (font, ICC, CIDToGIDMap, embedded
-    binary files) are not text-scanned (their dictionaries are);
-    a PAN
-    split into bare numbers is distinguished from geometry/font
-    metrics by PAN length + Luhn/uniform grouping, so a non-Luhn
-    non-uniform bare-number split among other numbers can evade;
+    binary files) and referenced /ToUnicode//Encoding CMap tables
+    are not text-scanned (their dictionaries are);
+    a PAN split into bare numbers is distinguished from
+    geometry/font metrics by PAN-sized grouping (uniform >= 4
+    digits, or 4-8 digit integer groups, Luhn) over short
+    stretches only, so a bare-number split into < 4-digit groups,
+    a negative group, a mixed real group, or a window inside a
+    long numeric array can evade (U2.0c: the looser rules
+    false-fired on clean OCRmyPDF PDF/A output -- Contents
+    Length + fractional MediaBox, glyph Widths, negative
+    FontBBox, CJK /W array -- and forced the rebuild on every
+    receipt);
     object/xref streams are exempt from stream inspection (their
     contents are the very objects being walked). Stream decoding
     is size-capped during decompression (_read_stream_capped):
@@ -1349,9 +1428,10 @@ def _output_has_card_digits(data: bytes) -> bool:
                 elif contents is not None:
                     content_objgens.add(contents.objgen)
 
-            # Streams actually referenced by a /ToUnicode key
-            # (round 4): only these earn the CMap raw-scan
-            # exemption; a begincmap marker anywhere else does not.
+            # Streams actually referenced by a /ToUnicode or
+            # /Encoding key (round 4, extended U2.0c): only these
+            # earn the CMap raw-scan exemption; a begincmap marker
+            # anywhere else does not.
             tounicode_objgens: set[tuple[int, int]] = set()
             seen_refs: set[tuple[int, int]] = set()
             ref_stack: list[Any] = [pdf.trailer, *pdf.objects]
@@ -1366,7 +1446,7 @@ def _output_has_card_digits(data: bytes) -> bool:
                     ref_obj, (pikepdf.Dictionary, pikepdf.Stream)
                 ):
                     for ref_key, ref_value in ref_obj.items():
-                        if str(ref_key) == "/ToUnicode":
+                        if str(ref_key) in ("/ToUnicode", "/Encoding"):
                             target_gen = getattr(
                                 ref_value, "objgen", (0, 0)
                             )
