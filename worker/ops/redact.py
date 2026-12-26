@@ -683,7 +683,13 @@ def _detector_spans_in_text(
 
 
 def _document_graph(doc: Any) -> dict[str, Any]:
-    """Whole-graph texts/streams for always-on target search."""
+    """Whole-graph texts/streams for always-on target search.
+
+    Every indirect object is a start node, orphans included: a
+    target occurring only in an unreferenced object still counts
+    as matched (the fresh rebuild strips it) and becomes a
+    needle the residue proof covers.
+    """
     empty = {
         "texts": [], "detector_texts": [], "raw_stream_objs": [],
         "truncated": False, "text_truncated": False,
@@ -691,12 +697,10 @@ def _document_graph(doc: Any) -> dict[str, Any]:
     pdf = doc._pdf
     if pdf is None:
         return empty
-    starts: list[Any] = [pdf.Root]
-    try:
-        starts.append(pdf.docinfo)
-    except Exception:
-        pass
-    return _verify_engine().extract_graph_texts(starts)
+    engine = _verify_engine()
+    return engine.extract_graph_texts(
+        engine.graph_start_nodes(pdf)
+    )
 
 
 def _match_graph(
@@ -1041,11 +1045,17 @@ class _CopiedPageWalk:
         self.overflow = False
         self._seen_texts: set[str] = set()
         self._seen_detector: set[str] = set()
-        self._seen_stream_ids: set[int] = set()
+        self._seen_stream_ogs: set[tuple[int, int]] = set()
         self._total_chars = 0
         self._steps = 0
+        # Sequence cache keyed by object AND context (context
+        # key, parent kind, inherited-resources identity): the
+        # same shared dict/stream reached in a second context
+        # must be re-walked under that context's allowlist and
+        # scope, not served the first context's sequence (which
+        # also skipped its strip/carrier checks in mutate mode).
         self._sequence_cache: dict[
-            tuple[int, int], list[tuple[str, bool]]
+            tuple[Any, ...], list[tuple[str, bool]]
         ] = {}
         self._visiting: set[tuple[int, int]] = set()
         # Deferred resource pruning, keyed by category-dict
@@ -1083,8 +1093,14 @@ class _CopiedPageWalk:
         if detector and text not in self._seen_detector:
             self._seen_detector.add(text)
             self.detector_texts.append(text)
-        if _depth < 2 and len(text) <= (1 << 20):
-            for variant in self.engine._decoded_runs_from_text(text):
+        if _depth < 2:
+            variants, variants_truncated = (
+                self.engine._decoded_runs_status(text)
+            )
+            if variants_truncated:
+                self.overflow = True
+                self.carrier = True
+            for variant in variants:
                 self._add_text(variant, detector, _depth + 1)
 
     def _add_siblings(
@@ -1107,11 +1123,15 @@ class _CopiedPageWalk:
             ]):
                 self._add_text(joined, True)
 
-    @staticmethod
     def _cap_sequence(
-        seq: list[tuple[str, bool]],
+        self, seq: list[tuple[str, bool]],
     ) -> list[tuple[str, bool]]:
         if len(seq) > 8192:
+            # The cap fails closed: dropping the middle silently
+            # would let a token split across the dropped region
+            # copy unjoined. Overflow burns the page whole.
+            self.overflow = True
+            self.carrier = True
             return seq[:4096] + seq[-4096:]
         return seq
 
@@ -1120,8 +1140,13 @@ class _CopiedPageWalk:
         # stream's binary bytes whole, one at a time, and an
         # unscannable stream truncates (burns) instead of being
         # head-truncated here.
-        if id(stream) not in self._seen_stream_ids:
-            self._seen_stream_ids.add(id(stream))
+        try:
+            og = stream.objgen
+        except Exception:
+            og = (0, 0)
+        if og == (0, 0) or og not in self._seen_stream_ogs:
+            if og != (0, 0):
+                self._seen_stream_ogs.add(og)
             self.raw_stream_objs.append(stream)
 
     def _step(self) -> bool:
@@ -1184,15 +1209,19 @@ class _CopiedPageWalk:
             )
             if info["carrier"]:
                 self.carrier = True
-            if info["parse_failed"]:
+            if info["parse_failed"] or info.get("truncated"):
                 parse_failed = True
                 self.overflow = True
         # Token split across sibling content streams of one scope.
         if len(sequences) >= 2:
             flat = [text for seq in sequences for text in seq]
             if len(flat) >= 2:
-                self._add_text("".join(flat))
-                self._add_text(" ".join(flat))
+                if sum(len(text) for text in flat) > (1 << 20):
+                    self.overflow = True
+                    self.carrier = True
+                else:
+                    self._add_text("".join(flat))
+                    self._add_text(" ".join(flat))
         return names, parse_failed, sequence
 
     def visit_scope(
@@ -1204,6 +1233,14 @@ class _CopiedPageWalk:
     ) -> list[tuple[str, bool]]:
         if not self._step():
             return []
+        import pikepdf
+
+        for candidate in (resources, inherited_resources):
+            if isinstance(candidate, pikepdf.Stream):
+                # Resources must be a dictionary; a stream in
+                # that slot carries bytes under allowlisted keys.
+                self.carrier = True
+                self.overflow = True
         effective = (
             resources if resources is not None
             else inherited_resources
@@ -1254,7 +1291,12 @@ class _CopiedPageWalk:
         resources_to_visit = (
             resources if resources is not None else inherited_resources
         )
-        if resources_to_visit is not None and _is_dict_like(
+        if resources_to_visit is not None and not _is_dict_like(
+            resources_to_visit
+        ):
+            self.carrier = True
+            self.overflow = True
+        elif resources_to_visit is not None and _is_dict_like(
             resources_to_visit
         ):
             sequence.extend(self._visit_resources(
@@ -1286,6 +1328,13 @@ class _CopiedPageWalk:
             self._add_text(key)
             if key[1:] in _RESOURCE_CATEGORIES:
                 pairs.append((key_text, None, True))
+                continue
+            if not self.engine.value_ok(
+                "resources", key, resources[key]
+            ):
+                # e.g. /ProcSet [/SECRET]: wrong-typed value in
+                # an allowlisted Resources slot.
+                self.carrier = True
                 continue
             pairs.append((
                 key_text,
@@ -1369,6 +1418,18 @@ class _CopiedPageWalk:
                         if entry_name.startswith("/")
                         else entry_name
                     )
+                    if not self.engine._NAME_VALUE_RE.match(
+                        name_text
+                    ) or not self.engine.entry_value_ok(
+                        "resource_category",
+                        "/" + category,
+                        entry,
+                    ):
+                        # Surviving entry with a non-structural
+                        # name or a wrong-typed value (a string
+                        # font, a dict XObject): carrier.
+                        self.carrier = True
+                        continue
                     sequence.append((name_text, True))
                     sequence.extend(self.visit_node(
                         entry, "/" + category, inherited,
@@ -1393,9 +1454,13 @@ class _CopiedPageWalk:
 
     def visit_node(
         self, obj: Any, context_key: str, inherited: Any,
-        parent_kind: str = "",
+        parent_kind: str = "", depth: int = 0,
     ) -> list[tuple[str, bool]]:
         if not self._step():
+            return []
+        if depth > 100:
+            self.carrier = True
+            self.overflow = True
             return []
         import pikepdf
 
@@ -1403,9 +1468,30 @@ class _CopiedPageWalk:
             og = obj.objgen
         except Exception:
             og = (0, 0)
+        # Inherited-resources identity is part of the context: a
+        # shared form/Type3 scope under different inherited
+        # resources keeps different entries alive. A direct
+        # inherited dict has no stable identity (wrapper id can
+        # be reused), so caching is bypassed for it.
+        cacheable = True
+        if inherited is None:
+            inherited_key: Any = None
+        else:
+            try:
+                inherited_og = inherited.objgen
+            except Exception:
+                inherited_og = (0, 0)
+            if inherited_og != (0, 0):
+                inherited_key = inherited_og
+            else:
+                inherited_key = None
+                cacheable = False
+        cache_key = (
+            og, context_key, parent_kind, inherited_key,
+        )
         if og != (0, 0):
-            if og in self._sequence_cache:
-                return self._sequence_cache[og]
+            if cacheable and cache_key in self._sequence_cache:
+                return self._sequence_cache[cache_key]
             if og in self._visiting:
                 # Cycle through surviving keys (back-references
                 # are stripped, so this is a custom loop): not
@@ -1459,6 +1545,7 @@ class _CopiedPageWalk:
                     child_sequences.append(self.visit_node(
                         value, child_context, inherited,
                         parent_kind=child_parent,
+                        depth=depth + 1,
                     ))
                 numeric = self._numeric_codes(obj)
                 if numeric is not None and not any(child_sequences):
@@ -1483,8 +1570,8 @@ class _CopiedPageWalk:
             if og != (0, 0):
                 self._visiting.discard(og)
         sequence = self._cap_sequence(sequence)
-        if og != (0, 0):
-            self._sequence_cache[og] = sequence
+        if og != (0, 0) and cacheable:
+            self._sequence_cache[cache_key] = sequence
         return sequence
 
     @staticmethod
@@ -1547,10 +1634,20 @@ class _CopiedPageWalk:
                 if self.mutate and key in obj:
                     del obj[key]
                 continue
+            if allowed is None and not (
+                self.engine._NAME_VALUE_RE.match(
+                    key[1:] if key.startswith("/") else key
+                )
+            ):
+                # Arbitrary-name-table entry with a
+                # non-structural name.
+                self.carrier = True
+                continue
             if not self.engine.value_ok(kind, key, obj[key]):
-                # Invalid enum/structural value or external
-                # stream file in a surviving slot: promote the
-                # page to raster rather than copying it.
+                # Invalid enum/structural value, wrong-typed
+                # value, or external stream file in a surviving
+                # slot: promote the page to raster rather than
+                # copying it.
                 self.carrier = True
                 continue
             key_text = key[1:] if key.startswith("/") else key
@@ -1620,13 +1717,26 @@ class _CopiedPageWalk:
                 obj, inherited, {"/CharProcs", "/Resources"}, kind
             )
             charprocs = obj.get("/CharProcs")
-            if _is_dict_like(charprocs):
+            import pikepdf
+
+            if not _is_dict_like(charprocs) or isinstance(
+                charprocs, pikepdf.Stream
+            ):
+                self.carrier = True
+            elif _is_dict_like(charprocs):
                 for entry_name in list(charprocs.keys()):
                     name_text = (
                         entry_name[1:]
                         if entry_name.startswith("/")
                         else entry_name
                     )
+                    if not self.engine._NAME_VALUE_RE.match(
+                        name_text
+                    ) or not self.engine.entry_value_ok(
+                        "charprocs", "/CharProcs",
+                        charprocs[entry_name],
+                    ):
+                        self.carrier = True
                     self._add_text(name_text)
                     sequence.append((name_text, True))
             streams, resources = self._entry_content(obj)

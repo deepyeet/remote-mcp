@@ -2194,3 +2194,599 @@ def test_structural_unknown_stream_and_enum_promote(tmp_path):
     _assert_absent_everywhere(
         produced_bytes(ctx, result), ["ENUMTOKEN9"], tmp_path
     )
+
+
+# --- U3.3 findings 1-7 (doc-u33 e36a862 re-review) -------------------
+
+
+def test_finding1_allowlisted_value_types(tmp_path):
+    import pikepdf
+    from pikepdf import Array, Dictionary, Name, String
+
+    # Unit: a string/array/dict in a numeric/name/enum slot is
+    # invalid, however allowlisted its key is.
+    for kind, key, value in (
+        ("page", "/Rotate", String("SECRETROTATE")),
+        ("page", "/MediaBox", Array([String("SECRETBOX")])),
+        ("page", "/UserUnit", Dictionary(X=String("SECRETUU"))),
+        ("font", "/BaseFont", String("SECRETBF")),
+        ("font", "/Encoding", String("SECRETENC")),
+        ("font", "/Widths", Array([String("SECRETW")])),
+        ("font", "/FirstChar", String("SECRETFC")),
+        ("image", "/Width", String("SECRETWID")),
+        ("image", "/ColorSpace", String("SECRETCS")),
+        ("image", "/Decode", Array([String("SECRETDEC")])),
+        ("extgstate", "/CA", String("SECRETCA")),
+        ("extgstate", "/Font", Array([String("SECRETF"), 12])),
+        ("resources", "/ProcSet", Array([Name("/SECRETPS")])),
+        ("group", "/CS", String("SECRETGCS")),
+        ("decodeparms", "/Predictor", String("SECRETPRED")),
+        ("function", "/Domain", Array([String("SECRETDOM")])),
+        ("cid_system_info", "/Supplement", String("SECRETSUP")),
+        ("property_list", "/MCID", String("SECRETM")),
+        ("font_descriptor", "/Flags", String("SECRETFLAG")),
+        ("encoding", "/Differences", Array([String("SECRETDIFF")])),
+        ("page", "/Contents", String("SECRETCONTENTS")),
+        ("font", "/FontDescriptor", String("SECRETfd")),
+    ):
+        assert not verify_engine.value_ok(kind, key, value), (
+            kind, key,
+        )
+    # Legitimate typed values still pass, including a resource
+    # colorspace name and positional colorspace arrays.
+    for kind, key, value in (
+        ("page", "/Rotate", 90),
+        ("page", "/MediaBox", Array([0, 0, 612, 792])),
+        ("font", "/BaseFont", Name("/Helvetica-Bold")),
+        ("font", "/Widths", Array([500, 600])),
+        ("image", "/ColorSpace", Name("/CS1")),
+        ("image", "/ColorSpace", Array([
+            Name("/Indexed"), Name("/DeviceRGB"), 255,
+            String(b"\x00\x00\x00"),
+        ])),
+        ("resources", "/ProcSet", Array([
+            Name("/PDF"), Name("/Text"),
+        ])),
+        ("extgstate", "/BM", Array([
+            Name("/Normal"), Name("/Multiply"),
+        ])),
+    ):
+        assert verify_engine.value_ok(kind, key, value), (kind, key)
+    # Every allowlisted key has a type spec or enum/bool table.
+    for kind, keys in verify_engine._KIND_KEYS.items():
+        for key in keys:
+            assert (
+                key in verify_engine._STREAM_KEYS
+                or (kind, key) in verify_engine._ENUM_NAME_VALUES
+                or (kind, key) in verify_engine._ENUM_INT_VALUES
+                or (kind, key) in verify_engine._BOOL_KEYS
+                or (kind, key) in verify_engine._VALUE_TYPES
+                or key in ("/Registry", "/Ordering",
+                           "/UseBlackPtComp")
+            ), (kind, key)
+
+    # Builder: wrong-typed carriers on the copied page promote
+    # it to raster; the unrelated hidden text does not copy.
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one VALUETOKEN1"])
+    page2 = _text_page(pdf, ["Page two public"])
+    page2.Rotate = String("UNRELATEDTYPE1")
+    page2.Resources.ProcSet = Array([Name("/UNRELATEDTYPE2")])
+    font = page2.Resources.Font.F1
+    font.BaseFont = String("UNRELATEDTYPE3")
+    font.Widths = Array([String("UNRELATEDTYPE4")])
+    page2.Resources.Font.F2 = String("UNRELATEDTYPE5")
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    assert sum(
+        verify_engine.object_inventory(buf.getvalue()).values()
+    ) > 0
+    ctx, _ = make_ctx(tmp_path, buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "VALUETOKEN1"}],
+        "re_ocr": False, "dpi": 150,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1, 2]
+    _assert_absent_everywhere(
+        produced_bytes(ctx, result),
+        ["VALUETOKEN1"] + [
+            f"UNRELATEDTYPE{i}" for i in range(1, 6)
+        ],
+        tmp_path,
+    )
+
+
+def test_finding2_inline_dict_allowlist(tmp_path):
+    import pikepdf
+
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one public"])
+    cases = {
+        "custom_dict": (
+            b"/Span << /Custom (HIDDENINLINE1) >> BDC "
+            b"BT /F1 14 Tf (hi) Tj ET EMC", True,
+        ),
+        "mcid_string": (
+            b"/Span << /MCID (HIDDENINLINE2) >> BDC "
+            b"BT /F1 14 Tf (hi) Tj ET EMC", True,
+        ),
+        "custom_tag": (
+            b"/CustomTag << /MCID 0 >> BDC "
+            b"BT /F1 14 Tf (hi) Tj ET EMC", True,
+        ),
+        "unknown_operator": (
+            b"BT /F1 14 Tf (hi) Tj ET HIDDENOP", True,
+        ),
+        "inline_image_custom": (
+            b"q 10 0 0 10 0 0 cm BI /W 1 /H 1 /CS /RGB "
+            b"/BPC 8 /Custom (HIDDENINLINE3) ID \xff\x00\x00 "
+            b"EI Q", True,
+        ),
+        "inline_image_bad_type": (
+            b"BI /W (HIDDENINLINE4) /H 1 /CS /RGB /BPC 8 "
+            b"ID \xff\x00\x00 EI", True,
+        ),
+        "legit_mcid": (
+            b"/Span << /MCID 0 >> BDC "
+            b"BT /F1 14 Tf (hi) Tj ET EMC", False,
+        ),
+        "legit_artifact": (
+            b"/Artifact << /Type /Pagination "
+            b"/Subtype /Header /Attached [/Top /Bottom] >> BDC "
+            b"BT /F1 14 Tf (hi) Tj ET EMC", False,
+        ),
+        "legit_inline_image": (
+            b"q 10 0 0 10 0 0 cm BI /W 1 /H 1 /CS /RGB "
+            b"/BPC 8 ID \xff\x00\x00 EI Q", False,
+        ),
+    }
+    for name, (content, carrier) in cases.items():
+        info = verify_engine.content_stream_info(
+            pdf.make_stream(content)
+        )
+        assert info["carrier"] is carrier, name
+
+    # Builder: inline custom dict on the copied page burns it.
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one INLINETOKEN1"])
+    page2 = _text_page(pdf, ["Page two public"])
+    page2.Contents = pdf.make_stream(
+        b"/Span << /Custom (UNRELATEDINLINE) /Lang (en) >> BDC "
+        b"BT /F1 14 Tf 72 720 Td (Page two public) Tj ET EMC"
+    )
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    ctx, _ = make_ctx(tmp_path / "carrier", buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "INLINETOKEN1"}],
+        "re_ocr": False, "dpi": 150,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1, 2]
+    _assert_absent_everywhere(
+        produced_bytes(ctx, result),
+        ["INLINETOKEN1", "UNRELATEDINLINE"],
+        tmp_path,
+    )
+    # Legitimate marked content copies with its text layer.
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one INLINETOKEN1"])
+    page2 = _text_page(pdf, ["Page two public"])
+    page2.Contents = pdf.make_stream(
+        b"/Artifact << /Type /Pagination /Subtype /Header >> "
+        b"BDC BT /F1 14 Tf 72 720 Td (Page two public) Tj ET EMC"
+    )
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    ctx, _ = make_ctx(tmp_path / "legit", buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "INLINETOKEN1"}],
+        "re_ocr": False, "dpi": 150,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1]
+    assert "Page two public" in verify_engine.extract_text_pdfium(
+        produced_bytes(ctx, result)
+    )[1]
+
+
+def test_finding3_context_caches(tmp_path):
+    import pikepdf
+    from pikepdf import Dictionary, Name
+
+    # Shared stream first as image XObject, then as page
+    # Contents: the content context must be examined (inline
+    # custom dict carrier), not served from the image context.
+    pdf = pikepdf.new()
+    page = _text_page(pdf, ["public"])
+    stream = pdf.make_stream(
+        b"/Span << /Custom (HIDDENCTX1) >> BDC "
+        b"BT /F1 14 Tf (hi) Tj ET EMC"
+    )
+    stream.Type = Name("/XObject")
+    stream.Subtype = Name("/Image")
+    stream.Width = 1
+    stream.Height = 1
+    stream.ColorSpace = Name("/DeviceRGB")
+    stream.BitsPerComponent = 8
+    page.Resources.XObject = Dictionary(Im1=stream)
+    page.Contents = stream
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    inventory = verify_engine.object_inventory(buf.getvalue())
+    assert sum(inventory.values()) > 0, inventory
+
+    # Builder walk cache: same shared dict first as a page
+    # Group (valid), then as an ExtGState SMask (invalid /S).
+    pdf = pikepdf.new()
+    _text_page(pdf, ["public"])
+    shared = pdf.make_indirect(Dictionary(
+        S=Name("/Transparency"), CS=Name("/DeviceRGB"),
+    ))
+    walk = redact._CopiedPageWalk(False)
+    walk.visit_node(shared, "/Group", None, parent_kind="page")
+    assert not walk.carrier
+    walk.visit_node(
+        shared, "/SMask", None, parent_kind="extgstate",
+    )
+    assert walk.carrier
+
+    # Builder end to end: shared Group/SMask dict burns page 2.
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one CTXTOKEN1"])
+    page2 = _text_page(pdf, ["Page two public"])
+    shared = pdf.make_indirect(Dictionary(
+        S=Name("/Transparency"), CS=Name("/DeviceRGB"),
+    ))
+    page2.Group = shared
+    page2.Resources.ExtGState = Dictionary(GS1=Dictionary(
+        Type=Name("/ExtGState"), CA=0.5, SMask=shared,
+    ))
+    page2.Contents = pdf.make_stream(
+        b"/GS1 gs BT /F1 14 Tf 72 720 Td "
+        b"(Page two public) Tj ET"
+    )
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    ctx, _ = make_ctx(tmp_path, buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "CTXTOKEN1"}],
+        "re_ocr": False, "dpi": 150,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1, 2]
+
+
+def test_finding4_encoded_gaps(tmp_path):
+    import base64
+    import codecs
+
+    secret = "SECRETTOKEN9x7"
+    raw = secret.encode()
+
+    def b58encode(data: bytes) -> str:
+        alphabet = verify_engine._BASE58_ALPHABET
+        number = int.from_bytes(data, "big")
+        out = ""
+        while number:
+            number, remainder = divmod(number, 58)
+            out = alphabet[remainder] + out
+        return out
+
+    encoded_b64 = base64.b64encode(raw).decode()
+    cases = {
+        "b64_spaced": " ".join(
+            encoded_b64[i:i + 4]
+            for i in range(0, len(encoded_b64), 4)
+        ),
+        "b64_short_lines": "\n".join(
+            encoded_b64[i:i + 4]
+            for i in range(0, len(encoded_b64), 4)
+        ),
+        "b32_lower": base64.b32encode(raw).decode().lower(),
+        "b32_spaced": " ".join(
+            base64.b32encode(raw).decode()[i:i + 8]
+            for i in range(
+                0, len(base64.b32encode(raw)), 8
+            )
+        ),
+        "ascii85": base64.a85encode(raw).decode(),
+        "base85": base64.b85encode(raw).decode(),
+        "base58": b58encode(raw),
+        "html_single": "SECRETTOKEN9&#120;7",
+        "unicode_brace": "".join(
+            "\\u{%x}" % byte for byte in raw
+        ),
+        "octal_list": " ".join("%o" % byte for byte in raw),
+        "decimal_semicolon": ";".join(
+            str(byte) for byte in raw
+        ),
+        "decimal_dash": "-".join(str(byte) for byte in raw),
+        "hex_comma": ",".join("%02x" % byte for byte in raw),
+        "qp_soft": "SECRETTOK=\nEN9x7",
+        "rot13": codecs.encode(secret, "rot_13"),
+        "reversed": secret[::-1],
+        "name_escape": "SECRETTO#4bEN9x7",
+        "utf7": "+" + base64.b64encode(
+            secret.encode("utf-16-be")
+        ).decode().rstrip("=") + "-",
+        "binary_codes": " ".join(
+            format(byte, "08b") for byte in raw
+        ),
+        "hex_odd_bare": raw.hex() + "0",
+        "punycode": "xn--" + (
+            secret + "-\u00e9"
+        ).encode("punycode").decode(),
+    }
+    for name, payload in cases.items():
+        variants, truncated = (
+            verify_engine._decoded_runs_status(
+                "x " + payload + " y"
+            )
+        )
+        assert not truncated, name
+        assert any(secret in variant for variant in variants), (
+            name, variants,
+        )
+
+    # A single printable run over the large-text threshold
+    # decodes without recursing into the large-text branch.
+    big_secret = secret + "A"
+    big_run = base64.b64encode(
+        big_secret.encode()
+    ).decode() * 40000
+    variants, truncated = verify_engine._decoded_runs_status(
+        "\x01" * 1000 + big_run
+    )
+    assert any(big_secret in variant for variant in variants)
+
+    # Decoy encoded runs exhausting the variant cap are
+    # truncation (fail closed), not a silent partial scan.
+    decoys = "\x00".join(
+        base64.b64encode(
+            f"DECOY{i}XXXX".encode()
+        ).decode()
+        for i in range(400)
+    )
+    variants, truncated = verify_engine._decoded_runs_status(
+        decoys + "\x01" * 300000
+    )
+    assert truncated
+
+    # Carrier end to end for a representative subset.
+    for name in ("b64_spaced", "ascii85", "rot13"):
+        data = _lookup_carrier_pdf(
+            [f"Page one {secret}"], cases[name],
+        )
+        ctx, _ = make_ctx(tmp_path / name, data, {
+            "mode": "preview",
+            "targets": [{"kind": "text", "query": secret}],
+            "re_ocr": False, "dpi": 150,
+        })
+        result = redact.run(ctx)
+        assert result["data"]["verification_report"][
+            "affected_pages"
+        ] == [1, 2], name
+        _assert_absent_everywhere(
+            produced_bytes(ctx, result),
+            [secret, cases[name]],
+            tmp_path,
+        )
+
+
+def test_finding5_compact_dob(tmp_path):
+    for text in (
+        "1990-01-15", "1990 - 01 - 15", "1990 01 15",
+        "19900115", "01/15/1990", "01 / 15 / 1990",
+        "01151990", "15011990", "15 Jan 1990",
+        "15-01-1990", "1990 . 01 . 15",
+    ):
+        assert verify_engine.extra_pii_spans(
+            text, ["dob"]
+        ), text
+    # The compact form detector_compact produces from a
+    # separated date is itself a DOB.
+    assert verify_engine.extra_pii_spans(
+        verify_engine.detector_compact("2026 - 01 - 15"),
+        ["dob"],
+    )
+
+    # Spaced and compact DOB in an allowlisted carrier burn
+    # the copied page under a dob target.
+    for name, payload in (
+        ("spaced", "dob 1990 01 15"),
+        ("compact", "dob 19900115"),
+        ("separated", "dob 1990 - 01 - 15"),
+    ):
+        data = _lookup_carrier_pdf(["Page one public"], payload)
+        ctx, _ = make_ctx(tmp_path / name, data, {
+            "mode": "preview",
+            "targets": [{
+                "kind": "pii", "categories": ["dob"],
+            }],
+            "re_ocr": False, "dpi": 150,
+        })
+        result = redact.run(ctx)
+        assert result["data"]["verification_report"][
+            "affected_pages"
+        ] == [2], name
+
+    # Spaced DOB in visible page text locates and burns.
+    data = born_pdf(["Born 1990 - 01 - 15 here"])
+    ctx, _ = make_ctx(tmp_path / "page", data, {
+        "mode": "preview",
+        "targets": [{"kind": "pii", "categories": ["dob"]}],
+        "re_ocr": False, "dpi": 150,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1]
+
+
+def test_finding6_join_caps_fail_closed(tmp_path):
+    import pikepdf
+    from pikepdf import Array, Dictionary, Name
+
+    # Token halves in the middle of two >8192-element glyph
+    # sequences: the sequence cap must fail closed (burn /
+    # truncation residue), not drop the middle silently.
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one SECRETTOKEN9x7"])
+    page2 = _text_page(pdf, ["Page two public"])
+
+    def differences(half: str):
+        return Dictionary(
+            Type=Name("/Encoding"),
+            Differences=Array(
+                [0]
+                + [Name("/g")] * 5000
+                + [Name("/" + half)]
+                + [Name("/g")] * 5000
+            ),
+        )
+
+    font1 = _font(pdf)
+    font1.Encoding = differences("SECRETTO")
+    font2 = _font(pdf)
+    font2.Encoding = differences("KEN9x7")
+    page2.Resources.Font = Dictionary(F1=font1, F2=font2)
+    page2.Contents = pdf.make_stream(
+        b"BT /F1 14 Tf 72 720 Td (Page two public) Tj "
+        b"/F2 14 Tf ET"
+    )
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    data = buf.getvalue()
+    with pikepdf.open(io.BytesIO(data)) as opened:
+        graph = verify_engine.extract_graph_texts(
+            verify_engine.graph_start_nodes(opened)
+        )
+    assert graph["truncated"]
+    with pytest.raises(verify_engine.ResidueError):
+        verify_engine.verify_output(
+            data, needles=["SECRETTOKEN9x7"], tmp_dir=tmp_path,
+        )
+    ctx, _ = make_ctx(tmp_path, data, {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "SECRETTOKEN9x7"}],
+        "re_ocr": False, "dpi": 150,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1, 2]
+    _assert_absent_everywhere(
+        produced_bytes(ctx, result),
+        ["SECRETTOKEN9x7", "SECRETTO", "KEN9x7"],
+        tmp_path,
+    )
+
+
+def _orphan_pdf() -> bytes:
+    """Single-revision PDF with unreferenced orphan objects."""
+    content = b"BT /F1 14 Tf 72 720 Td (public) Tj ET"
+    orphan_stream = b"ORPHANSTREAM 4111111111111111"
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        (
+            b"<< /Type /Page /Parent 2 0 R "
+            b"/MediaBox [0 0 612 792] "
+            b"/Resources << /Font << /F1 4 0 R >> >> "
+            b"/Contents 5 0 R >>"
+        ),
+        (
+            b"<< /Type /Font /Subtype /Type1 "
+            b"/BaseFont /Helvetica "
+            b"/Encoding /WinAnsiEncoding >>"
+        ),
+        b"<< /Length %d >>\nstream\n%s\nendstream" % (
+            len(content), content,
+        ),
+        (
+            b"<< /Type /EmbeddedFile "
+            b"/Note (ORPHANTOKEN 4111111111111111) >>"
+        ),
+        (
+            b"<< /Length %d /Type /Metadata /Subtype /XML >>"
+            b"\nstream\n%s\nendstream"
+            % (len(orphan_stream), orphan_stream)
+        ),
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for index, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (index, body)
+    xref_at = len(out)
+    out += b"xref\n0 %d\n" % (len(objects) + 1)
+    out += b"0000000000 65535 f \n"
+    for offset in offsets:
+        out += b"%010d 00000 n \n" % offset
+    ident = b"0123456789abcdef" * 2
+    out += (
+        b"trailer\n<< /Size %d /Root 1 0 R "
+        b"/ID [<%s><%s>] /Custom (TRAILERTOKEN) >>\n"
+        b"startxref\n%d\n%%%%EOF\n"
+        % (len(objects) + 1, ident, ident, xref_at)
+    )
+    return bytes(out)
+
+
+def test_finding7_orphan_verify(tmp_path):
+    data = _orphan_pdf()
+    inventory = verify_engine.object_inventory(data)
+    assert sum(inventory.values()) > 0, inventory
+    assert inventory["embedded_files"] > 0
+    assert inventory["xmp_metadata"] > 0
+    # Detector re-run covers orphan strings/streams, not just
+    # the reachable graph.
+    with pytest.raises(verify_engine.ResidueError):
+        verify_engine.verify_output(
+            data,
+            needles=[],
+            pii_detector=lambda text: [
+                (0, 1, "card")
+            ] if "4111111111111111" in text else [],
+            tmp_dir=tmp_path,
+        )
+    # Junk after %%EOF and before the header is residue.
+    clean = born_pdf(["public"])
+    assert sum(
+        verify_engine.object_inventory(
+            clean + b"trailing junk"
+        ).values()
+    ) > 0
+    assert sum(
+        verify_engine.object_inventory(
+            b"junk" + clean
+        ).values()
+    ) > 0
+
+    # Builder: a target occurring only in an orphan counts as
+    # matched and is stripped by the fresh rebuild; the public
+    # page copies and no orphan/trailer token survives.
+    ctx, _ = make_ctx(tmp_path, data, {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "ORPHANTOKEN"}],
+        "re_ocr": False, "dpi": 150,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == []
+    _assert_absent_everywhere(
+        produced_bytes(ctx, result),
+        ["ORPHANTOKEN", "ORPHANSTREAM", "TRAILERTOKEN"],
+        tmp_path,
+    )
