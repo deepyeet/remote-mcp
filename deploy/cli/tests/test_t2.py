@@ -277,7 +277,7 @@ class TestTemplates(unittest.TestCase):
                        "vm @repo code-search ", "code_search",
                        "vm @repo lsp references ",
                        "vm @repo atomic-edit ", "atomic_edit",
-                       "read --sha", "vm tools NAME",
+                       "read --sha", "vm tools NAME", "vm repos list",
                        # Copyability guards from review: applying,
                        # exact search, and lsp signatures differ.
                        "drop --dry-run to apply", "-F = exact string",
