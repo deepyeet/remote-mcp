@@ -3125,7 +3125,16 @@ func (p *Pack) runAsyncJob(ctx context.Context, aj *activeJob, d asyncDispatch) 
 
 	// Build the manifest after spill so its output set includes the
 	// spilled result artifact.
-	manifest := p.buildManifest(d, blobs, startedAt, finishedAt, meta.ReviewItems, execRes.Response.Metrics)
+	manifest, manifestErr := p.buildManifest(d, blobs, startedAt, finishedAt, meta.ReviewItems, execRes.Response.Metrics)
+	if manifestErr != nil {
+		// R4 (U2.7): manifest lineage must be exact. An input that
+		// cannot be resolved in the store (deleted/revoked mid-job)
+		// fails the job closed instead of silently producing a
+		// subset manifest whose positions no longer match the
+		// ordered recipe inputs resume/overrides index by.
+		failJob("validation_failed", "job input lineage could not be verified", 0)
+		return
+	}
 	// Manifest jointly with every other channel: manifest fields
 	// (input/output labels, media, roles, peak RSS, image digest,
 	// review items, ids, timestamps) are persisted and downloadable,
@@ -3204,7 +3213,7 @@ func (p *Pack) runAsyncJob(ctx context.Context, aj *activeJob, d asyncDispatch) 
 	}
 }
 
-func (p *Pack) buildManifest(d asyncDispatch, blobs []docstore.ProducedBlob, startedAt, finishedAt time.Time, reviewItems []docstore.ReviewItem, metrics *worker.ResponseMetrics) *docstore.Manifest {
+func (p *Pack) buildManifest(d asyncDispatch, blobs []docstore.ProducedBlob, startedAt, finishedAt time.Time, reviewItems []docstore.ReviewItem, metrics *worker.ResponseMetrics) (*docstore.Manifest, error) {
 	if finishedAt.Before(startedAt) {
 		finishedAt = startedAt
 	}
@@ -3229,7 +3238,7 @@ func (p *Pack) buildManifest(d asyncDispatch, blobs []docstore.ProducedBlob, sta
 	for _, aid := range manifestInputRefs {
 		sum, err := p.store.Info(d.principal, aid)
 		if err != nil {
-			continue
+			return nil, err
 		}
 		inputs = append(inputs, docstore.ManifestArtifactRef{
 			ArtifactID: aid,
@@ -3316,5 +3325,5 @@ func (p *Pack) buildManifest(d asyncDispatch, blobs []docstore.ProducedBlob, sta
 		CreatedAt:   createdTS,
 		CompletedAt: finishedAt.UTC().Format(time.RFC3339Nano),
 		Warnings:    []string{},
-	}
+	}, nil
 }
