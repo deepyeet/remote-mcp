@@ -580,14 +580,72 @@ class CorpusIndex:
             "generation": self._meta_int("generation"),
         }
 
-    def coverage_pct(self) -> float:
-        counts = self.counts()
-        discovered = counts["discovered_pages"]
+    def _stage_allowed(
+        self, allowed_ids: Any
+    ) -> bool:
+        """Stage an allowlist in a temp table; True when staged.
+
+        Used when the host grant set was truncated at the frame
+        cap: search/coverage must then serve only the supplied
+        prefix, never documents whose grant cannot be proven
+        (they may be revoked, with the blob kept for another
+        principal). A temp table keeps a 20000-entry prefix out
+        of the SQL variable limit; it lives in the temp DB, so
+        staging works on a read-only connection too. Malformed
+        entries fail closed instead of silently widening.
+        """
+        if allowed_ids is None:
+            return False
+        conn = self._conn
+        assert conn is not None
+        ids = list(allowed_ids)
+        for artifact_id in ids:
+            if not isinstance(artifact_id, str) or not (
+                ARTIFACT_RE.match(artifact_id)
+            ):
+                _fail(
+                    "validation_failed",
+                    "allowed artifact id is malformed",
+                )
+        conn.execute("DROP TABLE IF EXISTS temp._corpus_allowed")
+        conn.execute(
+            "CREATE TEMP TABLE _corpus_allowed "
+            "(artifact_id TEXT PRIMARY KEY)"
+        )
+        conn.executemany(
+            "INSERT OR IGNORE INTO _corpus_allowed VALUES (?)",
+            [(artifact_id,) for artifact_id in ids],
+        )
+        return True
+
+    def _unstage_allowed(self) -> None:
+        if self._conn is not None:
+            self._conn.execute(
+                "DROP TABLE IF EXISTS temp._corpus_allowed")
+
+    def coverage_pct(
+        self, allowed_ids: Any = None
+    ) -> float:
+        if allowed_ids is None or self._conn is None:
+            counts = self.counts()
+            discovered = counts["discovered_pages"]
+            indexed = counts["indexed_pages"]
+        else:
+            staged = self._stage_allowed(allowed_ids)
+            try:
+                row = self._conn.execute(
+                    "SELECT COALESCE(SUM(d.discovered_pages),0), "
+                    "COALESCE(SUM(d.indexed_pages),0) "
+                    "FROM documents d JOIN _corpus_allowed a "
+                    "ON a.artifact_id=d.artifact_id"
+                ).fetchone()
+            finally:
+                if staged:
+                    self._unstage_allowed()
+            discovered, indexed = int(row[0]), int(row[1])
         if discovered <= 0:
             return 100.0
-        return round(
-            100.0 * counts["indexed_pages"] / discovered, 4
-        )
+        return round(100.0 * indexed / discovered, 4)
 
     def snapshot_id(self) -> str:
         counts = self.counts()
@@ -894,7 +952,8 @@ class CorpusIndex:
     # -- search ----------------------------------------------------------
 
     def search(
-        self, query: str, *, offset: int, limit: int
+        self, query: str, *, offset: int, limit: int,
+        allowed_ids: Any = None,
     ) -> tuple[int, list[dict[str, Any]]]:
         """Substring search over indexed visible page text.
 
@@ -906,6 +965,12 @@ class CorpusIndex:
         and FTS candidates are instr-filtered against the normalized
         text, so the total counts only exact normalized substrings
         the caller can locate in the original page text.
+
+        ``allowed_ids`` (truncated-grant prefix) restricts both
+        the total and the page rows in SQL, so hit_count counts
+        exactly the filtered results the caller can page through;
+        documents outside the prefix are neither served nor
+        purged (their grant may sit beyond the frame cap).
         """
         if self._conn is None or not query:
             return 0, []
@@ -913,6 +978,25 @@ class CorpusIndex:
         folded = normalize_text(query)
         if not folded:
             return 0, []
+        staged = self._stage_allowed(allowed_ids)
+        try:
+            return self._search_staged(
+                folded, offset=offset, limit=limit, staged=staged)
+        finally:
+            if staged:
+                self._unstage_allowed()
+
+    def _search_staged(
+        self, folded: str, *, offset: int, limit: int,
+        staged: bool,
+    ) -> tuple[int, list[dict[str, Any]]]:
+        conn = self._conn
+        assert conn is not None
+        allowed = (
+            "AND p.artifact_id IN "
+            "(SELECT artifact_id FROM _corpus_allowed) "
+            if staged else ""
+        )
         use_fts = len(folded) >= 3
         if use_fts:
             phrase = '"' + folded.replace('"', '""') + '"'
@@ -922,7 +1006,7 @@ class CorpusIndex:
                     "JOIN pages p ON p.artifact_id=f.artifact_id "
                     "AND p.page=f.page "
                     "WHERE page_fts MATCH ? "
-                    "AND instr(p.text_folded, ?) > 0",
+                    "AND instr(p.text_folded, ?) > 0 " + allowed,
                     (phrase, folded),
                 ).fetchone()[0])
             except sqlite3.Error:
@@ -938,15 +1022,15 @@ class CorpusIndex:
                 "ON p.artifact_id=f.artifact_id AND p.page=f.page "
                 "JOIN documents d ON d.artifact_id=p.artifact_id "
                 "WHERE page_fts MATCH ? "
-                "AND instr(p.text_folded, ?) > 0 "
+                "AND instr(p.text_folded, ?) > 0 " + allowed +
                 "ORDER BY bm25(page_fts), p.artifact_id, p.page "
                 "LIMIT ? OFFSET ?",
                 (phrase, folded, int(limit), int(offset)),
             ).fetchall()
         else:
             total = int(conn.execute(
-                "SELECT COUNT(*) FROM pages "
-                "WHERE instr(text_folded, ?) > 0",
+                "SELECT COUNT(*) FROM pages p "
+                "WHERE instr(p.text_folded, ?) > 0 " + allowed,
                 (folded,),
             ).fetchone()[0])
             rows = conn.execute(
@@ -955,7 +1039,7 @@ class CorpusIndex:
                 "d.discovered_pages, d.indexed_pages "
                 "FROM pages p JOIN documents d "
                 "ON d.artifact_id=p.artifact_id "
-                "WHERE instr(p.text_folded, ?) > 0 "
+                "WHERE instr(p.text_folded, ?) > 0 " + allowed +
                 "ORDER BY p.artifact_id, p.page LIMIT ? OFFSET ?",
                 (folded, int(limit), int(offset)),
             ).fetchall()

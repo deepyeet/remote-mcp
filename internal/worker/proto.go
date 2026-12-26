@@ -2590,6 +2590,14 @@ func (f RequestFrame) Validate() error {
 			}
 			seen[g] = true
 		}
+		if f.CorpusGrantsTruncated &&
+			(f.CorpusGrants == nil || len(grants) != 20000) {
+			// Host invariant: truncated means the set exceeded
+			// the cap, so the prefix is exactly cap-sized. A
+			// truncated flag without that prefix is a broken
+			// frame, not a smaller authoritative set.
+			return fmt.Errorf("%w: corpus_grants_truncated without full prefix", ErrInvalidFrame)
+		}
 	}
 	if !isJSONObject(f.Args) {
 		return fmt.Errorf("%w: args must be a JSON object", ErrInvalidFrame)

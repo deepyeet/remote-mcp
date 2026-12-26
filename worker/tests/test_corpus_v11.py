@@ -1487,12 +1487,115 @@ def test_proto_corpus_grants_frame_gate() -> None:
         "corpus_grants": ["sha256:" + "a" * 64],
     }
     proto.validate_frame(base)
+    # Truncated means an exactly-cap-sized prefix.
+    proto.validate_frame({
+        **base,
+        "corpus_grants": [
+            "sha256:" + f"{i:064x}" for i in range(20000)],
+        "corpus_grants_truncated": True,
+    })
     for bad in (
         {**base, "tool": "document_inspect",
          "args": {"source": "sha256:" + "a" * 64}},
+        {**base, "args": {"scope": "document", "query": "needle"}},
         {k: v for k, v in base.items() if k != "principal_hash"},
         {**base, "corpus_grants": ["not-an-artifact"]},
         {**base, "corpus_grants": ["sha256:" + "a" * 64] * 2},
+        # Present-but-null is not absence; unhashable entries
+        # are a ProtocolError, not a TypeError from the dup set.
+        {**base, "corpus_grants": None},
+        {**base, "corpus_grants": [["sha256:" + "a" * 64]]},
+        {**base, "corpus_grants_truncated": "yes"},
+        # Truncated without the full prefix is a broken frame.
+        {**base, "corpus_grants_truncated": True},
+        {k: v for k, v in base.items() if k != "corpus_grants"}
+        | {"corpus_grants_truncated": True},
     ):
-        with pytest.raises(Exception):
+        with pytest.raises(proto.ProtocolError):
             proto.validate_frame(bad)
+
+
+def test_truncated_grants_search_filters_to_prefix(
+    store: Store,
+) -> None:
+    # Truncated prefix: a document outside it may be revoked
+    # (blob kept for another principal) or granted beyond the
+    # cap. Search must serve only the prefix -- filtered in
+    # SQL so hit_count is exact -- without purging the outside
+    # document, on both the trigram and short-query paths.
+    kept = store.put(born_pdf([["prefix zz kept needle"]]))
+    outside = store.put(born_pdf([["outside zz revoked needle"]]))
+    ingest(store, [kept, outside])
+
+    def truncated_search(query: str, prefix: list, **extra: Any):
+        ctx = store.ctx(
+            {"scope": "corpus", "query": query, **extra})
+        ctx.corpus_grants = prefix
+        ctx.corpus_grants_truncated = True
+        return search_op.run(ctx)["data"]
+
+    data = truncated_search("needle", [kept])
+    assert data["hit_count"] == 1
+    assert [r["artifact_id"] for r in data["results"]] == [kept]
+    assert truncated_search("zz", [kept])["hit_count"] == 1
+    # Filtered, not purged: once the full grant set proves the
+    # outside document, it is searchable again.
+    ctx = store.ctx({"scope": "corpus", "query": "revoked needle"})
+    ctx.corpus_grants = [kept, outside]
+    assert search_op.run(ctx)["data"]["hit_count"] == 1
+    # Cursor is bound to the prefix: paging under a different
+    # prefix is stale, not a silent skip over another filter.
+    page1 = truncated_search("needle", [kept, outside], limit=1)
+    assert page1["hit_count"] == 2 and page1["next_cursor"]
+    with pytest.raises(OpError) as exc:
+        truncated_search(
+            "needle", [kept, outside, "sha256:" + "f" * 64],
+            limit=1, cursor=page1["next_cursor"])
+    assert exc.value.error_code == "cursor_stale"
+
+
+def test_ingest_outside_grants_fails(store: Store) -> None:
+    # Ingest must not index a source outside the grant set and
+    # rely on a later purge to un-serve it.
+    doc = store.put(born_pdf([["outside grant ingest needle"]]))
+    other = "sha256:" + "e" * 64
+    ctx = store.ctx({"sources": [doc]})
+    ctx.corpus_grants = [other]
+    with pytest.raises(OpError) as exc:
+        corpus.run(ctx)
+    assert exc.value.error_code == "validation_failed"
+    assert search(store, "outside grant ingest")["hit_count"] == 0
+    # Outside a truncated prefix the grant is unprovable either
+    # way: resource_limit, still nothing indexed.
+    ctx = store.ctx({"sources": [doc]})
+    ctx.corpus_grants = [other]
+    ctx.corpus_grants_truncated = True
+    with pytest.raises(OpError) as exc:
+        corpus.run(ctx)
+    assert exc.value.error_code == "resource_limit"
+    assert search(store, "outside grant ingest")["hit_count"] == 0
+    # Inside the prefix ingest proceeds.
+    ctx = store.ctx({"sources": [doc]})
+    ctx.corpus_grants = [doc]
+    ctx.corpus_grants_truncated = True
+    assert corpus.run(ctx)["data"]["indexed_count"] == 1
+
+
+def test_malformed_grants_fail_closed(store: Store) -> None:
+    # A malformed host grant set never degrades to the blob
+    # fallback, which would serve revoked documents.
+    doc = store.put(born_pdf([["malformed grants needle"]]))
+    ingest(store, [doc])
+    for grants, truncated in (
+        ([doc, doc], False),
+        (["not-an-artifact"], False),
+        (None, True),
+        ([doc], "yes"),
+    ):
+        ctx = store.ctx(
+            {"scope": "corpus", "query": "malformed grants"})
+        ctx.corpus_grants = grants
+        ctx.corpus_grants_truncated = truncated
+        with pytest.raises(OpError) as exc:
+            search_op.run(ctx)
+        assert exc.value.error_code == "worker_unavailable"

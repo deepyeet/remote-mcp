@@ -2111,22 +2111,36 @@ def validate_frame(frame: Mapping[str, Any]) -> None:
                 raise ProtocolError(
                     "corpus_grants without principal_hash")
             grants = frame.get("corpus_grants")
-            if grants is not None and (
-                not isinstance(grants, list)
-                or len(grants) > 20000
-                or len(set(grants)) != len(grants)
-                or any(
-                    not isinstance(g, str)
-                    or not _RE_ARTIFACT_ID.match(g)
-                    for g in grants
-                )
-            ):
-                raise ProtocolError("corpus_grants invalid")
+            if "corpus_grants" in frame:
+                # Present means a real list: null is not absence,
+                # and entry types are checked before the duplicate
+                # set so an unhashable entry is a ProtocolError,
+                # never a TypeError escaping the gate.
+                if (
+                    not isinstance(grants, list)
+                    or len(grants) > 20000
+                    or any(
+                        not isinstance(g, str)
+                        or not _RE_ARTIFACT_ID.match(g)
+                        for g in grants
+                    )
+                    or len(set(grants)) != len(grants)
+                ):
+                    raise ProtocolError("corpus_grants invalid")
             if "corpus_grants_truncated" in frame and not isinstance(
                 frame["corpus_grants_truncated"], bool
             ):
                 raise ProtocolError(
                     "corpus_grants_truncated invalid")
+            if frame.get("corpus_grants_truncated") is True and (
+                not isinstance(grants, list) or len(grants) != 20000
+            ):
+                # Host invariant: truncated means the set exceeded
+                # the cap, so the prefix is exactly cap-sized. A
+                # truncated flag without that prefix is a broken
+                # frame, not a smaller authoritative set.
+                raise ProtocolError(
+                    "corpus_grants_truncated without full prefix")
         if not isinstance(frame["args"], dict):
             raise ProtocolError("request.args must be JSON object")
         validate_worker_args(tool, frame["args"], frame.get("secrets"))

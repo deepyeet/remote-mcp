@@ -49,11 +49,18 @@ supplies the principal's current grant set in the request frame
 is purged even when its blob still exists for another
 principal; a document whose blob no longer exists is purged
 too (text, findings and FTS rows removed, one generation bump
-per batch) instead of staying searchable forever. When the
-host supplied no grant set (or it was truncated at the frame
-cap) the reconcile falls back to blob existence only, and that
-fallback is skipped entirely when the blob tree is absent, so
-a mis-mounted store can never purge the whole corpus. A page
+per batch) instead of staying searchable forever. When the host
+supplied no grant set the reconcile falls back to blob
+existence only, and that fallback is skipped entirely when the
+blob tree is absent, so a mis-mounted store can never purge
+the whole corpus. A grant set truncated at the frame cap is a
+prefix, never purge-by-absence authority and never a blob-only
+fallback: search then serves only documents inside the prefix
+(filtered in SQL, cursor bound to the prefix), and ingest
+fails for a source outside the prefix, whose grant cannot be
+proven either way. Ingest likewise fails for a source outside
+an untruncated grant set instead of indexing it and relying on
+a later purge. A malformed host grant set fails closed. A page
 whose
 visible text exceeds the per-page index cap is indexed truncated
 and the document counts partial (``size_limit``) rather than
@@ -533,6 +540,86 @@ _SKIP_BY_CODE = {
 }
 
 
+def _grant_state(
+    ctx: Any,
+) -> tuple[set[str] | None, bool]:
+    """Validated host grant set: (ids, truncated).
+
+    ``ids`` is None only when the host supplied no grant set at
+    all (blob-existence fallback; the Go host always supplies
+    one for corpus tools). Anything supplied but malformed --
+    non-list, duplicate/malformed entries, a non-boolean
+    truncated flag, or truncated with no prefix -- fails
+    closed instead of degrading to the blob fallback, which
+    would serve revoked documents whose blob still exists.
+    """
+    grants = getattr(ctx, "corpus_grants", None)
+    truncated = getattr(ctx, "corpus_grants_truncated", False)
+    if not isinstance(truncated, bool):
+        _fail(
+            "worker_unavailable",
+            "corpus grant set is malformed; refusing corpus access",
+        )
+    if grants is None:
+        if truncated:
+            _fail(
+                "worker_unavailable",
+                "corpus grant set is truncated without a prefix; "
+                "refusing corpus access",
+            )
+        return None, False
+    if not isinstance(grants, (list, tuple)):
+        _fail(
+            "worker_unavailable",
+            "corpus grant set is malformed; refusing corpus access",
+        )
+    grant_set: set[str] = set()
+    for entry in grants:
+        if not isinstance(entry, str) or not re.fullmatch(
+            r"sha256:[0-9a-f]{64}", entry
+        ) or entry in grant_set:
+            _fail(
+                "worker_unavailable",
+                "corpus grant set is malformed; "
+                "refusing corpus access",
+            )
+        grant_set.add(entry)
+    return grant_set, truncated
+
+
+def _check_ingest_grants(
+    grant_set: set[str] | None, truncated: bool,
+    sources: list[str],
+) -> None:
+    """Every ingest source must be grant-proven before indexing.
+
+    Outside an untruncated set the source is not the caller's
+    to index (revoked/expired, or a host ACL race): fail the
+    ingest instead of indexing it and relying on a later
+    purge to un-serve it. Outside a truncated prefix the grant
+    cannot be proven either way, so fail resource_limit rather
+    than guess. No grant set at all keeps the legacy
+    host-ACL-only path.
+    """
+    if grant_set is None:
+        return
+    outside = [s for s in sources if s not in grant_set]
+    if not outside:
+        return
+    if truncated:
+        _fail(
+            "resource_limit",
+            "principal grant set exceeds the corpus frame cap "
+            "and an ingest source is outside the supplied "
+            "prefix; its grant cannot be proven",
+        )
+    _fail(
+        "validation_failed",
+        "corpus_ingest source is outside the principal's "
+        "current grant set",
+    )
+
+
 def _purge_deleted(ctx: Any, index: Any) -> int:
     """Purge indexed documents the principal may no longer read.
 
@@ -542,24 +629,17 @@ def _purge_deleted(ctx: Any, index: Any) -> int:
     exists for another principal -- blob existence is not a
     grant. Independently, a document whose blob is gone (or
     replaced by a symlink, incl. a symlinked shard dir) is
-    purged. Without a usable grant set the blob check is the
-    fallback, skipped when the blob tree is absent so a
-    mis-mounted artifacts dir cannot purge everything. The
-    batch purges in one transaction/checkpoint.
+    purged. A truncated prefix is not purge-by-absence
+    authority (documents outside it may be granted beyond the
+    cap; search filters to the prefix instead), and no grant
+    set at all leaves the blob check as the fallback, skipped
+    when the blob tree is absent so a mis-mounted artifacts
+    dir cannot purge everything. A malformed grant set fails
+    closed. The batch purges in one transaction/checkpoint.
     """
-    grants = getattr(ctx, "corpus_grants", None)
-    grant_set = None
-    if grants is not None and not getattr(
-        ctx, "corpus_grants_truncated", False
-    ):
-        grant_list = list(grants)
-        grant_set = {
-            g for g in grant_list
-            if isinstance(g, str)
-            and re.fullmatch(r"sha256:[0-9a-f]{64}", g)
-        }
-        if len(grant_set) != len(grant_list):
-            grant_set = None  # malformed host set: blob fallback
+    grant_set, truncated = _grant_state(ctx)
+    if truncated:
+        grant_set = None  # prefix: filter/fail, never purge
     artifacts_dir = Path(ctx.artifacts_dir)
     blob_tree = (artifacts_dir / "sha256").is_dir() and not (
         artifacts_dir / "sha256").is_symlink()
@@ -630,6 +710,10 @@ def run(ctx: Any) -> dict[str, Any]:
             "time_budget_ms must be an integer 1000..1800000",
         )
     principal = _principal(ctx)
+    # Grant-proven sources only, checked before the index is
+    # opened so a refused ingest mutates nothing.
+    grant_set, grants_truncated = _grant_state(ctx)
+    _check_ingest_grants(grant_set, grants_truncated, sources)
     job_id = _job_id(ctx)
     core = _core()
     fts = _fts()
@@ -855,6 +939,12 @@ def corpus_search(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
             "include_flagged",
         )
     principal = _principal(ctx)
+    # Truncated grant prefix: search serves only the prefix
+    # (filtered in SQL). Validated before the index is touched
+    # so a malformed set fails closed on every path, including
+    # the absent-index one.
+    grant_set, grants_truncated = _grant_state(ctx)
+    allowed = grant_set if grants_truncated else None
     core = _core()
     fts = _fts()
     deadline = core.Deadline(ctx)
@@ -872,7 +962,8 @@ def corpus_search(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
             Path(ctx.cache_dir), principal, read_only=True
         ) as index:
             return _corpus_search_index(
-                ctx, args, index, query, limit, policy, needle, deadline)
+                ctx, args, index, query, limit, policy, needle,
+                deadline, allowed)
     try:
         index_ctx = fts.CorpusIndex(Path(ctx.cache_dir), principal)
     except Exception as exc:
@@ -880,22 +971,36 @@ def corpus_search(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
     with index_ctx as index:
         _purge_deleted(ctx, index)
         return _corpus_search_index(
-            ctx, args, index, query, limit, policy, needle, deadline)
+            ctx, args, index, query, limit, policy, needle,
+            deadline, allowed)
 
 
 def _corpus_search_index(ctx, args, index, query, limit, policy,
-                         needle, deadline):
+                         needle, deadline, allowed=None):
     core = _core()
     fts = _fts()
     if True:
         snapshot = index.snapshot_id()
+        # A truncated-prefix filter changes the reachable result
+        # set without changing the index, so bind the cursor to
+        # the prefix too: paging across a grant change is stale,
+        # never a silent skip/duplicate over a different filter.
+        cursor_snapshot = snapshot
+        if allowed is not None:
+            fingerprint = hashlib.sha256(
+                (snapshot + "\n" + "\n".join(sorted(allowed)))
+                .encode("utf-8")
+            ).hexdigest()
+            cursor_snapshot = f"snap_{fingerprint[:32]}"
         offset = _cursor_payload(
             args.get("cursor"), kind="search",
-            tool="document_search", args=args, snapshot_id=snapshot,
+            tool="document_search", args=args,
+            snapshot_id=cursor_snapshot,
         )
         try:
             total, rows = index.search(
-                query, offset=offset, limit=limit)
+                query, offset=offset, limit=limit,
+                allowed_ids=allowed)
         except Exception as exc:
             raise _as_op_error(exc) from exc
         results: list[dict[str, Any]] = []
@@ -985,7 +1090,9 @@ def _corpus_search_index(ctx, args, index, query, limit, policy,
         truncated = total > returned_end
         data: dict[str, Any] = {
             "hit_count": total,
-            "corpus_coverage_pct": index.coverage_pct(),
+            # Coverage describes the searchable (filtered) set,
+            # not documents the prefix cannot prove a grant for.
+            "corpus_coverage_pct": index.coverage_pct(allowed),
             "unusable_pages": unusable[:2000],
             "hidden_text_findings": findings[:MAX_FINDINGS],
             "results": results,
@@ -995,7 +1102,7 @@ def _corpus_search_index(ctx, args, index, query, limit, policy,
         if truncated:
             data["next_cursor"] = _make_cursor(
                 kind="search", tool="document_search", args=args,
-                snapshot_id=snapshot, offset=returned_end,
+                snapshot_id=cursor_snapshot, offset=returned_end,
             )
             data["truncation"] = core.truncation_meta(
                 "item_limit", total, returned_end)
