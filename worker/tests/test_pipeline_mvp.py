@@ -18,6 +18,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -155,6 +156,24 @@ def make_ctx(tmp_path: Path, blobs: list[bytes], args: dict,
     ctx.deadline_ms = 300_000
     ctx.progress = lambda done, total, stage: None
     return ctx, ids
+
+
+def make_runner(tmp_path: Path, *, overrides=None, blobs=None):
+    ctx, ids = make_ctx(
+        tmp_path, blobs or [receipt_pdf()], {"recipe": "photo_scan"}
+    )
+    runner = common.Runner(
+        ctx,
+        recipe="photo_scan",
+        input_ids=ids,
+        params={},
+        params_public={},
+        overrides=overrides or {},
+        password_ref=None,
+        resume_from_job=None,
+        steps=({"step_id": "scan", "name": "scan", "tools": ()},),
+    )
+    return ctx, ids, runner
 
 
 def models_dir() -> Path | None:
@@ -592,10 +611,11 @@ def test_tax_pack_date_filter_and_gap_draft(tmp_path):
 # --- review-resume --------------------------------------------------------------
 
 
-def write_parent_manifest(tmp_path, job_id, recipe, input_ids):
+def write_parent_manifest(tmp_path, job_id, recipe, input_ids,
+                          mutate=None):
     dest = tmp_path / "artifacts" / "manifests"
     dest.mkdir(parents=True, exist_ok=True)
-    (dest / f"{job_id}.json").write_text(json.dumps({
+    manifest = {
         "schema_version": 1,
         "job_id": job_id,
         "tool": "document_pipeline",
@@ -603,8 +623,20 @@ def write_parent_manifest(tmp_path, job_id, recipe, input_ids):
         "inputs": [
             {"artifact_id": aid, "role": "origin"} for aid in input_ids
         ],
-        "outputs": [],
-    }), encoding="utf-8")
+        "outputs": [{
+            "artifact_id": input_ids[0],
+            "sha256": input_ids[0].split(":", 1)[1],
+            "bytes": 1,
+            "media_type": "application/pdf",
+            "role": "output",
+            "label": "output.pdf",
+        }],
+    }
+    if mutate is not None:
+        mutate(manifest)
+    (dest / f"{job_id}.json").write_text(
+        json.dumps(manifest), encoding="utf-8"
+    )
 
 
 def test_resume_parent_hash_match(tmp_path):
@@ -701,3 +733,352 @@ def test_receipt_archive_image_scan_ocr(tmp_path):
     manifest = manifest_of(ctx, result)
     assert manifest["per_input"][0]["variant_artifact_ids"]
     assert manifest["per_input"][0]["scan"]["decision"] == "accepted"
+
+
+# --- U2.6 review fix round: B1 cap reserve, R1/R2/R3/R5 -------------------
+
+
+def test_produced_cap_reserve_partial_completion_over_240(
+    tmp_path, monkeypatch
+):
+    """B1 threshold: >240 produced completes partial, never fails at
+    the essential output/contact/manifest, with one aggregated gap."""
+    ctx, _ids = make_ctx(
+        tmp_path, [receipt_pdf()], {"recipe": "receipt_archive"}
+    )
+    captured: dict[str, Any] = {}
+
+    def stub_run(runner, common_module):
+        shipped: list[str] = []
+        dropped: list[str] = []
+        with runner.step("process_inputs"):
+            for i in range(245):
+                data = f"variant-{i}".encode()
+                artifact_id = (
+                    "sha256:" + hashlib.sha256(data).hexdigest()
+                )
+                result_id = runner.add_produced_bytes(
+                    data,
+                    media_type="text/plain",
+                    role="variant",
+                    retention="derivative",
+                    label=f"variant-{i}.txt",
+                )
+                (shipped if result_id else dropped).append(artifact_id)
+            captured["shipped"] = shipped
+            captured["dropped"] = dropped
+            # Single-source assemble fallback shape: the output and
+            # contact sheet are artifacts the cap already dropped.
+            runner.set_input(
+                0, status="completed", output_id=dropped[0],
+                extra={
+                    "variant_artifact_ids": {
+                        "kept": shipped[0], "dropped": dropped[2],
+                    },
+                    "sidecar_artifact_ids": {"txt": dropped[3]},
+                },
+            )
+            runner.add_review(
+                {
+                    "item_id": "overlay-check",
+                    "stage": "process_inputs",
+                    "reason": "check the overlay",
+                    "severity": "warning",
+                    "overlay_artifact_id": dropped[4],
+                },
+                prefix="stub",
+                input_index=0,
+            )
+        return {
+            "output_artifact_id": dropped[0],
+            "contact_sheet_artifact_id": dropped[1],
+        }
+
+    stub = SimpleNamespace(
+        STEPS=(
+            {"step_id": "process_inputs", "name": "stub", "tools": ()},
+        ),
+        run=stub_run,
+    )
+    monkeypatch.setattr(
+        pipeline, "_recipe_module", lambda recipe: stub
+    )
+    result = pipeline.run(ctx)
+    out = result["data"]
+    validate_output(out)
+    assert_produced_hygiene(ctx, result)
+    assert out["partial"] is True
+    assert out["needs_review"] is True
+    # 237 variants + rescued output + rescued contact + manifest.
+    assert len(result["produced_files"]) == (
+        common.MAX_PRODUCED_FILES
+    )
+    roles = [p["role"] for p in result["produced_files"]]
+    assert roles.count("variant") == 237
+    assert roles.count("output") == 1
+    assert roles.count("contact_sheet") == 1
+    assert roles.count("manifest") == 1
+    produced_ids = {
+        "sha256:" + p["sha256"] for p in result["produced_files"]
+    }
+    assert out["output_artifact_id"] in produced_ids
+    assert out["contact_sheet_artifact_id"] in produced_ids
+    assert out["manifest_artifact_id"] in produced_ids
+
+    manifest = manifest_of(ctx, result)
+    assert manifest["partial"] is True
+    cap_gaps = [
+        gap for gap in manifest["gaps"]
+        if gap["step"] == "produced_cap"
+    ]
+    assert len(cap_gaps) == 1
+    assert "6 non-essential" in cap_gaps[0]["message"]
+    assert cap_gaps[0]["error_code"] == "resource_limit"
+    assert any(
+        "produced_cap_dropped" in item["reason"]
+        for item in out["review_items"]
+    )
+    dropped_ids = [
+        entry["artifact_id"]
+        for entry in manifest["produced_cap_dropped"]
+    ]
+    assert dropped_ids == captured["dropped"][2:]
+    assert out["output_artifact_id"] not in dropped_ids
+    assert out["contact_sheet_artifact_id"] not in dropped_ids
+    # Prune/mark: dropped references do not dangle as if shipped.
+    per_input = manifest["per_input"][0]
+    assert per_input["output_artifact_ids"] == [
+        out["output_artifact_id"]
+    ]
+    assert per_input["variant_artifact_ids"] == {
+        "kept": captured["shipped"][0]
+    }
+    assert per_input["dropped_variant_artifact_ids"] == {
+        "dropped": captured["dropped"][2]
+    }
+    assert per_input["sidecar_artifact_ids"] == {}
+    assert per_input["dropped_sidecar_artifact_ids"] == {
+        "txt": captured["dropped"][3]
+    }
+    overlay_item = next(
+        item for item in manifest["review_items"]
+        if "overlay-check" in item["item_id"]
+    )
+    assert "overlay_artifact_id" not in overlay_item
+    assert overlay_item["dropped_overlay_artifact_id"] == (
+        captured["dropped"][4]
+    )
+    assert manifest["output_artifact_id"] == (
+        out["output_artifact_id"]
+    )
+    assert manifest["contact_sheet_artifact_id"] == (
+        out["contact_sheet_artifact_id"]
+    )
+
+
+def test_conflicting_field_overrides_gap_not_last_wins(tmp_path):
+    _ctx, ids, runner = make_runner(tmp_path)
+    runner.overrides = {"field_overrides": {
+        "0.total": 22.0, f"{ids[0]}.total": 33.0,
+    }}
+    fields = {0: {
+        "merchant": "SYNTHETIC MARKET", "date": "2026-12-26",
+        "total": 11.0, "currency": "USD",
+    }}
+    reviews = {0: [{
+        "reason": "en_kv_unpromoted", "field_name": "total",
+    }]}
+    common.apply_field_overrides(runner, fields, reviews)
+    assert fields[0]["total"] == 11.0
+    assert runner.field_overrides_applied == []
+    assert reviews[0]  # not cleared by a conflicting override
+    assert runner.partial is True
+    assert any(
+        "conflicting field overrides" in gap["message"]
+        for gap in runner.gaps
+    )
+    # The same value via both key forms applies exactly once.
+    _ctx2, ids2, runner2 = make_runner(tmp_path / "second")
+    runner2.overrides = {"field_overrides": {
+        "0.total": 22.0, f"{ids2[0]}.total": "22.00",
+    }}
+    fields2 = {0: {"total": 11.0, "currency": "USD"}}
+    common.apply_field_overrides(runner2, fields2, {0: []})
+    assert fields2[0]["total"] == 22
+    assert len(runner2.field_overrides_applied) == 1
+    assert runner2.gaps == []
+
+
+def test_conflicting_quad_overrides_gap_not_last_wins(tmp_path):
+    quad_a = [[0.0, 0.0], [10.0, 0.0], [10.0, 10.0], [0.0, 10.0]]
+    quad_b = [[1.0, 1.0], [9.0, 1.0], [9.0, 9.0], [1.0, 9.0]]
+    _ctx, ids, runner = make_runner(tmp_path)
+    runner.overrides = {
+        "quad_overrides": {ids[0]: quad_a, "0": quad_b}
+    }
+    assert runner.quad_override_for(runner.inputs[0]) is None
+    runner.finish_overrides(
+        quad_applicable=True, field_applicable=False
+    )
+    assert len(runner.gaps) == 1
+    assert "conflicting quad overrides" in runner.gaps[0]["message"]
+    assert runner.partial is True
+    # Identical quads via both keys apply, with no gap.
+    _ctx2, ids2, runner2 = make_runner(tmp_path / "second")
+    runner2.overrides = {
+        "quad_overrides": {ids2[0]: quad_a, "0": quad_a}
+    }
+    assert runner2.quad_override_for(runner2.inputs[0]) == quad_a
+    runner2.finish_overrides(
+        quad_applicable=True, field_applicable=False
+    )
+    assert runner2.gaps == []
+
+
+def test_tax_exact_duplicate_exclusion_requires_included_same_artifact():
+    def record(index, artifact, output):
+        return {
+            "index": index,
+            "artifact_id": "sha256:" + artifact * 64,
+            "fields": None,
+            "output_id": (
+                "sha256:" + output * 64 if output else None
+            ),
+        }
+
+    # Same output, different originals: distinct evidence, retained.
+    relations = common.pair_duplicates([
+        record(0, "a", "f"), record(1, "b", "f"),
+    ])
+    assert relations[0]["relation"] == "exact_duplicate"
+    assert relations[0]["basis"] == "same_output"
+    excluded, decisions = common.exact_duplicate_exclusions(
+        relations, candidate_indices={0, 1}
+    )
+    assert excluded == set()
+    assert decisions[0]["action"] == "retained"
+    assert decisions[0]["reason"] == (
+        "same_output_not_same_artifact"
+    )
+
+    # Same artifact, earliest copy unusable: the first usable copy
+    # is retained, only the next one is excluded.
+    relations = common.pair_duplicates([
+        record(0, "a", None), record(1, "a", "e"),
+        record(2, "a", "e"),
+    ])
+    assert all(r["basis"] == "exact_hash" for r in relations)
+    excluded, decisions = common.exact_duplicate_exclusions(
+        relations, candidate_indices={1, 2}
+    )
+    assert excluded == {2}
+    by_pair = {
+        (d["left_index"], d["right_index"]): d for d in decisions
+    }
+    assert by_pair[(0, 1)]["reason"] == "earlier_not_included"
+    assert by_pair[(1, 2)]["action"] == "excluded"
+
+    # Same artifact, earliest included: later copies excluded.
+    excluded, _decisions = common.exact_duplicate_exclusions(
+        relations, candidate_indices={0, 1, 2}
+    )
+    assert excluded == {1, 2}
+
+    # Earlier copy excluded by date range does not justify
+    # excluding the next copy; a still-later copy duplicates the
+    # retained one and is excluded.
+    excluded, decisions = common.exact_duplicate_exclusions(
+        relations,
+        candidate_indices={1, 2},
+        already_excluded_indices={0},
+    )
+    assert excluded == {2}
+    assert any(
+        d["action"] == "retained"
+        and d["reason"] == "earlier_not_included"
+        for d in decisions
+    )
+
+
+def test_resume_parent_requires_schema_version_and_outputs(tmp_path):
+    photo, quad = receipt_photo()
+    ctx, ids = make_ctx(tmp_path, [photo], {"recipe": "photo_scan"})
+    ctx.args["resume_from_job"] = "job_parent123"
+    ctx.args["overrides"] = {"quad_overrides": {ids[0]: quad}}
+
+    def drop(key):
+        return lambda manifest: manifest.pop(key, None)
+
+    def set_key(key, value):
+        return lambda manifest: manifest.__setitem__(key, value)
+
+    for mutate in (
+        drop("schema_version"),
+        set_key("schema_version", 2),
+        set_key("schema_version", "1"),
+        set_key("schema_version", True),
+        drop("outputs"),
+        set_key("outputs", []),
+        set_key("outputs", [{}]),
+        set_key("outputs", [{"artifact_id": "not-an-artifact"}]),
+        set_key("outputs", "output.pdf"),
+        drop("inputs"),
+    ):
+        write_parent_manifest(
+            tmp_path, "job_parent123", "photo_scan", ids,
+            mutate=mutate,
+        )
+        assert error_code_of(
+            lambda: pipeline.run(ctx)
+        ) == "validation_failed"
+
+
+def test_call_op_cleans_step_staging_after_store_copy(
+    tmp_path, monkeypatch
+):
+    ctx, ids, runner = make_runner(tmp_path)
+    payload = b"synthetic-output"
+
+    def stub_run(sub_ctx):
+        (sub_ctx.staging_dir / "out.bin").write_bytes(payload)
+        (sub_ctx.tmp_dir / "secret.txt").write_bytes(b"plaintext")
+        return {
+            "data": {"ok": True},
+            "produced_files": [{
+                "rel_path": "out.bin",
+                "sha256": hashlib.sha256(payload).hexdigest(),
+                "bytes": len(payload),
+                "media_type": "application/octet-stream",
+                "role": "variant",
+                "retention": "derivative",
+                "label": "out.bin",
+            }],
+        }
+
+    monkeypatch.setattr(
+        common, "load_op",
+        lambda tool: SimpleNamespace(run=stub_run),
+    )
+    result = runner.call_op(
+        "document_inspect", {}, source_ids=ids,
+        label_prefix="test",
+    )
+    assert result["produced"][0]["shipped"] is True
+    assert Path(result["produced"][0]["path"]).read_bytes() == payload
+    steps_root = ctx.tmp_dir / "pipeline" / "steps"
+    assert list(steps_root.iterdir()) == []
+
+    def failing_run(sub_ctx):
+        (sub_ctx.staging_dir / "out.bin").write_bytes(payload)
+        (sub_ctx.tmp_dir / "secret.txt").write_bytes(b"plaintext")
+        raise common.StepFailure("validation_failed", "synthetic")
+
+    monkeypatch.setattr(
+        common, "load_op",
+        lambda tool: SimpleNamespace(run=failing_run),
+    )
+    assert error_code_of(lambda: runner.call_op(
+        "document_inspect", {}, source_ids=ids,
+        label_prefix="test",
+    )) == "validation_failed"
+    assert list(steps_root.iterdir()) == []

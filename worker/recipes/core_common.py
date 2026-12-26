@@ -78,6 +78,15 @@ ERROR_CODES = frozenset({
 MAX_INPUT_BYTES = 256 << 20
 MAX_PRODUCED_FILES = 240  # proto cap is 256; reserve headroom
 MAX_PRODUCED_BYTES = 512 << 20  # Go MaxJobOutputBytes default
+# B1: non-essential artifacts (variants, sidecars, overlays, renders)
+# may never consume the last slots: one each is reserved for the final
+# output, the contact sheet, and the pipeline manifest, plus byte
+# headroom for the manifest/contact sheet. A batch that would produce
+# more than the cap therefore completes partial with those three
+# shipped instead of failing when the essential file arrives last.
+ESSENTIAL_ROLES = frozenset({"output", "manifest", "contact_sheet"})
+RESERVED_PRODUCED_FILES = len(ESSENTIAL_ROLES)
+RESERVED_PRODUCED_BYTES = 16 << 20
 MAX_REVIEW_ITEMS = 256
 ROLE_PRIORITY = {
     "output": 0, "manifest": 1, "contact_sheet": 2, "variant": 3,
@@ -304,6 +313,9 @@ class Runner:
         self._seq = 0
         self.produced: dict[str, Produced] = {}  # sha256 -> entry
         self._produced_bytes = 0
+        self.dropped_produced: dict[str, dict[str, Any]] = {}
+        self._cap_gap: dict[str, Any] | None = None
+        self._cap_review: dict[str, Any] | None = None
         self.review_items: list[dict[str, Any]] = []
         self._review_ids: set[str] = set()
         self.review_dropped = 0
@@ -327,6 +339,7 @@ class Runner:
             for inp in self.inputs
         ]
         self.quad_keys_used: set[str] = set()
+        self._quad_conflicts_reported: set[tuple[str, str]] = set()
         self.field_overrides_applied: list[dict[str, Any]] = []
         self._field_overrides_consumed = False
 
@@ -558,7 +571,7 @@ class Runner:
         message: str,
         input_index: int | None = None,
         hint: str | None = None,
-    ) -> None:
+    ) -> dict[str, Any]:
         if error_code not in ERROR_CODES:
             error_code = "worker_crashed"
         gap: dict[str, Any] = {
@@ -592,8 +605,99 @@ class Runner:
             prefix=self.recipe,
             input_index=input_index,
         )
+        return gap
 
     # -- produced files ---------------------------------------------------
+
+    def is_shipped(self, artifact_id: str) -> bool:
+        return artifact_id.split(":", 1)[-1] in self.produced
+
+    def _refresh_cap_gap(self) -> None:
+        """One aggregated gap for every cap drop (never one per file,
+        never a silent warning): its count/roles stay current as drops
+        accumulate or are rescued into a reserved essential slot, and
+        it disappears if every dropped artifact is later shipped."""
+        if not self.dropped_produced:
+            if self._cap_gap is not None:
+                self.gaps = [
+                    g for g in self.gaps if g is not self._cap_gap
+                ]
+                for rec in self.per_input:
+                    rec["gaps"] = [
+                        g for g in rec["gaps"]
+                        if g is not self._cap_gap
+                    ]
+                self._cap_gap = None
+            if self._cap_review is not None:
+                self.review_items = [
+                    item for item in self.review_items
+                    if item is not self._cap_review
+                ]
+                self._review_ids.discard(
+                    self._cap_review.get("item_id", "")
+                )
+                self._cap_review = None
+            return
+        by_role: dict[str, int] = {}
+        for entry in self.dropped_produced.values():
+            by_role[entry["role"]] = by_role.get(entry["role"], 0) + 1
+        roles = ", ".join(
+            f"{role} x{count}"
+            for role, count in sorted(by_role.items())
+        )
+        message = (
+            f"produced_cap_dropped: {len(self.dropped_produced)} "
+            f"non-essential artifact(s) ({roles}) were not shipped "
+            f"because the produced cap ({MAX_PRODUCED_FILES} files / "
+            f"{MAX_PRODUCED_BYTES >> 20} MiB, with output, contact "
+            "sheet, and manifest slots reserved) was reached; the "
+            "job completes partial with the shipped output and the "
+            "dropped artifact ids are listed in the manifest "
+            "produced_cap_dropped"
+        )
+        if self._cap_gap is None:
+            before = len(self.review_items)
+            self._cap_gap = self.add_gap(
+                step_id="produced_cap",
+                error_code="resource_limit",
+                message=message,
+                hint="split the batch or reduce variants/sidecars "
+                "to ship every artifact",
+            )
+            if len(self.review_items) > before:
+                self._cap_review = self.review_items[-1]
+        else:
+            self._cap_gap["message"] = clean_text(message, 512)
+            if self._cap_review is not None:
+                self._cap_review["reason"] = (
+                    "gap[resource_limit] job step produced_cap: "
+                    f"{self._cap_gap['message']}"
+                )[:512]
+
+    def _record_cap_drop(
+        self,
+        *,
+        digest: str,
+        artifact_id: str,
+        role: str,
+        label: str,
+        size: int,
+        reason: str,
+    ) -> None:
+        existing = self.dropped_produced.get(digest)
+        if existing is None:
+            self.dropped_produced[digest] = {
+                "artifact_id": artifact_id,
+                "role": role,
+                "roles": [role],
+                "label": clean_text(label, 128, role),
+                "bytes": size,
+                "reason": reason,
+            }
+        elif role not in existing["roles"]:
+            existing["roles"].append(role)
+        self.warn(f"produced_cap_dropped:{role}")
+        self._refresh_cap_gap()
 
     def _rel_path(self, label: str, digest: str) -> str:
         safe = re.sub(r"[^A-Za-z0-9._-]+", "-", label).strip(".-")
@@ -627,8 +731,11 @@ class Runner:
         """Ship one file to pipeline staging (deduped by content).
 
         Returns the artifact id, or None when a non-essential file is
-        dropped at the produced cap (recorded as a warning). Essential
-        roles raise resource_limit instead of silently dropping.
+        dropped at the produced cap (recorded in the aggregated
+        produced_cap gap + manifest produced_cap_dropped, partial).
+        Non-essential roles stop at the reserved output/contact-sheet/
+        manifest slots; essential roles may use the full cap and
+        raise resource_limit only beyond it.
         """
         digest = _sha256_file(path)
         if expected_sha256 is not None and digest != expected_sha256:
@@ -649,17 +756,35 @@ class Runner:
                     existing.retention = retention
             self._ensure_in_store(artifact_id)
             return artifact_id
-        if (
-            len(self.produced) >= MAX_PRODUCED_FILES
-            or self._produced_bytes + size > MAX_PRODUCED_BYTES
-        ):
-            if role in ("output", "manifest", "contact_sheet"):
+        essential = role in ESSENTIAL_ROLES
+        file_limit = (
+            MAX_PRODUCED_FILES if essential
+            else MAX_PRODUCED_FILES - RESERVED_PRODUCED_FILES
+        )
+        byte_limit = (
+            MAX_PRODUCED_BYTES if essential
+            else MAX_PRODUCED_BYTES - RESERVED_PRODUCED_BYTES
+        )
+        over_files = len(self.produced) >= file_limit
+        over_bytes = self._produced_bytes + size > byte_limit
+        if over_files or over_bytes:
+            if essential:
                 raise StepFailure(
                     "resource_limit",
                     "pipeline output exceeds the job output cap; "
                     "split the batch",
                 )
-            self.warn(f"produced_cap_dropped:{role}")
+            self._record_cap_drop(
+                digest=digest,
+                artifact_id=artifact_id,
+                role=role,
+                label=label,
+                size=size,
+                reason=(
+                    "file_cap+byte_cap" if over_files and over_bytes
+                    else "file_cap" if over_files else "byte_cap"
+                ),
+            )
             return None
         rel = self._rel_path(label, digest)
         dest = Path(self.ctx.staging_dir) / rel
@@ -677,6 +802,10 @@ class Runner:
             label=clean_text(label, 128, rel),
         )
         self._produced_bytes += size
+        if self.dropped_produced.pop(digest, None) is not None:
+            # Rescued into a reserved essential slot (or shipped on a
+            # later attempt): no longer a drop.
+            self._refresh_cap_gap()
         self._ensure_in_store(artifact_id)
         if self._current_step is not None:
             self._current_step.output_ids.append(artifact_id)
@@ -718,6 +847,38 @@ class Runner:
             if entry.retention == "ephemeral_sensitive":
                 entry.retention = "derivative"
 
+    def ensure_shipped(
+        self, artifact_id: str, *, role: str, label: str
+    ) -> str:
+        """Ship an essential artifact that an earlier step produced
+        as a non-essential role (single-source assemble fallback,
+        contact-sheet render) and the cap dropped, using its
+        reserved slot. Already-shipped artifacts just promote."""
+        if self.is_shipped(artifact_id):
+            self.promote_role(artifact_id, role)
+            return artifact_id
+        digest = artifact_id.split(":", 1)[-1]
+        dropped = self.dropped_produced.get(digest)
+        path = self.artifact_path(artifact_id)
+        with path.open("rb") as fh:
+            media_type = sniff_media(fh.read(64))
+        shipped = self.add_produced_file(
+            path,
+            media_type=media_type,
+            role=role,
+            retention="derivative",
+            label=(dropped or {}).get("label") or label,
+            expected_sha256=digest,
+        )
+        if shipped is None:
+            raise StepFailure(
+                "resource_limit",
+                f"essential {role} artifact could not be shipped "
+                "within the produced cap; split the batch",
+            )
+        self.promote_role(shipped, role)
+        return shipped
+
     def produced_entries(self) -> list[dict[str, Any]]:
         return [
             p.entry()
@@ -730,6 +891,46 @@ class Runner:
     # -- sub-op calls -----------------------------------------------------
 
     def call_op(
+        self,
+        tool: str,
+        args: dict[str, Any],
+        *,
+        source_ids: list[str],
+        label_prefix: str,
+        ship_roles: frozenset[str] | None = None,
+        role_map: dict[str, str] | None = None,
+        retention_map: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Run a sub-op, then delete its isolated step staging/tmp.
+
+        R5: once produced files are copied into the private store
+        (and shipped copies into pipeline staging), the per-step
+        staging/tmp duplicates -- decrypted plaintext, renders,
+        intermediates -- must not accumulate for the whole job.
+        Cleanup runs on success and failure alike; collected entries
+        point at the store, never at step staging.
+        """
+        steps_root = self._tmp_root / "steps"
+        before = (
+            set(steps_root.iterdir()) if steps_root.is_dir() else set()
+        )
+        try:
+            return self._call_op_inner(
+                tool,
+                args,
+                source_ids=source_ids,
+                label_prefix=label_prefix,
+                ship_roles=ship_roles,
+                role_map=role_map,
+                retention_map=retention_map,
+            )
+        finally:
+            if steps_root.is_dir():
+                for child in steps_root.iterdir():
+                    if child not in before:
+                        shutil.rmtree(child, ignore_errors=True)
+
+    def _call_op_inner(
         self,
         tool: str,
         args: dict[str, Any],
@@ -903,11 +1104,31 @@ class Runner:
         self, inp: InputRef
     ) -> list[list[float]] | None:
         quads = (self.overrides.get("quad_overrides") or {})
-        for key in (inp.artifact_id, str(inp.index)):
-            if key in quads:
-                self.quad_keys_used.add(key)
-                return quads[key]
-        return None
+        keys = (inp.artifact_id, str(inp.index))
+        present = [key for key in keys if key in quads]
+        if not present:
+            return None
+        self.quad_keys_used.update(present)
+        if len(present) == 2 and quads[keys[0]] != quads[keys[1]]:
+            # R2: artifact-id and index keys disagree -- never pick a
+            # silent winner; neither quad is applied.
+            conflict = (keys[0], keys[1])
+            if conflict not in self._quad_conflicts_reported:
+                self._quad_conflicts_reported.add(conflict)
+                self.add_gap(
+                    step_id="overrides",
+                    error_code="validation_failed",
+                    message=(
+                        f"conflicting quad overrides for input "
+                        f"{inp.index}: artifact-id and index keys "
+                        "disagree; neither was applied"
+                    ),
+                    input_index=inp.index,
+                    hint="resume with a single quad override per "
+                    "input (artifact id or index, not both)",
+                )
+            return None
+        return quads[present[0]]
 
     def finish_overrides(
         self, *, quad_applicable: bool, field_applicable: bool
@@ -1019,13 +1240,17 @@ def apply_field_overrides(
     """Apply human KV corrections and filter the review items they
     resolve. Key forms: ``total`` (single-KV batch only),
     ``<index>.total``, ``sha256:<hash>.total``. Anything ambiguous,
-    unknown, or invalid is an explicit gap, never a silent guess."""
+    unknown, invalid, or conflicting (R2: two key forms naming the
+    same receipt field with different values) is an explicit gap,
+    never a silent guess or last-wins. Identical values repeated
+    across key forms apply once."""
     overrides = runner.overrides.get("field_overrides") or {}
     runner._field_overrides_consumed = True
     if not overrides:
         return
     kv_indices = [i for i, f in fields_by_index.items() if f is not None]
     overridden: dict[int, set[str]] = {}
+    candidates: list[dict[str, Any]] = []
     for key in sorted(overrides):
         raw = overrides[key]
         index: int | None = None
@@ -1037,9 +1262,14 @@ def apply_field_overrides(
             index, field_name, form = int(m.group(1)), m.group(2), "index"
         elif a:
             field_name, form = a.group(2), "artifact"
-            for inp in runner.inputs:
-                if inp.artifact_id == a.group(1):
-                    index = inp.index
+            matches = [
+                inp.index for inp in runner.inputs
+                if inp.artifact_id == a.group(1)
+            ]
+            if len(matches) == 1:
+                index = matches[0]
+            # Zero or duplicate-artifact matches stay ambiguous:
+            # never silently take the last matching input.
         elif re.fullmatch(r"[a-z_0-9]+", key):
             field_name = key
             if len(kv_indices) == 1:
@@ -1074,15 +1304,64 @@ def apply_field_overrides(
                 input_index=index,
             )
             continue
+        candidates.append({
+            "input_index": index,
+            "field": field_name,
+            "key_form": form,
+            "key": key,
+            "value": value,
+        })
+    grouped: dict[tuple[int, str], list[dict[str, Any]]] = {}
+    for candidate in candidates:
+        grouped.setdefault(
+            (candidate["input_index"], candidate["field"]), []
+        ).append(candidate)
+    for (index, field_name), group in grouped.items():
+        distinct: list[Any] = []
+        for candidate in group:
+            value = candidate["value"]
+            numeric = (
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+            )
+            if not any(
+                value == seen
+                and (
+                    type(value) is type(seen)
+                    or (
+                        numeric
+                        and isinstance(seen, (int, float))
+                        and not isinstance(seen, bool)
+                    )
+                )
+                for seen in distinct
+            ):
+                distinct.append(candidate["value"])
+        if len(distinct) > 1:
+            runner.add_gap(
+                step_id="overrides", error_code="validation_failed",
+                message=(
+                    f"conflicting field overrides for input {index} "
+                    f"field {field_name} via keys "
+                    + ", ".join(
+                        clean_text(c["key"], 80) for c in group
+                    )
+                    + "; none was applied"
+                ),
+                input_index=index,
+                hint="resume with a single value per receipt field",
+            )
+            continue
         fields = fields_by_index[index]
         assert fields is not None
-        fields[field_name] = value
+        fields[field_name] = group[0]["value"]
         overridden.setdefault(index, set()).add(field_name)
         runner.field_overrides_applied.append({
             "input_index": index,
             "field": field_name,
-            "key_form": form,
-            "value": value,
+            "key_form": group[0]["key_form"],
+            "keys": [c["key"] for c in group],
+            "value": group[0]["value"],
         })
     for index, names in overridden.items():
         fields = fields_by_index[index]
@@ -1184,9 +1463,71 @@ def pair_duplicates(
                 "right_index": right["index"],
                 "relation": relation,
                 "similarity": similarity,
-                "basis": "ocr_kv" if not same_artifact else "exact_hash",
+                "basis": (
+                    "exact_hash" if same_artifact
+                    else "same_output" if same_output
+                    else "ocr_kv"
+                ),
             })
     return relations
+
+
+def exact_duplicate_exclusions(
+    relations: list[dict[str, Any]],
+    *,
+    candidate_indices: set[int],
+    already_excluded_indices: set[int] | None = None,
+) -> tuple[set[int], list[dict[str, Any]]]:
+    """Decide which exact duplicates may leave pack assembly (R1).
+
+    Exclusion requires BOTH the same-artifact basis (``exact_hash``;
+    two different originals that merely produced identical output
+    are distinct evidence and stay) AND an earlier copy that is
+    itself included (a candidate with usable output, not already
+    excluded by date range or as an earlier duplicate). Otherwise
+    the later copy is retained -- excluding it could remove the
+    only usable copy from the pack. Returns (excluded, decisions);
+    each decision is {left_index, right_index, earlier_index,
+    later_index, action: excluded|retained|already_excluded,
+    reason}."""
+    already = set(already_excluded_indices or set())
+    excluded: set[int] = set()
+    decisions: list[dict[str, Any]] = []
+    exact = [
+        rel for rel in relations
+        if rel.get("relation") == "exact_duplicate"
+    ]
+    exact.sort(key=lambda rel: (
+        max(rel["left_index"], rel["right_index"]),
+        min(rel["left_index"], rel["right_index"]),
+    ))
+    for rel in exact:
+        earlier = min(rel["left_index"], rel["right_index"])
+        later = max(rel["left_index"], rel["right_index"])
+        if later in already or later in excluded:
+            action, reason = "already_excluded", (
+                "later_already_excluded"
+            )
+        elif rel.get("basis") != "exact_hash":
+            action, reason = (
+                "retained", "same_output_not_same_artifact",
+            )
+        elif earlier not in candidate_indices or earlier in excluded:
+            action, reason = "retained", "earlier_not_included"
+        else:
+            action, reason = (
+                "excluded", "same_artifact_earlier_included",
+            )
+            excluded.add(later)
+        decisions.append({
+            "left_index": rel["left_index"],
+            "right_index": rel["right_index"],
+            "earlier_index": earlier,
+            "later_index": later,
+            "action": action,
+            "reason": reason,
+        })
+    return excluded, decisions
 
 
 # -- PDF helpers ------------------------------------------------------------
@@ -1646,6 +1987,15 @@ def build_manifest_bytes(
     contact_sheet_artifact_id: str | None,
     extra: dict[str, Any] | None = None,
 ) -> bytes:
+    # B1 prune/mark: ids dropped at the produced cap must not dangle
+    # as if shipped. References to them are pruned from output /
+    # variant / sidecar / step / overlay fields and marked in
+    # dropped_* fields plus the top-level produced_cap_dropped list.
+    dropped_entries = [
+        entry for digest, entry in runner.dropped_produced.items()
+        if digest not in runner.produced
+    ]
+    dropped_ids = {entry["artifact_id"] for entry in dropped_entries}
     steps = []
     for declared in runner.steps_declared:
         rec = runner.step_records.get(declared["step_id"])
@@ -1660,12 +2010,57 @@ def build_manifest_bytes(
                 "warnings": [],
             })
         else:
-            steps.append(rec.record())
+            record = rec.record()
+            pruned = [
+                aid for aid in record["output_artifact_ids"]
+                if aid in dropped_ids
+            ]
+            if pruned:
+                record["output_artifact_ids"] = [
+                    aid for aid in record["output_artifact_ids"]
+                    if aid not in dropped_ids
+                ]
+                record["dropped_output_artifact_ids"] = pruned
+            steps.append(record)
     per_input = copy.deepcopy(runner.per_input)
     for rec in per_input:
+        pruned_outputs = [
+            aid for aid in rec.get("output_artifact_ids") or []
+            if aid in dropped_ids
+        ]
+        if pruned_outputs:
+            rec["output_artifact_ids"] = [
+                aid for aid in rec["output_artifact_ids"]
+                if aid not in dropped_ids
+            ]
+            rec["dropped_output_artifact_ids"] = pruned_outputs
+            if rec.get("status") == "completed":
+                rec["status"] = "partial"
+        for field_name, dropped_field in (
+            ("variant_artifact_ids", "dropped_variant_artifact_ids"),
+            ("sidecar_artifact_ids", "dropped_sidecar_artifact_ids"),
+        ):
+            mapping = rec.get(field_name)
+            if isinstance(mapping, dict):
+                pruned_map = {
+                    key: aid for key, aid in mapping.items()
+                    if aid in dropped_ids
+                }
+                if pruned_map:
+                    rec[field_name] = {
+                        key: aid for key, aid in mapping.items()
+                        if aid not in dropped_ids
+                    }
+                    rec[dropped_field] = pruned_map
         if rec["status"] == "pending":
             rec["status"] = (
                 "completed" if rec["output_artifact_ids"] else "failed"
+            )
+    review_items = copy.deepcopy(runner.review_items)
+    for item in review_items:
+        if item.get("overlay_artifact_id") in dropped_ids:
+            item["dropped_overlay_artifact_id"] = item.pop(
+                "overlay_artifact_id"
             )
     manifest: dict[str, Any] = {
         "schema": "document_pipeline.manifest.v1",
@@ -1686,13 +2081,19 @@ def build_manifest_bytes(
         "steps": steps,
         "per_input": per_input,
         "gaps": runner.gaps,
-        "review_items": runner.review_items,
+        "review_items": review_items,
         "review_items_dropped": runner.review_dropped,
         "warnings": runner.warnings,
         "field_overrides_applied": runner.field_overrides_applied,
         "quad_override_keys_used": sorted(runner.quad_keys_used),
-        "output_artifact_id": output_artifact_id,
-        "contact_sheet_artifact_id": contact_sheet_artifact_id,
+        "output_artifact_id": (
+            None if output_artifact_id in dropped_ids
+            else output_artifact_id
+        ),
+        "contact_sheet_artifact_id": (
+            None if contact_sheet_artifact_id in dropped_ids
+            else contact_sheet_artifact_id
+        ),
         "outputs": [
             p.manifest_ref()
             for p in sorted(
@@ -1704,6 +2105,17 @@ def build_manifest_bytes(
     }
     if extra:
         manifest.update(extra)
+    manifest["produced_cap_dropped"] = [
+        {
+            "artifact_id": entry["artifact_id"],
+            "role": entry["role"],
+            "roles": list(entry["roles"]),
+            "label": entry["label"],
+            "bytes": entry["bytes"],
+            "reason": entry["reason"],
+        }
+        for entry in dropped_entries
+    ]
     raw = json.dumps(
         manifest, ensure_ascii=False, sort_keys=True, indent=1
     ).encode("utf-8")

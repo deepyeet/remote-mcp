@@ -338,6 +338,32 @@ def _verify_resume_parent(
         manifest = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         _fail("validation_failed", generic)
+    if not isinstance(manifest, dict):
+        _fail("validation_failed", generic)
+    # R3: a completed parent job manifest (Go docstore shape) always
+    # carries schema_version 1 and a non-empty outputs list of
+    # artifact refs; a manifest without them is not a completed
+    # pipeline job, whatever its recipe/inputs claim.
+    outputs = manifest.get("outputs")
+    outputs_ok = (
+        isinstance(outputs, list)
+        and bool(outputs)
+        and all(
+            isinstance(entry, dict)
+            and isinstance(entry.get("artifact_id"), str)
+            and ARTIFACT_RE.match(entry["artifact_id"])
+            for entry in outputs
+        )
+    )
+    if (
+        type(manifest.get("schema_version")) is not int
+        or manifest.get("schema_version") != 1
+        or not outputs_ok
+        or not isinstance(manifest.get("inputs"), list)
+    ):
+        _fail("validation_failed", generic,
+              hint="resume from the completed job that produced "
+              "the review items, with identical inputs")
     parent_inputs = []
     for entry in manifest.get("inputs") or []:
         if isinstance(entry, dict):
@@ -437,22 +463,84 @@ def run(ctx: Any) -> dict[str, Any]:
         ):
             _fail("worker_crashed",
                   f"{recipe} produced no output artifact")
-        runner.promote_role(output_id, "output")
+        # B1: essential artifacts ship through their reserved cap
+        # slots even when an earlier step produced them as a
+        # non-essential role and the cap dropped them (single-source
+        # assemble fallback, contact-sheet render). Failure to ship
+        # the output degrades to a shipped variant with an explicit
+        # gap; failure to ship the contact sheet/manifest degrades
+        # to partial completion without it -- never a lost job.
+        try:
+            output_id = runner.ensure_shipped(
+                output_id, role="output", label="output.pdf",
+            )
+        except common.StepFailure as exc:
+            runner.add_gap(
+                step_id="output", error_code=exc.error_code,
+                message=(
+                    f"assembled output could not be shipped: "
+                    f"{exc.message}; a shipped per-input artifact "
+                    "is the output instead"
+                ),
+                hint=exc.hint,
+            )
+            shipped = list(runner.produced.values())
+            fallback = next(
+                (p for p in shipped
+                 if p.media_type == "application/pdf"
+                 and p.role in ("variant", "output")),
+                next(
+                    (p for p in shipped
+                     if p.role in ("variant", "output")),
+                    None,
+                ),
+            )
+            if fallback is None:
+                _fail(exc.error_code, exc.message, hint=exc.hint)
+            output_id = fallback.artifact_id
+            runner.promote_role(output_id, "output")
         if contact_id:
-            runner.promote_role(contact_id, "contact_sheet")
+            try:
+                contact_id = runner.ensure_shipped(
+                    contact_id, role="contact_sheet",
+                    label="contact-sheet.png",
+                )
+            except common.StepFailure as exc:
+                runner.add_gap(
+                    step_id="contact_sheet",
+                    error_code=exc.error_code,
+                    message=(
+                        f"contact sheet could not be shipped: "
+                        f"{exc.message}"
+                    ),
+                    hint=exc.hint,
+                )
+                contact_id = None
         manifest_bytes = common.build_manifest_bytes(
             runner,
             output_artifact_id=output_id,
             contact_sheet_artifact_id=contact_id,
             extra=outcome.get("extra_manifest"),
         )
-        manifest_id = runner.add_produced_bytes(
-            manifest_bytes,
-            media_type="application/json",
-            role="manifest",
-            retention="derivative",
-            label="pipeline-manifest.json",
-        )
+        try:
+            manifest_id = runner.add_produced_bytes(
+                manifest_bytes,
+                media_type="application/json",
+                role="manifest",
+                retention="derivative",
+                label="pipeline-manifest.json",
+            )
+        except common.StepFailure as exc:
+            manifest_id = None
+            runner.add_gap(
+                step_id="manifest", error_code=exc.error_code,
+                message=(
+                    f"pipeline manifest could not be shipped: "
+                    f"{exc.message}; the output artifact remains "
+                    "available"
+                ),
+                hint=exc.hint,
+            )
         steps_done, steps_total = runner.steps_done_total()
         data: dict[str, Any] = {
             "job_id": runner.job_id,

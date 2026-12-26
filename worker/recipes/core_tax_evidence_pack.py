@@ -182,6 +182,24 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                 for res in results
             ]
             relations = common.pair_duplicates(records)
+            # R1: exclusion only for same-artifact duplicates whose
+            # earlier copy is itself included in the pack.
+            candidate_indices = {
+                res["index"] for res in results
+                if res["output_id"]
+                and res["index"] not in excluded_date
+            }
+            excluded_exact, decisions = (
+                common.exact_duplicate_exclusions(
+                    relations,
+                    candidate_indices=candidate_indices,
+                    already_excluded_indices=excluded_date,
+                )
+            )
+            decision_by_pair = {
+                (d["left_index"], d["right_index"]): d
+                for d in decisions
+            }
             for rel in relations:
                 left, right = rel["left_index"], rel["right_index"]
                 for index, other in ((left, right), (right, left)):
@@ -192,31 +210,60 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                         "other_index": other,
                         "relation": rel["relation"],
                         "similarity": rel["similarity"],
+                        "basis": rel.get("basis"),
                     })
                     runner.set_input(index, extra={
                         "duplicates": current,
                     })
                 if rel["relation"] == "exact_duplicate":
-                    later = max(left, right)
-                    if later not in excluded_date:
-                        excluded_exact.add(later)
-                    runner.add_review(
-                        {
-                            "item_id": f"exact-duplicate-{later}",
-                            "stage": "duplicate_pairing",
-                            "reason": (
-                                f"exact_duplicate_excluded: input "
-                                f"{later} is an exact duplicate of "
-                                f"input {min(left, right)} and was "
-                                "excluded from pack assembly; the "
-                                "original artifact is preserved, "
-                                "nothing was deleted"
-                            ),
-                            "severity": "warning",
-                        },
-                        prefix="tax-evidence",
-                        input_index=later,
-                    )
+                    decision = decision_by_pair[(left, right)]
+                    earlier = decision["earlier_index"]
+                    later = decision["later_index"]
+                    if decision["action"] == "excluded":
+                        runner.add_review(
+                            {
+                                "item_id": f"exact-duplicate-{later}",
+                                "stage": "duplicate_pairing",
+                                "reason": (
+                                    f"exact_duplicate_excluded: "
+                                    f"input {later} is the same "
+                                    f"artifact as included input "
+                                    f"{earlier} and was excluded "
+                                    "from pack assembly; the "
+                                    "original artifact is preserved, "
+                                    "nothing was deleted"
+                                ),
+                                "severity": "warning",
+                            },
+                            prefix="tax-evidence",
+                            input_index=later,
+                        )
+                    elif decision["action"] == "retained":
+                        runner.add_review(
+                            {
+                                "item_id": (
+                                    f"exact-duplicate-retained-"
+                                    f"{left}-{right}"
+                                ),
+                                "stage": "duplicate_pairing",
+                                "reason": (
+                                    "exact_duplicate_retained: "
+                                    f"input {later} duplicates "
+                                    f"input {earlier} "
+                                    f"({decision['reason']}) but "
+                                    "was retained in pack assembly "
+                                    "because exclusion requires "
+                                    "the same artifact with the "
+                                    "earlier copy included; "
+                                    "confirm before filing"
+                                ),
+                                "severity": "warning",
+                            },
+                            prefix="tax-evidence",
+                            input_index=later,
+                        )
+                    # already_excluded: the date-range or first
+                    # exact-duplicate exclusion already disclosed it.
                 elif rel["relation"] in (
                     "same_purchase_pair", "possible_same_purchase",
                 ) and left not in excluded_exact and (
