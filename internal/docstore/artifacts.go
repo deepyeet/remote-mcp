@@ -1335,8 +1335,10 @@ func (s *Store) Delete(principal, artifactID, confirm string) (*DeleteResult, er
 // caller's ephemeral_sensitive preview grant (U3.3). Apply and
 // publish_clean verification look the binding up by preview artifact
 // id through here; a client-supplied hash alone is never trusted.
-// ErrNotFound when the caller has no grant or the grant carries no
-// binding.
+// ErrNotFound when the caller has no grant, the grant carries no
+// binding, or the preview grant is past its TTL: an expired preview
+// authorizes nothing, even before ReapExpired runs (same expiry
+// rule as every other grant accessor).
 func (s *Store) PreviewBinding(principal, artifactID string) (*worker.StoredPreviewBinding, error) {
 	ph, err := PrincipalHash(principal)
 	if err != nil {
@@ -1352,7 +1354,7 @@ func (s *Store) PreviewBinding(principal, artifactID string) (*worker.StoredPrev
 		return nil, err
 	}
 	g, ok := s.grants[ph][hash]
-	if !ok || g.PreviewBinding == nil {
+	if !ok || g.PreviewBinding == nil || s.grantExpired(g, s.now()) {
 		return nil, ErrNotFound
 	}
 	if g.Retention != RetentionEphemeralSensitive {

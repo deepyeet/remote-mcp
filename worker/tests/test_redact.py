@@ -679,3 +679,433 @@ def test_re_ocr_without_models_fails_closed(tmp_path):
     })
     ctx.models_dir = tmp_path / "no-models"
     assert error_code_of(lambda: redact.run(ctx)) == "model_missing"
+
+
+# --- U3.3 review regressions (probes 1-4; probe 5 is Go-side) --------
+
+
+def _assert_absent_everywhere(data: bytes, tokens, tmp_path) -> None:
+    decompressed = verify_engine.decompressed_bytes(data, tmp_path)
+    extracted = "\n".join(verify_engine.extract_text_pdfium(data))
+    for token in tokens:
+        assert token.encode() not in data, token
+        assert token.encode() not in decompressed, token
+        assert token not in extracted, token
+    inventory = verify_engine.object_inventory(data)
+    assert inventory == {c: 0 for c in verify_engine.CHANNELS}, inventory
+
+
+def test_probe1_copied_page_deep_clean(tmp_path):
+    """Unused resources pruned; PieceInfo/Metadata/OPI/ActualText/
+    Alt/E stripped anywhere in the copied graph; page stays copied."""
+    import pikepdf
+    from pikepdf import Dictionary, Name
+
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one DEEPCLEANTOKEN1", "keep one"])
+    page2 = _text_page(pdf, ["placeholder"])
+    tokens = [
+        "DEEPCLEANTOKEN1", "PIECEINFOTOKEN2", "METADATATOKEN3",
+        "OPITOKEN4", "ACTUALTOKEN5", "ALTTOKEN6", "ETOKEN7",
+        "PROPTOKEN8", "UNUSEDGSTOKEN9", "PAGEPIECETOKEN0",
+    ]
+    meta = pdf.make_stream(b"<x:xmpmeta>METADATATOKEN3</x:xmpmeta>")
+    meta.Type = Name("/Metadata")
+    meta.Subtype = Name("/XML")
+    used_form = pdf.make_stream(
+        b"BT /F1 12 Tf 0 20 Td (form public) Tj ET"
+    )
+    used_form.Type = Name("/XObject")
+    used_form.Subtype = Name("/Form")
+    used_form.BBox = pikepdf.Array([0, 0, 100, 50])
+    used_form.Resources = Dictionary(Font=Dictionary(F1=_font(pdf)))
+    used_form.PieceInfo = Dictionary(
+        App=Dictionary(Private="PIECEINFOTOKEN2")
+    )
+    used_form.Metadata = meta
+    used_form.OPI = Dictionary(F="OPITOKEN4")
+    used_form["/ActualText"] = "ACTUALTOKEN5"
+    used_form["/Alt"] = "ALTTOKEN6"
+    used_form["/E"] = "ETOKEN7"
+    image = pdf.make_stream(b"\xff\x00\x00" * 4)
+    image.Type = Name("/XObject")
+    image.Subtype = Name("/Image")
+    image.Width = 2
+    image.Height = 2
+    image.ColorSpace = Name("/DeviceRGB")
+    image.BitsPerComponent = 8
+    image.OPI = Dictionary(F="OPITOKEN4")
+    image.Metadata = meta
+    # Unreferenced carriers: hex-encoded target in an unused form,
+    # a soft-mask form under an unused ExtGState, unused Properties.
+    unused_form = pdf.make_stream(
+        b"BT <" + b"DEEPCLEANTOKEN1".hex().upper().encode()
+        + b"> Tj ET"
+    )
+    unused_form.Type = Name("/XObject")
+    unused_form.Subtype = Name("/Form")
+    unused_form.BBox = pikepdf.Array([0, 0, 100, 50])
+    unused_form.PieceInfo = Dictionary(
+        App=Dictionary(Private="PIECEINFOTOKEN2")
+    )
+    smask_form = pdf.make_stream(b"BT (UNUSEDGSTOKEN9) Tj ET")
+    smask_form.Type = Name("/XObject")
+    smask_form.Subtype = Name("/Form")
+    smask_form.BBox = pikepdf.Array([0, 0, 100, 50])
+    page2.Resources = Dictionary(
+        Font=Dictionary(F1=_font(pdf)),
+        XObject=Dictionary(
+            UsedForm=used_form, UsedImage=image,
+            UnusedForm=unused_form,
+        ),
+        ExtGState=Dictionary(
+            GSUnused=Dictionary(
+                Type=Name("/ExtGState"), CA=0.5,
+                SMask=Dictionary(
+                    S=Name("/Luminosity"), G=smask_form
+                ),
+            )
+        ),
+        Properties=Dictionary(
+            P1=Dictionary(ActualText="PROPTOKEN8", MCID=0),
+            PUnused=Dictionary(ActualText="PROPTOKEN8"),
+        ),
+    )
+    page2.Contents = pdf.make_stream(
+        b"/Span /P1 BDC BT /F1 14 Tf 72 720 Td "
+        b"(Page two public) Tj ET EMC "
+        b"q 100 0 0 50 72 600 cm /UsedForm Do Q "
+        b"q 50 0 0 50 72 500 cm /UsedImage Do Q"
+    )
+    page2.PieceInfo = Dictionary(
+        App=Dictionary(Private="PAGEPIECETOKEN0")
+    )
+    page2.Metadata = meta
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+
+    ctx, _ = make_ctx(tmp_path, buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "DEEPCLEANTOKEN1"}],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    # Page 2 was deep-cleaned and copied, not rasterized.
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1]
+    out = produced_bytes(ctx, result)
+    extracted = verify_engine.extract_text_pdfium(out)
+    assert "Page two public" in extracted[1]
+    _assert_absent_everywhere(out, tokens, tmp_path)
+
+
+def test_probe1_carrier_pages_promoted(tmp_path):
+    """Inline ActualText and nested /OC carriers rasterize."""
+    import pikepdf
+    from pikepdf import Dictionary, Name
+
+    def build(kind: str) -> bytes:
+        pdf = pikepdf.new()
+        _text_page(pdf, ["Page one CARRIERTOKEN1"])
+        page2 = _text_page(pdf, ["placeholder"])
+        if kind == "inline":
+            page2.Contents = pdf.make_stream(
+                b"/Span << /ActualText (INLINETOKEN2) >> BDC "
+                b"BT /F1 14 Tf 72 720 Td (Page two public) Tj "
+                b"ET EMC"
+            )
+        else:
+            form = pdf.make_stream(
+                b"BT /F1 12 Tf 0 20 Td (OCTOKEN3) Tj ET"
+            )
+            form.Type = Name("/XObject")
+            form.Subtype = Name("/Form")
+            form.BBox = pikepdf.Array([0, 0, 200, 50])
+            form.Resources = Dictionary(
+                Font=Dictionary(F1=_font(pdf))
+            )
+            form.OC = Dictionary(
+                Type=Name("/OCG"), Name="hidden layer"
+            )
+            page2.Resources = Dictionary(
+                Font=Dictionary(F1=_font(pdf)),
+                XObject=Dictionary(LayerForm=form),
+            )
+            page2.Contents = pdf.make_stream(
+                b"BT /F1 14 Tf 72 720 Td (Page two public) Tj ET "
+                b"q 200 0 0 50 72 600 cm /LayerForm Do Q"
+            )
+        buf = io.BytesIO()
+        pdf.save(buf, compress_streams=False)
+        return buf.getvalue()
+
+    for kind, token in (("inline", "INLINETOKEN2"),
+                        ("oc", "OCTOKEN3")):
+        ctx, _ = make_ctx(tmp_path / kind, build(kind), {
+            "mode": "preview",
+            "targets": [{"kind": "text", "query": "CARRIERTOKEN1"}],
+            "re_ocr": False,
+        })
+        result = redact.run(ctx)
+        assert result["data"]["verification_report"][
+            "affected_pages"
+        ] == [1, 2], kind
+        out = produced_bytes(ctx, result)
+        _assert_absent_everywhere(
+            out, ["CARRIERTOKEN1", token], tmp_path
+        )
+
+
+def test_probe1_inherited_resources_materialized_and_pruned(tmp_path):
+    import pikepdf
+    from pikepdf import Dictionary, Name
+
+    pdf = pikepdf.new()
+    _text_page(pdf, ["Page one INHERITTOKEN1"])
+    page2 = _text_page(pdf, ["placeholder"])
+    unused = pdf.make_stream(b"BT (INHERITTOKEN1) Tj ET")
+    unused.Type = Name("/XObject")
+    unused.Subtype = Name("/Form")
+    unused.BBox = pikepdf.Array([0, 0, 100, 50])
+    # Resources live on the Pages node; page 2 inherits them.
+    pdf.Root.Pages.Resources = Dictionary(
+        Font=Dictionary(F1=_font(pdf)),
+        XObject=Dictionary(UnusedForm=unused),
+    )
+    del page2.Resources
+    page2.Contents = pdf.make_stream(
+        b"BT /F1 14 Tf 72 720 Td (Inherited public) Tj ET"
+    )
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    ctx, _ = make_ctx(tmp_path, buf.getvalue(), {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "INHERITTOKEN1"}],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1]
+    out = produced_bytes(ctx, result)
+    assert "Inherited public" in verify_engine.extract_text_pdfium(
+        out
+    )[1]
+    _assert_absent_everywhere(out, ["INHERITTOKEN1"], tmp_path)
+
+
+def _custom_string_pdf(page1_lines, custom_value: str) -> bytes:
+    import pikepdf
+    from pikepdf import Dictionary, Name
+
+    pdf = pikepdf.new()
+    _text_page(pdf, page1_lines)
+    page2 = _text_page(pdf, ["Page two public"])
+    form = pdf.make_stream(b"BT /F1 12 Tf 0 20 Td (form) Tj ET")
+    form.Type = Name("/XObject")
+    form.Subtype = Name("/Form")
+    form.BBox = pikepdf.Array([0, 0, 100, 50])
+    form.Resources = Dictionary(Font=Dictionary(F1=_font(pdf)))
+    form.CustomNote = custom_value
+    page2.Resources = Dictionary(
+        Font=Dictionary(F1=_font(pdf)),
+        XObject=Dictionary(UsedForm=form),
+    )
+    page2.Contents = pdf.make_stream(
+        b"BT /F1 14 Tf 72 720 Td (Page two public) Tj ET "
+        b"q 100 0 0 50 72 600 cm /UsedForm Do Q"
+    )
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    return buf.getvalue()
+
+
+def test_probe2_locate_always_searches_graph(tmp_path):
+    """Regex/PII/text second occurrences in the graph are found
+    even when page text already matched (or never did)."""
+    # Regex: page match + different graph-only match on copied page.
+    data = _custom_string_pdf(["Ref ZX-11111 here"], "note ZX-22222")
+    ctx, _ = make_ctx(tmp_path / "regex", data, {
+        "mode": "preview",
+        "targets": [{"kind": "regex", "pattern": r"ZX-\d+"}],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1, 2]
+    _assert_absent_everywhere(
+        produced_bytes(ctx, result), ["ZX-11111", "ZX-22222"],
+        tmp_path,
+    )
+    # PII: graph-only email, no page-text hit at all.
+    data = _custom_string_pdf(
+        ["Only public text"], "mail graph.only@example.org"
+    )
+    ctx, _ = make_ctx(tmp_path / "pii", data, {
+        "mode": "preview",
+        "targets": [{"kind": "pii", "categories": ["email"]}],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [2]
+    _assert_absent_everywhere(
+        produced_bytes(ctx, result), ["graph.only@example.org"],
+        tmp_path,
+    )
+    # Text: case-variant second occurrence in the graph.
+    data = _custom_string_pdf(
+        ["Secret GRAPHSECRET99 here"], "graphsecret99"
+    )
+    ctx, _ = make_ctx(tmp_path / "text", data, {
+        "mode": "preview",
+        "targets": [{"kind": "text", "query": "GRAPHSECRET99"}],
+        "re_ocr": False,
+    })
+    result = redact.run(ctx)
+    assert result["data"]["verification_report"][
+        "affected_pages"
+    ] == [1, 2]
+    out = produced_bytes(ctx, result)
+    assert b"graphsecret99" not in out.lower()
+
+
+def _carrier_doc(payload: bytes | str, *, stream: bool) -> bytes:
+    import pikepdf
+
+    pdf = pikepdf.new()
+    page = _text_page(pdf, ["Only public text"])
+    if stream:
+        page.CustomStream = pdf.make_stream(payload)  # type: ignore[arg-type]
+    else:
+        page.CustomNote = payload
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    return buf.getvalue()
+
+
+def test_probe3_verify_decodes_encoded_needles(tmp_path):
+    needle = "ENCODEDSECRET42"
+    cases = {
+        "hex": (
+            _carrier_doc(
+                needle.encode().hex().upper().encode(), stream=True
+            ),
+            {},
+        ),
+        "octal": (
+            _carrier_doc(
+                "".join(
+                    f"\\{byte:03o}" for byte in needle.encode()
+                ).encode(),
+                stream=True,
+            ),
+            {},
+        ),
+        "utf16le": (
+            _carrier_doc(needle.encode("utf-16-le"), stream=True),
+            {},
+        ),
+        "casefold": (
+            _carrier_doc(needle.lower(), stream=False),
+            {"insensitive_needles": [needle]},
+        ),
+        "whitespace": (
+            _carrier_doc("ENCODED   SECRET42\n", stream=False),
+            {},
+        ),
+        "dehyphenated": (
+            _carrier_doc("ENCODED-\nSECRET42", stream=False),
+            {},
+        ),
+        "compact": (
+            _carrier_doc("ENCODEDSECRET 42", stream=False),
+            {},
+        ),
+    }
+    # Whitespace/compact needles are the spaced form.
+    spaced = "ENCODED SECRET42"
+    for name, (data, kwargs) in cases.items():
+        use_needle = spaced if name in ("whitespace", "compact") \
+            else needle
+        if name == "dehyphenated":
+            use_needle = needle
+        with pytest.raises(verify_engine.ResidueError):
+            verify_engine.verify_output(
+                data, needles=[use_needle], tmp_dir=tmp_path,
+                **kwargs,
+            )
+    # Control: clean document passes with the same needle absent.
+    clean = born_pdf(["Only public text"])
+    report = verify_engine.verify_output(
+        clean, needles=[needle], tmp_dir=tmp_path
+    )
+    assert report["residue_count"] == 0
+
+
+def test_probe3_locate_whitespace_and_hyphenation(tmp_path):
+    for name, lines, query in (
+        ("space", ["SECRET", "TOKENXYZ", "keep"], "SECRET TOKENXYZ"),
+        ("hyphen", ["SEC-", "RETTOKENXYZ", "keep"], "SECRETTOKENXYZ"),
+    ):
+        ctx, _ = make_ctx(tmp_path / name, born_pdf(lines), {
+            "mode": "preview",
+            "targets": [{"kind": "text", "query": query}],
+            "re_ocr": False,
+        })
+        result = redact.run(ctx)
+        assert result["data"]["redacted_regions"] >= 1, name
+        out = produced_bytes(ctx, result)
+        extracted = "\n".join(
+            verify_engine.extract_text_pdfium(out)
+        )
+        assert "SECRET" not in extracted, name
+        assert "TOKENXYZ" not in extracted, name
+
+
+def test_probe4_detectors_over_streams_and_strings(tmp_path):
+    import pikepdf
+
+    pdf = pikepdf.new()
+    page = _text_page(pdf, ["Only public text"])
+    page.CustomNote = "ref ZX-98765"
+    page.CustomStream = pdf.make_stream(
+        b"contact stream.only@example.org for details"
+    )
+    buf = io.BytesIO()
+    pdf.save(buf, compress_streams=False)
+    with pytest.raises(verify_engine.ResidueError) as excinfo:
+        verify_engine.verify_output(
+            buf.getvalue(),
+            needles=[],
+            regex_finders=[
+                lambda text: [
+                    (m.start(), m.end())
+                    for m in re.finditer(r"ZX-\d+", text)
+                ]
+            ],
+            pii_detector=lambda text: [
+                (m.start(), m.end(), "email")
+                for m in re.finditer(
+                    r"[\w.]+@example\.org", text
+                )
+            ],
+            tmp_dir=tmp_path,
+        )
+    assert excinfo.value.report["detector_rerun_hits"] > 0
+    # Control: detectors over a clean document stay silent.
+    report = verify_engine.verify_output(
+        born_pdf(["Only public text"]),
+        needles=[],
+        regex_finders=[
+            lambda text: [
+                (m.start(), m.end())
+                for m in re.finditer(r"ZX-\d+", text)
+            ]
+        ],
+        tmp_dir=tmp_path,
+    )
+    assert report["detector_rerun_hits"] == 0

@@ -15,17 +15,28 @@ the frozen VerificationReport enum) by four independent routes:
 2. Byte search over the raw output and over a decompressed
    serialization (``qpdf --qdf`` when present, otherwise a pikepdf
    save with streams decompressed and object streams disabled --
-   the same streams qdf would expose), for every needle in UTF-8
-   and UTF-16BE, plus a split-halves check for long needles (a
-   token split across two TJ strings must not survive as halves).
+   the same streams qdf would expose), for every needle in UTF-8,
+   UTF-16BE and UTF-16LE, in hex-string and octal-escaped literal
+   form, plus a split-halves check for long needles (a token split
+   across two TJ strings must not survive as halves). Needles from
+   case-insensitive targets are also searched casefolded, and every
+   needle is searched whitespace-collapsed and dehyphenated over
+   the text haystacks, so a survivor split by line breaks, extra
+   spaces, or end-of-line hyphenation still counts.
 3. Detector re-run: caller-supplied regex patterns and PII detector
-   over the extracted text.
+   over the extracted text AND over every string value, content
+   string operand (hex/octal decoded by the content parser), and
+   text-like stream in the reachable graph, in original and
+   whitespace-collapsed/dehyphenated form.
 4. Clean object inventory: no document-level hidden channel keys
    (Info/XMP, Outlines, Names/EmbeddedFiles, AcroForm,
-   OCProperties, OpenAction, AA, AF, Perms, JavaScript) and no
-   page-level Annots/Thumb/Metadata/PieceInfo/AA/AF anywhere in
-   the reachable graph, plus a single-revision check (exactly one
-   %%EOF / startxref tail, i.e. no incremental history).
+   OCProperties, OpenAction, AA, AF, Perms, JavaScript), no
+   page-level Annots/Thumb/Metadata/PieceInfo/AA/AF, and none of
+   PieceInfo/Metadata/OC/ActualText/Alt/E/OPI (or the other
+   hidden-channel keys in ``_ANY_FORBIDDEN``) anywhere in the
+   reachable graph or in inline marked-content property dicts,
+   plus a single-revision check (exactly one %%EOF / startxref
+   tail, i.e. no incremental history).
 
 Mask uniformity (variance == 0, all black inside each burned
 region) and outside-mask SSIM (>= 0.995) are computed from the
@@ -66,6 +77,8 @@ _ROOT_FORBIDDEN = {
     "/Outlines": "outlines",
     "/AcroForm": "acroform_values",
     "/OCProperties": "ocr_layer",
+    "/OCGs": "ocr_layer",
+    "/VE": "ocr_layer",
     "/OpenAction": "annotations",
     "/AA": "annotations",
     "/AF": "embedded_files",
@@ -81,15 +94,61 @@ _PAGE_FORBIDDEN = {
     "/AA": "annotations",
     "/AF": "embedded_files",
 }
-# Keys forbidden on ANY reachable dictionary.
+# Keys forbidden on ANY reachable dictionary: hidden-text and
+# metadata carriers wherever they hang (page, form/image XObject,
+# pattern, ExtGState, structure element, property list...), not
+# just at page/catalog level. /OC anywhere means optional content
+# survived into a document with no OCProperties to govern it.
 _ANY_FORBIDDEN = {
     "/JS": "annotations",
     "/JavaScript": "annotations",
     "/EmbeddedFile": "embedded_files",
+    "/EmbeddedFiles": "embedded_files",
     "/Filespec": "embedded_files",
+    "/PieceInfo": "info_dict",
+    "/Metadata": "xmp_metadata",
+    "/OC": "ocr_layer",
+    "/OCProperties": "ocr_layer",
+    "/ActualText": "body_text",
+    "/Alt": "body_text",
+    "/E": "body_text",
+    "/OPI": "embedded_files",
+    "/AA": "annotations",
+    "/AF": "embedded_files",
+    "/Annots": "annotations",
+    "/Thumb": "thumbnails",
+    "/StructParents": "body_text",
+    "/StructParent": "body_text",
+    "/StructTreeRoot": "body_text",
+    "/MarkInfo": "body_text",
+    "/CreationDate": "info_dict",
+    "/ModDate": "info_dict",
+    "/OpenAction": "annotations",
+    "/AcroForm": "acroform_values",
+    "/Outlines": "outlines",
+    "/Names": "embedded_files",
+    "/Collection": "embedded_files",
+    "/Perms": "acroform_values",
+    "/SpiderInfo": "info_dict",
+    "/Legal": "info_dict",
 }
 
 _MAX_WALK_STEPS = 500_000
+# Graph text extraction caps. A stream larger than the text cap is
+# still byte-searched whole (needle encodings); only its decoded
+# text variants / detector haystack are truncated to the head,
+# where embedded metadata (EXIF/XMP) lives.
+_MAX_STREAM_TEXT_BYTES = 4 << 20
+_MAX_GRAPH_TEXT_CHARS = 16 << 20
+_MAX_RAW_STREAM_BYTES = 64 << 20
+# String values under these keys are structural (font CID system,
+# language tag, default appearance, binary id), not document text:
+# detectors do not run over them, or every Type0 font's
+# Registry/Ordering would be a regex/PII hit.
+_STRUCTURAL_STRING_KEYS = {"/Registry", "/Ordering", "/Lang", "/DA", "/ID"}
+# Traversal must not follow parent/page back-references (cycles,
+# and the catalog is not part of a copied page's graph).
+_NO_FOLLOW_KEYS = {"/Parent", "/P", "/Pg"}
 
 
 class ResidueError(RuntimeError):
@@ -171,6 +230,323 @@ def extra_pii_spans(
         out.append((start, end, category))
         occupied = end
     return out
+
+
+# --- decoding / normalization helpers ---------------------------------
+#
+# Shared by location (worker/ops/redact.py) and verification so the
+# two sides search the same decoded forms: a needle hidden as a
+# hex string, an octal-escaped literal, UTF-16LE bytes, a case
+# variant, or split by whitespace/hyphenation must be found by
+# both, or the proof is weaker than the leak.
+
+
+def dehyphenate(text: str) -> str:
+    """Join end-of-line hyphenation: ``SEC-\\nRET`` -> ``SECRET``.
+
+    Also drops soft hyphens and treats unicode hyphens as ``-``.
+    A hyphen followed by any whitespace run is a line-break
+    hyphen for this purpose (fail-closed: ``well- known`` joins).
+    """
+    text = text.replace("\u00ad", "")
+    for ch in ("\u2010", "\u2011", "\u2212"):
+        text = text.replace(ch, "-")
+    return re.sub(r"-[ \t\r\n\f\v]+", "", text)
+
+
+def normalize_collapse(text: str) -> str:
+    """Dehyphenated, whitespace runs collapsed to one space."""
+    return re.sub(r"\s+", " ", dehyphenate(text)).strip()
+
+
+def normalize_compact(text: str) -> str:
+    """Dehyphenated, all whitespace removed (split-token form)."""
+    return re.sub(r"\s+", "", dehyphenate(text))
+
+
+def decode_variants(raw: bytes) -> list[str]:
+    """Text decodings of raw PDF string/stream bytes.
+
+    PDF text strings are PDFDocEncoding or UTF-16BE, but a carrier
+    can stash UTF-8 or UTF-16LE bytes in a string or stream where
+    the spec decoding yields gibberish; every plausible decoding
+    is a haystack. Latin-1 is the byte-preserving fallback.
+    """
+    out: list[str] = []
+    seen: set[str] = set()
+
+    def add(text: str) -> None:
+        text = text.replace("\x00", "").replace("\ufeff", "")
+        if text and text not in seen:
+            seen.add(text)
+            out.append(text)
+
+    if raw.startswith((b"\xfe\xff", b"\xff\xfe")):
+        add(raw.decode("utf-16", "ignore"))
+    add(raw.decode("utf-8", "ignore"))
+    # UTF-16 without a BOM only when the null-byte pattern says so;
+    # otherwise every ASCII string decodes to printable CJK
+    # gibberish that detectors would run over.
+    if len(raw) >= 4:
+        even_nulls = raw[0::2].count(0) / max(1, len(raw[0::2]))
+        odd_nulls = raw[1::2].count(0) / max(1, len(raw[1::2]))
+        if odd_nulls > 0.3 and even_nulls < 0.1:
+            add(raw.decode("utf-16-le", "ignore"))
+        if even_nulls > 0.3 and odd_nulls < 0.1:
+            add(raw.decode("utf-16-be", "ignore"))
+    if any(byte >= 128 for byte in raw):
+        add(raw.decode("latin-1", "ignore"))
+    return out
+
+
+def is_text_like(text: str) -> bool:
+    """Mostly printable text (detector haystack quality gate)."""
+    if not text:
+        return False
+    sample = text[:8192]
+    printable = sum(
+        1 for ch in sample if ch.isprintable() or ch in "\r\n\t"
+    )
+    return printable >= 0.9 * len(sample)
+
+
+def needle_byte_forms(needle: str) -> list[bytes]:
+    """Encoded byte forms a needle can hide in inside a PDF.
+
+    Plain UTF-8 / UTF-16BE / UTF-16LE, hex-string form (upper,
+    lower, space-separated byte pairs), and fully octal-escaped
+    literal-string form. Partially-escaped literals and inline
+    dict strings are covered by content-operand parsing, which
+    decodes string operands properly.
+    """
+    forms: list[bytes] = []
+    seen: set[bytes] = set()
+    raw = needle.encode("utf-8", "ignore")
+    candidates = [
+        raw,
+        needle.encode("utf-16-be", "ignore"),
+        needle.encode("utf-16-le", "ignore"),
+    ]
+    if raw:
+        hexed = raw.hex()
+        candidates.append(hexed.upper().encode("ascii"))
+        candidates.append(hexed.encode("ascii"))
+        candidates.append(
+            " ".join(
+                hexed[i:i + 2] for i in range(0, len(hexed), 2)
+            ).upper().encode("ascii")
+        )
+        candidates.append(
+            "".join(f"\\{byte:03o}" for byte in raw).encode("ascii")
+        )
+    for form in candidates:
+        if form and form not in seen:
+            seen.add(form)
+            forms.append(form)
+    return forms
+
+
+def _operand_strings(obj: Any, out: list[str], names: set[str],
+                     carrier: list[bool]) -> None:
+    """Collect string/name operands recursively from one operand."""
+    import pikepdf
+
+    if isinstance(obj, pikepdf.String):
+        try:
+            out.append(str(obj))
+        except Exception:
+            pass
+        try:
+            for variant in decode_variants(bytes(obj)):
+                if variant not in out:
+                    out.append(variant)
+        except Exception:
+            pass
+    elif isinstance(obj, pikepdf.Name):
+        names.add(str(obj))
+    elif isinstance(obj, pikepdf.Dictionary):
+        for key, value in obj.items():
+            if str(key) in _ANY_FORBIDDEN:
+                carrier[0] = True
+            _operand_strings(value, out, names, carrier)
+    elif isinstance(obj, pikepdf.Array):
+        for value in obj:
+            _operand_strings(value, out, names, carrier)
+
+
+def content_stream_info(stream: Any) -> dict[str, Any]:
+    """Parse one content stream: names, string operands, carriers.
+
+    ``names`` is every Name operand (resource references included,
+    over-approximate on purpose). ``texts`` is each string operand
+    decoded (hex/octal literal forms are decoded by pikepdf's
+    parser) plus the operands joined with and without spaces, so
+    a token split across TJ strings is one haystack. ``carrier``
+    is True when inline marked content carries ActualText/Alt/E/
+    OC or another forbidden key, or an /OC BDC/DP operator runs:
+    such a page cannot be copied safely. ``parse_failed`` means
+    the stream could not be parsed at all (also not copyable).
+    """
+    import pikepdf
+
+    info: dict[str, Any] = {
+        "names": set(), "texts": [], "carrier": False,
+        "parse_failed": False,
+    }
+    try:
+        instructions = pikepdf.parse_content_stream(stream)
+    except Exception:
+        info["parse_failed"] = True
+        info["carrier"] = True
+        return info
+    strings: list[str] = []
+    carrier = [False]
+    for operands, operator in instructions:
+        op = str(operator)
+        operand_list = list(operands)
+        if op in ("BDC", "DP") and operand_list and (
+            str(operand_list[0]) == "/OC"
+        ):
+            carrier[0] = True
+        for operand in operand_list:
+            _operand_strings(
+                operand, strings, info["names"], carrier
+            )
+    info["carrier"] = carrier[0]
+    texts = list(dict.fromkeys(s for s in strings if s))
+    if len(texts) > 1:
+        texts.append("".join(texts))
+        texts.append(" ".join(texts))
+    info["texts"] = texts
+    return info
+
+
+def extract_graph_texts(start_nodes: Sequence[Any]) -> dict[str, Any]:
+    """All text hiding in a reachable object graph.
+
+    Returns ``texts`` (needle haystacks: string values in every
+    decoding, content string operands, decoded stream variants),
+    ``detector_texts`` (the subset regex/PII detectors may run
+    over: non-structural string values, content operands, and
+    text-like non-content streams), ``raw_streams`` (decoded
+    stream bytes for encoded-needle byte search, total-capped),
+    and ``truncated`` when a cap cut the walk short.
+    """
+    import pikepdf
+
+    texts: list[str] = []
+    detector_texts: list[str] = []
+    raw_streams: list[bytes] = []
+    seen_texts: set[str] = set()
+    total_chars = 0
+    total_raw = 0
+    truncated = False
+    text_truncated = False
+
+    def add_text(text: str, detector: bool) -> None:
+        nonlocal total_chars, truncated, text_truncated
+        if not text or text in seen_texts:
+            return
+        if total_chars + len(text) > _MAX_GRAPH_TEXT_CHARS:
+            truncated = True
+            text_truncated = True
+            return
+        seen_texts.add(text)
+        total_chars += len(text)
+        texts.append(text)
+        if detector:
+            detector_texts.append(text)
+
+    seen_objgens: set[tuple[int, int]] = set()
+    # Stack entries: (obj, context_key, is_content_stream)
+    stack: list[tuple[Any, str, bool]] = [
+        (node, "", False) for node in start_nodes if node is not None
+    ]
+    steps = 0
+    while stack:
+        steps += 1
+        if steps > _MAX_WALK_STEPS:
+            truncated = True
+            text_truncated = True
+            break
+        obj, context_key, is_content = stack.pop()
+        try:
+            og = obj.objgen
+        except Exception:
+            og = (0, 0)
+        if og != (0, 0):
+            if og in seen_objgens:
+                continue
+            seen_objgens.add(og)
+        try:
+            if isinstance(obj, pikepdf.String):
+                structural = context_key in _STRUCTURAL_STRING_KEYS
+                try:
+                    add_text(str(obj), not structural)
+                except Exception:
+                    pass
+                try:
+                    for variant in decode_variants(bytes(obj)):
+                        add_text(variant, not structural)
+                except Exception:
+                    pass
+            elif isinstance(obj, pikepdf.Stream):
+                subtype = str(obj.get("/Subtype", ""))
+                obj_type = str(obj.get("/Type", ""))
+                content_like = is_content or subtype in (
+                    "/Form", "/Pattern",
+                ) or obj_type == "/Pattern"
+                raw = b""
+                try:
+                    raw = obj.read_bytes()
+                except Exception:
+                    raw = b""
+                if raw:
+                    if total_raw + len(raw) <= _MAX_RAW_STREAM_BYTES:
+                        raw_streams.append(raw)
+                        total_raw += len(raw)
+                    else:
+                        truncated = True
+                if content_like:
+                    info = content_stream_info(obj)
+                    for text in info["texts"]:
+                        add_text(text, True)
+                elif context_key not in (
+                    "/ToUnicode", "/FontFile", "/FontFile2",
+                    "/FontFile3", "/ICCProfile",
+                ) and subtype != "/Image":
+                    head = raw[:_MAX_STREAM_TEXT_BYTES]
+                    for variant in decode_variants(head):
+                        add_text(variant, is_text_like(variant))
+                for key, value in obj.items():
+                    key = str(key)
+                    if key in _NO_FOLLOW_KEYS:
+                        continue
+                    stack.append((
+                        value, key,
+                        key == "/Contents" or context_key == "/CharProcs",
+                    ))
+            elif isinstance(obj, pikepdf.Dictionary):
+                for key, value in obj.items():
+                    key = str(key)
+                    if key in _NO_FOLLOW_KEYS:
+                        continue
+                    stack.append((
+                        value, key,
+                        key == "/Contents" or context_key == "/CharProcs",
+                    ))
+            elif isinstance(obj, pikepdf.Array):
+                for value in obj:
+                    stack.append((value, context_key, is_content))
+        except Exception:
+            continue
+    return {
+        "texts": texts,
+        "detector_texts": detector_texts,
+        "raw_streams": raw_streams,
+        "truncated": truncated,
+        "text_truncated": text_truncated,
+    }
 
 
 # --- text extraction routes ------------------------------------------
@@ -310,16 +686,19 @@ def object_inventory(data: bytes) -> dict[str, int]:
                 if key in page:
                     counts[channel] += 1
         # Reachable-graph walk for anywhere-forbidden keys and
-        # typed hidden-channel streams/dicts.
+        # typed hidden-channel streams/dicts. Content streams are
+        # also parsed: inline marked-content property dicts
+        # (ActualText/Alt/E) and /OC operators live inside stream
+        # bytes, invisible to the dict walk.
         seen: set[tuple[int, int]] = set()
-        stack: list[Any] = [root]
+        stack: list[tuple[Any, str, bool]] = [(root, "", False)]
         steps = 0
         while stack:
             steps += 1
             if steps > _MAX_WALK_STEPS:
                 counts["body_text"] += 1
                 break
-            obj = stack.pop()
+            obj, context_key, is_content = stack.pop()
             try:
                 og = obj.objgen
             except Exception:
@@ -328,13 +707,17 @@ def object_inventory(data: bytes) -> dict[str, int]:
                 if og in seen:
                     continue
                 seen.add(og)
-            if isinstance(obj, pikepdf.Dictionary):
+            if isinstance(obj, (pikepdf.Dictionary, pikepdf.Stream)):
                 obj_type = str(obj.get("/Type", ""))
                 subtype = str(obj.get("/Subtype", ""))
                 if obj_type == "/Metadata" or subtype == "/XML":
                     counts["xmp_metadata"] += 1
                 if obj_type == "/EmbeddedFile":
                     counts["embedded_files"] += 1
+                if obj_type in ("/OCG", "/OCMD"):
+                    counts["ocr_layer"] += 1
+                if "/Usage" in obj and "/Name" in obj:
+                    counts["ocr_layer"] += 1
                 if obj_type == "/Annot" or (
                     subtype in ("/Text", "/FreeText", "/FileAttachment",
                                 "/Widget", "/Link", "/Stamp")
@@ -343,26 +726,35 @@ def object_inventory(data: bytes) -> dict[str, int]:
                     counts["annotations"] += 1
                 if "/FT" in obj and "/T" in obj:
                     counts["acroform_values"] += 1
+                if isinstance(obj, pikepdf.Stream) and (
+                    is_content or subtype in ("/Form", "/Pattern")
+                    or obj_type == "/Pattern"
+                ):
+                    info = content_stream_info(obj)
+                    if info["carrier"] or info["parse_failed"]:
+                        counts["body_text"] += 1
                 for key, value in obj.items():
-                    channel = _ANY_FORBIDDEN.get(str(key))
-                    if channel:
-                        counts[channel] += 1
-                    stack.append(value)
+                    key = str(key)
+                    # Resource entry names are arbitrary names, not
+                    # hidden-channel keys: a font named /E inside
+                    # /Resources/Font is not expansion text.
+                    if not context_key.startswith("/Resources/"):
+                        channel = _ANY_FORBIDDEN.get(key)
+                        if channel:
+                            counts[channel] += 1
+                    if key in _NO_FOLLOW_KEYS:
+                        continue
+                    child_context = key
+                    if context_key == "/Resources":
+                        child_context = "/Resources" + key
+                    stack.append((
+                        value, child_context,
+                        key == "/Contents"
+                        or context_key == "/CharProcs",
+                    ))
             elif isinstance(obj, pikepdf.Array):
-                stack.extend(list(obj))
-            elif isinstance(obj, pikepdf.Stream):
-                # Stream dict keys ride on the stream object itself.
-                obj_type = str(obj.get("/Type", ""))
-                subtype = str(obj.get("/Subtype", ""))
-                if obj_type == "/Metadata" or subtype == "/XML":
-                    counts["xmp_metadata"] += 1
-                if obj_type == "/EmbeddedFile":
-                    counts["embedded_files"] += 1
-                for key, value in obj.items():
-                    channel = _ANY_FORBIDDEN.get(str(key))
-                    if channel:
-                        counts[channel] += 1
-                    stack.append(value)
+                for value in obj:
+                    stack.append((value, context_key, is_content))
     # Incremental history: a fresh single-revision file has exactly
     # one %%EOF and one startxref. Extra revisions mean superseded
     # objects (the incremental_update sentinel channel) survive.
@@ -466,6 +858,8 @@ def verify_output(
     *,
     needles: Sequence[str],
     word_needles: Sequence[str] = (),
+    insensitive_needles: Sequence[str] = (),
+    word_insensitive_needles: Sequence[str] = (),
     regex_finders: Sequence[Callable[[str], Sequence[Any]]] = (),
     pii_detector: Callable[[str], Sequence[Any]] | None = None,
     affected_pages: Sequence[int] = (),
@@ -483,62 +877,135 @@ def verify_output(
     page (the op computes them inline to bound memory).
     ``word_needles`` (whole_word text targets) count only as
     standalone words, never as substrings of larger words.
+    ``insensitive_needles`` / ``word_insensitive_needles`` are the
+    subsets from case-insensitive targets, searched casefolded;
+    every needle is also searched whitespace-collapsed and
+    dehyphenated (whole-word needles: collapsed only, so word
+    boundaries survive) over extracted text plus every string,
+    content operand, and text-like stream in the graph.
     """
-    unique_needles = sorted({n for n in needles if n})
+    import pikepdf
+
     page_texts = extract_text_pdfium(data)
     joined_text = "\n".join(page_texts)
     poppler_text = extract_text_pdftotext(data, tmp_dir)
     decompressed = decompressed_bytes(data, tmp_dir)
     inventory = object_inventory(data)
+    with pikepdf.open(io.BytesIO(data)) as pdf:
+        starts: list[Any] = [pdf.Root]
+        try:
+            starts.append(pdf.docinfo)
+        except Exception:
+            pass
+        graph = extract_graph_texts(starts)
+
+    extracted = [joined_text]
+    if poppler_text is not None:
+        extracted.append(poppler_text)
+    variant_haystacks: list[tuple[str, str, str]] = []
+    seen_variants: set[tuple[str, str]] = set()
+    for text in dict.fromkeys(extracted + graph["texts"]):
+        for kind, variant in (
+            ("identity", text),
+            ("collapse", normalize_collapse(text)),
+            ("compact", normalize_compact(text)),
+        ):
+            if variant and (kind, variant) not in seen_variants:
+                seen_variants.add((kind, variant))
+                variant_haystacks.append(
+                    (kind, variant, variant.casefold())
+                )
+    detector_haystacks: list[str] = []
+    seen_detector: set[str] = set()
+    for text in extracted + graph["detector_texts"]:
+        for variant in (text, normalize_collapse(text)):
+            if variant and variant not in seen_detector:
+                seen_detector.add(variant)
+                detector_haystacks.append(variant)
 
     residue = 0
-    # Needle routes: extracted text (pdfium + poppler), raw bytes,
-    # decompressed bytes; UTF-8 + UTF-16BE; split halves for long
-    # needles in decompressed bytes. Single-character needles are
-    # counted in extracted text only (raw-byte search for one
-    # letter is meaningless); location already burned every page
-    # containing them, so any extracted survivor is residue.
-    haystacks_text = [joined_text]
-    if poppler_text is not None:
-        haystacks_text.append(poppler_text)
-    for needle in unique_needles:
-        for haystack in haystacks_text:
-            residue += haystack.count(needle)
+    if graph["text_truncated"]:
+        residue += 1
+    transforms = {
+        "identity": lambda t: t,
+        "collapse": normalize_collapse,
+        "compact": normalize_compact,
+    }
+
+    def count_needle(needle: str, casefold: bool,
+                     whole_word: bool) -> int:
+        hits = 0
+        for kind, haystack, folded in variant_haystacks:
+            if whole_word and kind == "compact":
+                continue
+            variant_needle = transforms[kind](needle)
+            if not variant_needle:
+                continue
+            if whole_word:
+                pattern = re.compile(
+                    r"(?<![0-9A-Za-z_])"
+                    + re.escape(
+                        variant_needle.casefold()
+                        if casefold else variant_needle
+                    )
+                    + r"(?![0-9A-Za-z_])"
+                )
+                hits += len(pattern.findall(
+                    folded if casefold else haystack
+                ))
+            elif casefold:
+                hits += folded.count(variant_needle.casefold())
+            else:
+                hits += haystack.count(variant_needle)
+        if whole_word:
+            for encoding in ("utf-8", "utf-16-be", "utf-16-le"):
+                decoded = decompressed.decode(encoding, "ignore")
+                for variant in (decoded, normalize_collapse(decoded)):
+                    pattern = re.compile(
+                        r"(?<![0-9A-Za-z_])"
+                        + re.escape(
+                            needle.casefold() if casefold else needle
+                        )
+                        + r"(?![0-9A-Za-z_])"
+                    )
+                    hits += len(pattern.findall(
+                        variant.casefold() if casefold else variant
+                    ))
+            return hits
         if len(needle) < 2:
-            continue
-        for encoding in ("utf-8", "utf-16-be"):
-            encoded = needle.encode(encoding, "ignore")
-            if encoded:
-                residue += data.count(encoded)
-                residue += decompressed.count(encoded)
+            return hits
+        for form in needle_byte_forms(needle):
+            hits += data.count(form)
+            hits += decompressed.count(form)
+        if casefold and len(needle) >= 4:
+            lowered = needle.encode("utf-8", "ignore").lower()
+            if lowered:
+                hits += data.lower().count(lowered)
+                hits += decompressed.lower().count(lowered)
         if len(needle) >= 12:
             half = len(needle) // 2
             head = needle[:half].encode()
             tail = needle[half:].encode()
             if decompressed.count(head) and decompressed.count(tail):
-                residue += 1
-    # Whole-word needles: standalone-word matches in extracted
-    # text and in decompressed bytes decoded both ways (covers
-    # metadata/attachment/annotation survivors).
-    decompressed_texts = [
-        decompressed.decode("utf-8", "ignore"),
-        decompressed.decode("utf-16-be", "ignore"),
-    ]
+                hits += 1
+        return hits
+
+    insensitive = {n for n in insensitive_needles if n}
+    for needle in sorted({n for n in needles if n}):
+        residue += count_needle(needle, needle in insensitive, False)
+    word_insensitive = {n for n in word_insensitive_needles if n}
     for needle in sorted({n for n in word_needles if n}):
-        pattern = re.compile(
-            r"(?<![0-9A-Za-z_])" + re.escape(needle)
-            + r"(?![0-9A-Za-z_])"
+        residue += count_needle(
+            needle, needle in word_insensitive, True
         )
-        for haystack in haystacks_text + decompressed_texts:
-            residue += len(pattern.findall(haystack))
     residue += sum(inventory.values())
 
     detector_hits = 0
     for finder in regex_finders:
-        for text in haystacks_text:
+        for text in detector_haystacks:
             detector_hits += len(list(finder(text)))
     if pii_detector is not None:
-        for text in haystacks_text:
+        for text in detector_haystacks:
             detector_hits += len(list(pii_detector(text)))
 
     uniform = True

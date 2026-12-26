@@ -7,6 +7,7 @@ package docpack
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/deepyeet/remote-mcp/internal/docstore"
 	"github.com/deepyeet/remote-mcp/internal/worker"
@@ -291,5 +292,54 @@ func TestAttachPreviewBindingRejectsMismatch(t *testing.T) {
 	}
 	if blobs[0].PreviewBinding != nil {
 		t.Fatal("binding attached despite mismatch")
+	}
+}
+
+// Probe 5 (U3.3 review): an expired preview authorizes nothing.
+// The binding lookup must apply the ephemeral TTL even before
+// ReapExpired runs, so apply after expiry fails the gate.
+func TestRedactPreviewGateRejectsExpiredPreview(t *testing.T) {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	store, err := docstore.Open(docstore.Config{
+		Dir:          t.TempDir(),
+		Now:          func() time.Time { return now },
+		EphemeralTTL: time.Hour,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	pack := &Pack{store: store}
+	principal := "alice@example.com"
+	src, err := store.Put(docstore.PutRequest{
+		Principal: principal, Data: []byte("%PDF-synthetic-source"),
+		MediaType: "application/pdf", Retention: docstore.RetentionOrigin,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	targets := []any{
+		map[string]any{"kind": "text", "query": "SYNTHETIC-SECRET"},
+	}
+	previewID, hash := seedPreview(t, pack, principal, src.ArtifactID, targets)
+	apply := map[string]any{
+		"source": src.ArtifactID, "mode": "apply", "targets": targets,
+		"preview_artifact_id":  previewID,
+		"preview_binding_hash": hash,
+	}
+	if _, _, err := pack.verifyPreviewGate(
+		principal, "document_redact", apply,
+	); err != nil {
+		t.Fatalf("unexpired preview rejected: %v", err)
+	}
+	// Past the 1h ephemeral TTL, not yet reaped: gate must fail.
+	now = now.Add(2 * time.Hour)
+	if _, err := store.PreviewBinding(principal, previewID); err == nil {
+		t.Fatal("expired preview binding still returned")
+	}
+	if _, _, err := pack.verifyPreviewGate(
+		principal, "document_redact", apply,
+	); err == nil {
+		t.Fatal("expired preview passed the apply gate")
 	}
 }
