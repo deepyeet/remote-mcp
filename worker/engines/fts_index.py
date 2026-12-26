@@ -278,6 +278,22 @@ class CorpusIndex:
         digest = hashlib.sha256(material.encode("utf-8")).hexdigest()
         return f"snap_{digest[:32]}"
 
+    def missing_pages(
+        self, artifact_id: str, discovered_pages: int
+    ) -> list[int]:
+        """Discovered pages with no indexed text for one document."""
+        if self._conn is None:
+            return list(range(1, discovered_pages + 1))
+        rows = self._conn.execute(
+            "SELECT page FROM pages WHERE artifact_id=?",
+            (artifact_id,),
+        ).fetchall()
+        indexed = {int(row[0]) for row in rows}
+        return [
+            page for page in range(1, discovered_pages + 1)
+            if page not in indexed
+        ]
+
     def document(self, artifact_id: str) -> dict[str, Any] | None:
         if self._conn is None:
             return None
@@ -406,12 +422,20 @@ class CorpusIndex:
         if self._conn is None or not query:
             return 0, []
         conn = self._conn
-        if len(query) >= 3:
+        use_fts = len(query) >= 3
+        if use_fts:
             phrase = '"' + query.replace('"', '""') + '"'
-            total = int(conn.execute(
-                "SELECT COUNT(*) FROM page_fts WHERE page_fts MATCH ?",
-                (phrase,),
-            ).fetchone()[0])
+            try:
+                total = int(conn.execute(
+                    "SELECT COUNT(*) FROM page_fts "
+                    "WHERE page_fts MATCH ?",
+                    (phrase,),
+                ).fetchone()[0])
+            except sqlite3.Error:
+                # Punctuation-only queries tokenize to nothing in
+                # trigram FTS5; fall back to the substring scan.
+                use_fts = False
+        if use_fts:
             rows = conn.execute(
                 "SELECT p.artifact_id, p.page, p.section, p.bbox_json, "
                 "p.basis, p.text, p.lines_json, d.findings_json, "

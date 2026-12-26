@@ -378,7 +378,11 @@ def run(ctx: Any) -> dict[str, Any]:
     if (
         not isinstance(sources, list)
         or not 1 <= len(sources) <= MAX_SOURCES
-        or not all(isinstance(s, str) for s in sources)
+        or not all(
+            isinstance(s, str)
+            and re.fullmatch(r"sha256:[0-9a-f]{64}", s)
+            for s in sources
+        )
     ):
         _fail(
             "validation_failed",
@@ -458,13 +462,26 @@ def run(ctx: Any) -> dict[str, Any]:
                     errors += 1
                 else:
                     skipped += 1
-                # Record the skip with a discovered-page floor of 1
-                # so coverage stays honest for unreadable docs.
+                # Record the skip so coverage stays honest for
+                # unreadable docs. Encrypted PDFs still report a
+                # page count via inspect mode; others floor at 1.
+                page_count = 1
+                media_type = "application/octet-stream"
+                if reason == "encrypted":
+                    try:
+                        with core.open_document(
+                            ctx, source, {}, for_inspect=True
+                        ) as locked:
+                            page_count = max(1, locked.page_count)
+                            media_type = locked.media_type
+                    except Exception:
+                        pass
                 try:
                     index.upsert_document(
                         artifact_id=source,
-                        media_type="application/octet-stream",
-                        page_count=1, discovered_pages=1,
+                        media_type=media_type,
+                        page_count=page_count,
+                        discovered_pages=page_count,
                         basis="native", skip_reason=reason,
                         findings=[], pages=[],
                     )
@@ -624,8 +641,9 @@ def corpus_search(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
                 item["section"] = core.mask_pii(section[:4096])[:256]
             results.append(item)
             if int(row["indexed_pages"]) < int(row["discovered_pages"]):
-                for page in range(
-                    1, int(row["discovered_pages"]) + 1
+                for page in index.missing_pages(
+                    row["artifact_id"],
+                    int(row["discovered_pages"]),
                 ):
                     if page not in unusable and len(unusable) < 2000:
                         unusable.append(page)

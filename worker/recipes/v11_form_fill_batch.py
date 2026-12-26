@@ -195,7 +195,15 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
         )
 
     with runner.step("assemble") as step:
-        if len(filled_ids) == 1:
+        if isinstance(output_id, str):
+            # form_fill's own output artifact is authoritative
+            # (merged batch or single form); per-record variants
+            # remain shipped alongside it. Merging variants on
+            # top would duplicate records if the output already
+            # contains them.
+            assembled = output_id
+            step.status = "skipped"
+        elif len(filled_ids) == 1:
             assembled = filled_ids[0]
             step.status = "skipped"
         else:

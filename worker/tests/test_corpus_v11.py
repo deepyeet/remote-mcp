@@ -561,3 +561,45 @@ def test_v11_step_graphs_declared() -> None:
             assert set(step) <= {"step_id", "name", "tools"}
             for tool in step["tools"]:
                 assert tool in common.TOOL_MODULES
+
+
+def test_supervisor_child_principal_plumbing(store: Store) -> None:
+    """Go frame principal_hash reaches the op via supervisor child."""
+    import subprocess
+
+    doc = store.put(born_pdf([["child plumbing needle"]]))
+
+    def child(tool: str, module: str, slot: str,
+              args: dict) -> dict:
+        ctx = store.ctx(args)
+        request = {
+            "tool": tool, "slot": slot, "module": module,
+            "module_path": str(WORKER_DIR / "ops" / f"{module}.py"),
+            "args": args,
+            "staging_dir": str(ctx.staging_dir),
+            "tmp_dir": str(ctx.tmp_dir),
+            "artifacts_dir": str(store.artifacts),
+            "models_dir": str(store.root / "models"),
+            "cache_dir": str(store.root / "cache"),
+            "deadline_ms": 60000,
+            "principal_hash": PRINCIPAL_A,
+        }
+        proc = subprocess.run(
+            [sys.executable,
+             str(WORKER_DIR / "supervisor.py"), "--child"],
+            input=json.dumps(request) + "\n",
+            capture_output=True, text=True, timeout=60,
+        )
+        lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+        return json.loads(lines[-1])
+
+    ingested = child("corpus_ingest", "corpus", "heavy",
+                     {"sources": [doc]})
+    assert ingested["kind"] == "result", ingested
+    assert ingested["data"]["indexed_count"] == 1
+    found = child("document_search", "search", "light",
+                  {"scope": "corpus", "query": "plumbing"})
+    assert found["kind"] == "result", found
+    assert found["data"]["hit_count"] == 1
+    # Punctuation-only query must not crash FTS5.
+    assert search(store, "***")["hit_count"] == 0
