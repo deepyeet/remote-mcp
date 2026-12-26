@@ -257,13 +257,44 @@ class TestResolve(T0aBase):
                  {"name": "README.md", "directory": False},
                  {"name": ".hidden", "directory": True},
              ]}]}
-        code, out, _, _ = self.run_main(
-            ["vm", "repos", "sync"], [fake_result(sc)])
+        code, out, err, fake = self.run_main(
+            ["vm", "repos", "sync"],
+            [fake_result(sc), fake_result({"entries": []})])
         self.assertEqual(code, 0)
         repos = mcp_lib.load_repos()["hosts"]["vm"]["repos"]
         self.assertIn("real-repo", repos)
         self.assertNotIn("README.md", repos)
         self.assertNotIn(".hidden", repos)
+        # One bounded call per root, progress on stderr: a
+        # stalled root must not hang sync silently (2026-12-26).
+        self.assertEqual(len(fake.calls), 2)
+        for call in fake.calls:
+            self.assertEqual(
+                call["timeout"], mcp.REPOS_SYNC_TIMEOUT_SECONDS)
+            self.assertEqual(len(json.loads(call["input"])["paths"]), 1)
+        self.assertIn("sync: scanning", err)
+        self.assertIn("1 directories", err)
+
+    def test_repos_sync_partial_failure_saves_other_root(self):
+        sc = {"entries": [
+            {"path": "/home/muse/workspace/dev/worktrees",
+             "entries": [{"name": "wt-one", "directory": True}]}]}
+        code, out, err, _ = self.run_main(
+            ["vm", "repos", "sync"],
+            [fake_result(is_error=True), fake_result(sc)])
+        self.assertEqual(code, 1)
+        self.assertIn("FAILED roots", out)
+        self.assertIn("partial results saved", out)
+        repos = mcp_lib.load_repos()["hosts"]["vm"]["repos"]
+        self.assertIn("wt-one", repos)
+
+    def test_repos_sync_raw_rejected_registers_nothing(self):
+        code, _, err, fake = self.run_main(
+            ["vm", "--raw", "repos", "sync"],
+            [fake_result({"entries": []})])
+        self.assertEqual(code, 2)
+        self.assertIn("--raw", err)
+        self.assertEqual(fake.calls, [])
 
     def test_env_script_applied_to_exec_only(self):
         self.seed_repo(env_script="~/toolchains/env.sh",

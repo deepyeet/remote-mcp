@@ -284,7 +284,11 @@ SUBHELP = {
     "img": "image <remote-path> (alias img)  prints [host] /tmp/remote-mcp-*.ext "
            "(WxH, N bytes); -q prints path only",
     "repos": "repos list | repos sync [path...] | repos add <name> <path> "
-             "[--env K=V]... [--env-script PATH]",
+             "[--env K=V]... [--env-script PATH]\n"
+             "  sync with no paths scans dev/repos + dev/worktrees, "
+             "one call per\n  root, 20s deadline each (--timeout "
+             "overrides), progress on stderr;\n  a failed root "
+             "still saves the other root and exits 1.",
     "tools": "tools  list remote tool names\n"
              "  tools NAME... [--json]  argument schema per tool: one\n"
              "  description sentence, each field (name, * = required,\n"
@@ -2938,6 +2942,9 @@ def do_img(ctx, rest):
     die("img: no image in result")
 
 
+REPOS_SYNC_TIMEOUT_SECONDS = 20
+
+
 def do_repos(ctx, rest):
     action = rest[0] if rest else "list"
     args = rest[1:]
@@ -2982,31 +2989,79 @@ def do_repos(ctx, rest):
         return 0
     if action == "sync":
         paths = args
+        failed = []
         if not paths:
+            if ctx.raw or os.environ.get("MCP_RAW") == "1":
+                die("repos sync: --raw/MCP_RAW would print the "
+                    "first root and register nothing; drop it")
+            # One bounded call per root, progress on stderr, and
+            # partial results saved: a stalled daemon/server must
+            # not turn sync into a silent multi-minute hang that
+            # registers nothing (2026-12-26: ~41 min, then a
+            # JSON-RPC error, zero saved). The read is a plain
+            # directory listing (normally <1s), so the deadline
+            # is short; --timeout overrides it per root. A cold
+            # daemon start can exceed it: first root fails,
+            # second saves, rerun finishes -- fail-fast by design.
             roots = [f"{mcp_lib.HOST_HOME}/workspace/dev/repos",
                      f"{mcp_lib.HOST_HOME}/workspace/dev/worktrees"]
-            sc, _ = call(ctx, "read", {"paths": roots,
-                                       "cwd": mcp_lib.HOST_HOME})
+            deadline = ctx.timeout or REPOS_SYNC_TIMEOUT_SECONDS
             paths = []
-            for entry in sc.get("entries", []):
-                if entry.get("error"):
-                    print(f"sync: {entry.get('path')}: {entry['error']}",
+            for root in roots:
+                if not ctx.quiet:
+                    print(f"sync: scanning {root} "
+                          f"(deadline {deadline}s) ...",
+                          file=sys.stderr, flush=True)
+                try:
+                    sc, _ = call(ctx, "read",
+                                 {"paths": [root],
+                                  "cwd": mcp_lib.HOST_HOME},
+                                 timeout=deadline)
+                    found = 0
+                    root_failed = False
+                    for entry in sc.get("entries", []):
+                        if entry.get("error"):
+                            root_failed = True
+                            print("sync: %s: %s" % (
+                                      entry.get("path", root),
+                                      entry["error"]),
+                                  file=sys.stderr)
+                            continue
+                        for sub in entry.get("entries", []):
+                            if sub.get("directory") is False:
+                                continue
+                            name = sub.get("name") or os.path.basename(
+                                sub.get("path", ""))
+                            if name and not name.startswith("."):
+                                paths.append(
+                                    f"{entry["path"]}/{name}")
+                                found += 1
+                except (ToolError, mcp_lib.CliError, OSError,
+                        AttributeError, KeyError, TypeError) as exc:
+                    failed.append(root)
+                    print(f"sync: {root}: failed: "
+                          f"{getattr(exc, "text", exc)}",
                           file=sys.stderr)
                     continue
-                for sub in entry.get("entries", []):
-                    if sub.get("directory") is False:
-                        continue
-                    name = sub.get("name") or os.path.basename(
-                        sub.get("path", ""))
-                    if name and not name.startswith("."):
-                        paths.append(f"{entry['path']}/{name}")
+                if root_failed:
+                    failed.append(root)
+                elif not ctx.quiet:
+                    print(f"sync: {root}: {found} directories",
+                          file=sys.stderr)
+        if failed and not paths and not args:
+            print(f"[{ctx.label}] sync: added 0 (none), skipped 0, "
+                  f"FAILED roots: {", ".join(failed)} "
+                  "(nothing saved; rerun sync)")
+            return 1
         merged, added, skipped = mcp_lib.sync_entries(repos, paths)
         hentry["repos"] = merged
         mcp_lib.save_repos(ctx.data)
         print(f"[{ctx.label}] sync: added {len(added)} "
-              f"({', '.join('@' + a for a in added) or 'none'}), "
-              f"skipped {len(skipped)}")
-        return 0
+              f"({", ".join("@" + a for a in added) or "none"}), "
+              f"skipped {len(skipped)}"
+              + (f", FAILED roots: {", ".join(failed)} "
+                 "(partial results saved)" if failed else ""))
+        return 1 if failed else 0
     die(f"repos: unknown action {action!r} (list|sync|add)")
 
 
