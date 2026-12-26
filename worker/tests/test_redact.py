@@ -3769,8 +3769,8 @@ def test_blocker3_deferred_direct_category_union():
         F1=font_dict(), F2=font_dict(), F3=font_dict(),
     ))
     walk = redact._CopiedPageWalk(mutate=True)
-    walk._visit_resources(resources, {"/F1"}, None)
-    walk._visit_resources(resources, {"/F2"}, None)
+    walk._visit_resources(resources, {"Font": {"/F1"}}, None)
+    walk._visit_resources(resources, {"Font": {"/F2"}}, None)
     walk.finish()
     assert set(resources.Font.keys()) == {"/F1", "/F2"}
 
@@ -3838,3 +3838,417 @@ def test_blocker3_nfkc_composition_and_triplet(tmp_path):
         "AAABBBCCCDDD"
     )
     assert changed and decoded == "DDDCCCBBBAAA"
+
+
+# --- blocker round 4: fingerprint cache/deadline, CharProcs
+# --- any font, category-scoped pruning, Contents array
+# --- state, tile offset/fragment, image cap early, triplet
+# --- caps fail closed ---------------------------------------
+#
+# Fingerprint: recomputed per nested draw with no deadline
+# check. CharProcs: only /Type3 fonts were scanned, so a
+# subtype-spoofed font copied CharProc image pixels.
+# Pruning: referenced names were a union across categories,
+# so a selected font /F1 kept an unreferenced XObject /F1.
+# Contents: graphics state reset per array element, recording
+# identity placements. Tile: boundary fragments were kept as
+# lines (and could beat the whole line in dedupe). Image
+# cap: distinct images accumulated unbounded before the cap
+# check, and pixel accounting happened after decode. Triplet:
+# salvage caps (64k run, 8 layers, 1MB salvaged) silently
+# dropped padded secrets.
+
+
+def test_blocker4_fingerprint_cache_and_deadline():
+    import pikepdf
+    from pikepdf import Array, Dictionary, Name
+
+    pdf = pikepdf.new()
+    page = pdf.add_blank_page(page_size=(612, 792))
+    image = pdf.make_stream(bytes([200]) * 300)
+    image.Type = Name("/XObject")
+    image.Subtype = Name("/Image")
+    image.Width = 10
+    image.Height = 10
+    image.ColorSpace = Name("/DeviceRGB")
+    image.BitsPerComponent = 8
+    form = pdf.make_stream(b"q 10 0 0 10 0 0 cm /Im1 Do Q")
+    form.Type = Name("/XObject")
+    form.Subtype = Name("/Form")
+    form.BBox = Array([0, 0, 10, 10])
+    resources = Dictionary(
+        Font=Dictionary(**{
+            f"F{i}": Dictionary(
+                Type=Name("/Font"), Subtype=Name("/Type1"),
+                BaseFont=Name("/Helvetica"),
+            ) for i in range(400)
+        }),
+        XObject=Dictionary(Im1=image, Fm1=form),
+    )
+    page.Resources = resources
+    page.Contents = pdf.make_stream(b"/Fm1 Do " * 200)
+
+    calls = []
+    original = redact._object_fingerprint
+
+    def counting(value, budget, depth=0, deadline=None):
+        if depth == 0:
+            calls.append(1)
+        return original(value, budget, depth, deadline)
+
+    redact._object_fingerprint = counting
+    try:
+        scan = redact._page_ocr_scan(
+            SimpleNamespace(_pdf=pdf), 1, "Public"
+        )
+    finally:
+        redact._object_fingerprint = original
+    assert len(scan["images"]) == 1
+    # One fingerprint for the shared direct resources dict,
+    # not one per draw.
+    assert len(calls) == 1
+
+    # Deadline is checked inside the scan/fingerprint and a
+    # timeout propagates instead of becoming a sentinel.
+    class Timeout(Exception):
+        error_code = "timeout"
+
+    class ExpiredDeadline:
+        def check(self):
+            raise Timeout()
+
+    with pytest.raises(Timeout):
+        redact._page_ocr_scan(
+            SimpleNamespace(_pdf=pdf), 1, "Public",
+            ExpiredDeadline(),
+        )
+    with pytest.raises(Timeout):
+        redact._resources_fingerprint(
+            resources, {}, ExpiredDeadline()
+        )
+
+
+def test_blocker4_charprocs_any_font():
+    import pikepdf
+    from pikepdf import Dictionary, Name
+
+    for subtype in ("/Type1", "/TrueType", "/Type0", None):
+        pdf = pikepdf.new()
+        page = pdf.add_blank_page(page_size=(612, 792))
+        image = pdf.make_stream(bytes([200]) * 300)
+        image.Type = Name("/XObject")
+        image.Subtype = Name("/Image")
+        image.Width = 10
+        image.Height = 10
+        image.ColorSpace = Name("/DeviceRGB")
+        image.BitsPerComponent = 8
+        glyph = pdf.make_stream(
+            b"q 10 0 0 10 0 0 cm /Im1 Do Q"
+        )
+        font = Dictionary(
+            Type=Name("/Font"), BaseFont=Name("/Helvetica"),
+            CharProcs=Dictionary(A=glyph),
+        )
+        if subtype is not None:
+            font.Subtype = Name(subtype)
+        page.Resources = Dictionary(
+            Font=Dictionary(F1=pdf.make_indirect(font)),
+            XObject=Dictionary(Im1=image),
+        )
+        page.Contents = pdf.make_stream(
+            b"BT /F1 14 Tf 72 720 Td (Public) Tj ET"
+        )
+        scan = redact._page_ocr_scan(
+            SimpleNamespace(_pdf=pdf), 1, "Public"
+        )
+        assert scan["needs_ocr"] is True, subtype
+        assert scan["type3"] is True, subtype
+        assert len(scan["images"]) == 1, subtype
+    # Descendant font carrying CharProcs.
+    pdf = pikepdf.new()
+    page = pdf.add_blank_page(page_size=(612, 792))
+    image = pdf.make_stream(bytes([200]) * 300)
+    image.Type = Name("/XObject")
+    image.Subtype = Name("/Image")
+    image.Width = 10
+    image.Height = 10
+    image.ColorSpace = Name("/DeviceRGB")
+    image.BitsPerComponent = 8
+    glyph = pdf.make_stream(b"q 10 0 0 10 0 0 cm /Im1 Do Q")
+    descendant = Dictionary(
+        Type=Name("/Font"), Subtype=Name("/CIDFontType2"),
+        BaseFont=Name("/Helvetica"),
+        CharProcs=Dictionary(A=glyph),
+    )
+    font = Dictionary(
+        Type=Name("/Font"), Subtype=Name("/Type0"),
+        BaseFont=Name("/Helvetica"),
+        DescendantFonts=pikepdf.Array([descendant]),
+    )
+    page.Resources = Dictionary(
+        Font=Dictionary(F1=pdf.make_indirect(font)),
+        XObject=Dictionary(Im1=image),
+    )
+    page.Contents = pdf.make_stream(
+        b"BT /F1 14 Tf 72 720 Td (Public) Tj ET"
+    )
+    scan = redact._page_ocr_scan(
+        SimpleNamespace(_pdf=pdf), 1, "Public"
+    )
+    assert scan["type3"] is True
+    assert len(scan["images"]) == 1
+
+
+def test_blocker4_category_scoped_pruning():
+    import pikepdf
+    from pikepdf import Dictionary, Name
+
+    def image(pdf):
+        stream = pdf.make_stream(bytes([200]) * 300)
+        stream.Type = Name("/XObject")
+        stream.Subtype = Name("/Image")
+        stream.Width = 10
+        stream.Height = 10
+        stream.ColorSpace = Name("/DeviceRGB")
+        stream.BitsPerComponent = 8
+        return stream
+
+    # Same name, different categories: selecting font /F1
+    # must not keep the unreferenced XObject /F1; drawing
+    # XObject /Im1 must not keep the unreferenced font /Im1.
+    pdf = pikepdf.new()
+    page = pdf.add_blank_page(page_size=(612, 792))
+    page.Resources = Dictionary(
+        Font=Dictionary(
+            F1=_font(pdf),
+            Im1=Dictionary(
+                Type=Name("/Font"), Subtype=Name("/Type1"),
+                BaseFont=Name("/Courier"),
+            ),
+        ),
+        XObject=Dictionary(F1=image(pdf), Im1=image(pdf)),
+    )
+    page.Contents = pdf.make_stream(
+        b"BT /F1 14 Tf 72 720 Td (Public) Tj ET "
+        b"q 10 0 0 10 72 72 cm /Im1 Do Q"
+    )
+    redact._scan_copied_page(page, mutate=True)
+    assert set(page.Resources.Font.keys()) == {"/F1"}
+    assert set(page.Resources.XObject.keys()) == {"/Im1"}
+
+    # Same dict object serving two categories: slots are
+    # category-scoped and pruning unions them once, so the
+    # referenced font survives and the unreferenced entry
+    # is pruned (not intersection-pruned away).
+    pdf = pikepdf.new()
+    page = pdf.add_blank_page(page_size=(612, 792))
+    shared = Dictionary(
+        F1=_font(pdf), Secret=image(pdf),
+    )
+    page.Resources = Dictionary(Font=shared, XObject=shared)
+    page.Contents = pdf.make_stream(
+        b"BT /F1 14 Tf 72 720 Td (Public) Tj ET"
+    )
+    redact._scan_copied_page(page, mutate=True)
+    assert set(page.Resources.Font.keys()) == {"/F1"}
+
+    # Entry-referenced ColorSpace (no content operator names
+    # it) survives in its own category.
+    pdf = pikepdf.new()
+    page = pdf.add_blank_page(page_size=(612, 792))
+    img = image(pdf)
+    img.ColorSpace = Name("/Cs1")
+    page.Resources = Dictionary(
+        Font=Dictionary(F1=_font(pdf)),
+        XObject=Dictionary(Im1=img),
+        ColorSpace=Dictionary(
+            Cs1=pikepdf.Array([
+                Name("/ICCBased"),
+                pdf.make_stream(b"profile"),
+            ]),
+            CsSecret=pikepdf.Array([
+                Name("/ICCBased"),
+                pdf.make_stream(b"secret-profile"),
+            ]),
+        ),
+    )
+    page.Contents = pdf.make_stream(
+        b"BT /F1 14 Tf 72 720 Td (Public) Tj ET "
+        b"q 10 0 0 10 72 72 cm /Im1 Do Q"
+    )
+    redact._scan_copied_page(page, mutate=True)
+    assert set(page.Resources.ColorSpace.keys()) == {"/Cs1"}
+
+
+def test_blocker4_contents_array_state():
+    import pikepdf
+    from pikepdf import Array, Dictionary, Name
+
+    pdf = pikepdf.new()
+    page = pdf.add_blank_page(page_size=(612, 792))
+    image = pdf.make_stream(bytes([200]) * 300)
+    image.Type = Name("/XObject")
+    image.Subtype = Name("/Image")
+    image.Width = 10
+    image.Height = 10
+    image.ColorSpace = Name("/DeviceRGB")
+    image.BitsPerComponent = 8
+    page.Resources = Dictionary(
+        Font=Dictionary(F1=_font(pdf)),
+        XObject=Dictionary(Im1=image),
+    )
+    # q + tiny cm in element 1, Do + Q in element 2: the
+    # placement is the tiny matrix, and the array balances.
+    page.Contents = Array([
+        pdf.make_stream(b"q 0.01 0 0 0.01 72 72 cm"),
+        pdf.make_stream(
+            b"/Im1 Do Q BT /F1 14 Tf (Public) Tj ET"
+        ),
+    ])
+    scan = redact._page_ocr_scan(
+        SimpleNamespace(_pdf=pdf), 1, "Public"
+    )
+    assert scan["unresolved"] is False
+    placements = [
+        placement
+        for values in scan["placements"].values()
+        for placement in values
+    ]
+    assert placements == [(0.01, 0.0, 0.0, 0.01, 72.0, 72.0)]
+
+
+def test_blocker4_tile_fragment_and_offset():
+    from PIL import Image
+
+    # Whole line in the strip pass, fragments in tiles: the
+    # strip line wins and fragments are dropped. The fake
+    # reads the drawn line's visible bbox in each tile/strip,
+    # returning fragment text when the tile clips it.
+    class StripModule:
+        @staticmethod
+        def ocr_image(engine, image, page=1):
+            bbox = image.convert("L").point(
+                lambda value: 255 if value < 128 else 0
+            ).getbbox()
+            if bbox is None:
+                return []
+            whole = (bbox[2] - bbox[0]) >= 1000
+            return [{
+                "text": (
+                    "Card 4111 1111 1111 1111"
+                    if whole else "4111 1111"
+                ),
+                "score": 0.9 if whole else 0.95,
+                "page": page,
+                "bbox": [float(value) for value in bbox],
+            }]
+
+    from PIL import ImageDraw
+
+    native = Image.new("RGB", (4000, 3000), "white")
+    ImageDraw.Draw(native).rectangle(
+        [1000, 100, 1999, 139], fill="black"
+    )
+    lines = redact._ocr_native_image(
+        StripModule, object(), native, 1,
+    )
+    assert any(
+        line["text"] == "Card 4111 1111 1111 1111"
+        and line["bbox"] == [1000.0, 100.0, 2000.0, 140.0]
+        for line in lines
+    )
+    assert not any(
+        line["text"] == "4111 1111" for line in lines
+    )
+
+    # Fragment in every tile and strip (clipped in both
+    # axes past the strips): fail closed.
+    class FragmentModule:
+        @staticmethod
+        def ocr_image(engine, image, page=1):
+            return [{
+                "text": "4111 1111 1111", "score": 0.9,
+                "page": page,
+                "bbox": [
+                    0.0, 0.0,
+                    float(image.size[0]),
+                    float(image.size[1]),
+                ],
+            }]
+
+    with pytest.raises(ValueError):
+        redact._ocr_native_image(
+            FragmentModule, object(),
+            Image.new("RGB", (4000, 3000), "white"), 1,
+        )
+
+
+def test_blocker4_image_cap_early():
+    import pikepdf
+    from pikepdf import Dictionary, Name
+
+    pdf = pikepdf.new()
+    page = pdf.add_blank_page(page_size=(612, 792))
+    xobjects = {}
+    for i in range(500):
+        stream = pdf.make_stream(bytes([200]) * 300)
+        stream.Type = Name("/XObject")
+        stream.Subtype = Name("/Image")
+        stream.Width = 10
+        stream.Height = 10
+        stream.ColorSpace = Name("/DeviceRGB")
+        stream.BitsPerComponent = 8
+        xobjects[f"Im{i}"] = stream
+    page.Resources = Dictionary(XObject=Dictionary(**xobjects))
+    page.Contents = pdf.make_stream(b" ".join(
+        f"/Im{i} Do".encode() for i in range(500)
+    ))
+    scan = redact._page_ocr_scan(
+        SimpleNamespace(_pdf=pdf), 1, "Public"
+    )
+    assert scan["image_cap"] is True
+    assert len(scan["images"]) == (
+        redact._MAX_NATIVE_IMAGES_PER_PAGE
+    )
+    # Header dims are read without decoding.
+    assert redact._native_image_dims(
+        xobjects["Im0"]
+    ) == (10, 10)
+
+
+def test_blocker4_triplet_caps_fail_closed(tmp_path):
+    card = "4111111111111111"
+    # Alternating padding past the old 8-layer strip cap.
+    layers = "".join(chr(65 + i) * 30 for i in range(12))
+    padded = layers + card + layers[::-1]
+    runs, truncated = verify_engine.plausible_text_runs_status(
+        "\x00" + padded + "\x01"
+    )
+    assert truncated is False
+    assert any(card in run for _off, run in runs)
+    # Run past the 64k salvage cap: truncation, not silence.
+    big = "X" * 70000 + card + "Y" * 70000
+    runs, truncated = verify_engine.plausible_text_runs_status(
+        "\x00" + big + "\x01"
+    )
+    assert truncated is True
+    # PII spans over a large truncated haystack fail closed
+    # with a whole-text span.
+    spans = redact._pii_spans(
+        "\x00" + big + "\x01", ["card_number"], None
+    )
+    assert spans and spans[0][0] == 0
+    # A padded card past the cap in a binary stream is
+    # detector residue in verification.
+    carrier = _carrier_doc(
+        ("\x00\x01" + big + "\x02\x03").encode("latin-1"),
+        stream=True,
+    )
+    with pytest.raises(verify_engine.ResidueError):
+        verify_engine.verify_output(
+            carrier, needles=[],
+            pii_detector=lambda text: redact._pii_spans(
+                text, ["card_number"], None
+            ),
+            tmp_dir=tmp_path,
+        )

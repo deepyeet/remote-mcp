@@ -3005,7 +3005,11 @@ def _decoded_runs_status(
                 # of these blew the regex time budget. Salvaged
                 # text pieces still decode: repeat-group padding
                 # around an encoded carrier must not exempt it.
-                for _off, piece in _triplet_run_pieces(run):
+                pieces, pieces_truncated = (
+                    _triplet_run_pieces_status(run)
+                )
+                truncated = truncated or pieces_truncated
+                for _off, piece in pieces:
                     piece = piece.strip()
                     if len(piece) < 12:
                         continue
@@ -3175,9 +3179,9 @@ def _is_pixel_triplet_run(run: str) -> bool:
     return covered > 0.6 * len(run)
 
 
-def _triplet_run_pieces(
+def _triplet_run_pieces_status(
     run: str, base_offset: int = 0
-) -> list[tuple[int, str]]:
+) -> tuple[list[tuple[int, str]], bool]:
     """Text pieces salvaged from a pixel-triplet-dominated run.
 
     Dominance alone must not drop the whole run: padding a
@@ -3190,51 +3194,98 @@ def _triplet_run_pieces(
     triplet run salvages nothing -- a digit span
     indistinguishable from grayscale pixels remains a
     documented residual, covered by needle byte search.
+
+    Caps fail closed: a run over the salvage size cap, or one
+    whose salvaged pieces exceed the piece/total caps, reports
+    truncation instead of silently salvaging nothing/partial --
+    a padded secret past a cap must burn/fail, not copy. The
+    edge-strip has no layer cap: repeat groups are indexed
+    once and dominance is O(1) per layer from covered-length
+    prefix sums, so alternating padding layers (``AAA BBB
+    ...card... BBB AAA`` past the old 8-layer cap) strip
+    whole in linear time.
     """
     if len(run) > 65536:
-        # Raster-scale run: salvaging pieces joins thousands
-        # of anti-aliasing fragments into the detector
-        # haystack and blows its time budget. A padded secret
-        # in a run this large is the pixel-indistinguishable
-        # residual; needle search still covers the bytes.
-        return []
+        return [], True
+    groups = [
+        (match.start(), match.end())
+        for match in _REPEAT_GROUP_RE.finditer(run)
+        if len(match.group(0)) >= 3
+    ]
     pieces: list[tuple[int, str]] = []
+    total_piece_chars = 0
+    truncated = False
     cursor = 0
-    for match in _REPEAT_GROUP_RE.finditer(run):
-        if len(match.group(0)) < 3:
-            continue
-        piece = run[cursor:match.start()]
+    for group_start, group_end in groups:
+        piece = run[cursor:group_start]
         if (
             len(piece) >= 4
             and any(ch.isalnum() for ch in piece)
             and len(set(piece.strip())) > 1
         ):
             pieces.append((base_offset + cursor, piece))
-        cursor = match.end()
-    piece = run[cursor:]
-    if (
-        len(piece) >= 4
-        and any(ch.isalnum() for ch in piece)
-        and len(set(piece.strip())) > 1
-    ):
-        pieces.append((base_offset + cursor, piece))
+            total_piece_chars += len(piece)
+            if len(pieces) > 4096 or total_piece_chars > 262144:
+                truncated = True
+                break
+        cursor = group_end
+    if not truncated:
+        piece = run[cursor:]
+        if (
+            len(piece) >= 4
+            and any(ch.isalnum() for ch in piece)
+            and len(set(piece.strip())) > 1
+        ):
+            pieces.append((base_offset + cursor, piece))
     # Edge-stripped interior: repeat-group padding around a
     # value whose own repeat groups (the card's ones) the
     # piece split above would shred. Strip edge groups only
     # while the interior is still triplet-dominated, so the
     # value's own edge group is never stripped once the
-    # padding is gone; bounded layers and run size keep a
-    # raster-scale run from being peeled to a core.
+    # padding is gone.
+    covered_prefix = [0]
+    for group_start, group_end in groups:
+        covered_prefix.append(
+            covered_prefix[-1] + (group_end - group_start)
+        )
+
+    # Group window [lo, hi) inside the shrinking interior;
+    # start/end move monotonically, so dominance is O(1)
+    # amortized per layer from the covered prefix sums.
+    window = [0, len(groups)]
+
+    def dominated(start: int, end: int) -> bool:
+        length = end - start
+        if length < 6:
+            return False
+        if length < 24:
+            interior = run[start:end]
+            return length % 3 == 0 and all(
+                interior[i] == interior[i + 1] == interior[i + 2]
+                for i in range(0, length, 3)
+            )
+        lo, hi = window
+        while lo < hi and groups[lo][1] <= start:
+            lo += 1
+        while hi > lo and groups[hi - 1][0] >= end:
+            hi -= 1
+        window[0], window[1] = lo, hi
+        covered = covered_prefix[hi] - covered_prefix[lo]
+        if lo < hi:
+            # Edge groups may be partially outside after
+            # whitespace trimming.
+            covered -= max(0, start - groups[lo][0])
+            covered -= max(0, groups[hi - 1][1] - end)
+        return covered > 0.6 * length
+
     start = 0
     end = len(run)
     while start < end and run[start].isspace():
         start += 1
     while end > start and run[end - 1].isspace():
         end -= 1
-    for _layer in range(8):
-        if start >= end or len(run) > 65536:
-            break
-        if not _is_pixel_triplet_run(run[start:end]):
+    while start < end:
+        if not dominated(start, end):
             break
         changed = False
         head = _REPEAT_GROUP_RE.match(run, start, end)
@@ -3265,7 +3316,13 @@ def _triplet_run_pieces(
         and all(interior != piece for _off, piece in pieces)
     ):
         pieces.append((base_offset + start, interior))
-    return pieces
+    return pieces, truncated
+
+
+def _triplet_run_pieces(
+    run: str, base_offset: int = 0
+) -> list[tuple[int, str]]:
+    return _triplet_run_pieces_status(run, base_offset)[0]
 
 
 def _is_mark(ch: str) -> bool:
@@ -3276,9 +3333,9 @@ def _is_mark(ch: str) -> bool:
     )
 
 
-def plausible_text_runs(
+def plausible_text_runs_status(
     text: str,
-) -> list[tuple[int, str]]:
+) -> tuple[list[tuple[int, str]], bool]:
     """(offset, run) printable runs that plausibly are text.
 
     Detector haystacks from binary bytes are built from these:
@@ -3290,8 +3347,12 @@ def plausible_text_runs(
     ``secret``) is one run whose NFKC form composes, instead
     of two runs the detector join separates. A
     triplet-dominated run contributes its salvaged text
-    pieces (see _triplet_run_pieces), not nothing.
+    pieces (see _triplet_run_pieces), not nothing. The second
+    return value is truncation: a salvage/expansion cap cut
+    the run set short, so callers fail closed instead of
+    trusting a partial detector haystack.
     """
+    truncated = False
     spans: list[list[int]] = []
     for match in _PRINTABLE_RUN_RE.finditer(text):
         start, end = match.start(), match.end()
@@ -3302,6 +3363,11 @@ def plausible_text_runs(
         ):
             start -= 1
             expanded += 1
+        if (
+            expanded >= 1024 and start > 0
+            and _is_mark(text[start - 1])
+        ):
+            truncated = True
         expanded = 0
         while (
             end < len(text) and expanded < 1024
@@ -3309,6 +3375,11 @@ def plausible_text_runs(
         ):
             end += 1
             expanded += 1
+        if (
+            expanded >= 1024 and end < len(text)
+            and _is_mark(text[end])
+        ):
+            truncated = True
         if spans and start <= spans[-1][1]:
             spans[-1][1] = max(spans[-1][1], end)
         else:
@@ -3319,12 +3390,22 @@ def plausible_text_runs(
         if not any(ch.isalnum() for ch in run):
             continue
         if _is_pixel_triplet_run(run.strip()):
-            out.extend(_triplet_run_pieces(run, start))
+            pieces, pieces_truncated = (
+                _triplet_run_pieces_status(run, start)
+            )
+            truncated = truncated or pieces_truncated
+            out.extend(pieces)
             continue
         if len(set(run.strip())) == 1:
             continue
         out.append((start, run))
-    return out
+    return out, truncated
+
+
+def plausible_text_runs(
+    text: str,
+) -> list[tuple[int, str]]:
+    return plausible_text_runs_status(text)[0]
 
 
 def _is_text_like(text: str) -> bool:
@@ -3346,9 +3427,9 @@ def _is_text_like(text: str) -> bool:
     return nonprintable <= 0.15 * len(text)
 
 
-def stream_detector_haystacks(
+def stream_detector_haystacks_status(
     raw: bytes, variants: list[str] | None = None
-) -> list[str]:
+) -> tuple[list[str], bool]:
     """Detector forms of one stream's whole binary bytes.
 
     Text-like decodings are searched whole; binary decodings
@@ -3365,14 +3446,25 @@ def stream_detector_haystacks(
     """
     out: list[str] = []
     seen: set[str] = set()
+    truncated = False
     for variant in (
         variants if variants is not None else stream_haystacks(raw)
     ):
         texts: list[str] = []
         if _is_text_like(variant):
             texts.append(variant)
-            if len(variant) <= (1 << 20):
-                runs = plausible_text_runs(variant)
+            # Salvaged plausible runs beside the whole text:
+            # repeat-group padding defeats detector boundaries
+            # in the whole form. Over the salvage cap the runs
+            # are skipped only when no repeat-group padding is
+            # present to defeat a boundary; padding past the
+            # cap is truncation (fail closed), not a silent
+            # partial haystack.
+            if len(variant) <= (4 << 20):
+                runs, runs_truncated = (
+                    plausible_text_runs_status(variant)
+                )
+                truncated = truncated or runs_truncated
                 salvaged_chars = sum(
                     len(run) for _off, run in runs
                 )
@@ -3382,8 +3474,13 @@ def stream_detector_haystacks(
                             run for _off, run in runs
                         )
                     )
+            elif re.search(r"(.)\1{20,}", variant, re.DOTALL):
+                truncated = True
         else:
-            runs = plausible_text_runs(variant)
+            runs, runs_truncated = plausible_text_runs_status(
+                variant
+            )
+            truncated = truncated or runs_truncated
             if not runs:
                 continue
             texts.append(
@@ -3393,7 +3490,13 @@ def stream_detector_haystacks(
             if text and text not in seen:
                 seen.add(text)
                 out.append(text)
-    return out
+    return out, truncated
+
+
+def stream_detector_haystacks(
+    raw: bytes, variants: list[str] | None = None
+) -> list[str]:
+    return stream_detector_haystacks_status(raw, variants)[0]
 
 
 def raw_stream_haystacks(
@@ -3426,12 +3529,21 @@ def raw_stream_haystacks(
         # A decoded-variant cap cut the encoded-run scan short:
         # unscannable whole, same as an over-cap stream.
         return None
+    detector_haystacks: list[str] = []
+    if need_detector:
+        detector_haystacks, detector_truncated = (
+            stream_detector_haystacks_status(
+                raw, needle_haystacks
+            )
+        )
+        if detector_truncated:
+            # A triplet-salvage cap cut the detector haystack
+            # short (padded value past the cap): unscannable
+            # whole, fail closed like any other truncation.
+            return None
     return {
         "needle": needle_haystacks,
-        "detector": (
-            stream_detector_haystacks(raw, needle_haystacks)
-            if need_detector else []
-        ),
+        "detector": detector_haystacks,
     }
 
 
@@ -3836,6 +3948,16 @@ def content_stream_info(stream: Any) -> dict[str, Any]:
         "names": set(), "texts": [], "strings": [],
         "name_texts": [], "carrier": False, "parse_failed": False,
         "truncated": False,
+        # Operator-attributed resource references, per category:
+        # pruning/survival is category-scoped, so a /F1 selected
+        # with Tf must not keep an unreferenced XObject /F1 (its
+        # pixels would copy unscanned) alive.
+        "names_by_category": {
+            category: set() for category in (
+                "Font", "XObject", "ExtGState", "ColorSpace",
+                "Pattern", "Shading", "Properties",
+            )
+        },
     }
     try:
         instructions = pikepdf.parse_content_stream(stream)
@@ -3855,6 +3977,38 @@ def content_stream_info(stream: Any) -> dict[str, Any]:
         operand_list = list(operands)
         if op not in _CONTENT_OPERATORS:
             carrier[0] = True
+        by_category = info["names_by_category"]
+
+        def _ref(category: str, value: Any) -> None:
+            if _is_name(value):
+                by_category[category].add(str(value))
+
+        if operand_list:
+            if op == "Tf":
+                _ref("Font", operand_list[0])
+            elif op == "Do":
+                _ref("XObject", operand_list[0])
+            elif op == "gs":
+                _ref("ExtGState", operand_list[0])
+            elif op in ("cs", "CS"):
+                if _is_name(operand_list[0]):
+                    _ref("ColorSpace", operand_list[0])
+                elif isinstance(operand_list[0], pikepdf.Array):
+                    # [/Pattern /Cs1] / [/Indexed /Cs1 ...]: the
+                    # base colour space is a resource reference.
+                    parts = list(operand_list[0])
+                    if len(parts) > 1 and str(parts[0]) in (
+                        "/Pattern", "/Indexed", "/I",
+                    ):
+                        _ref("ColorSpace", parts[1])
+            elif op in ("scn", "SCN", "sc", "SC"):
+                for operand in operand_list:
+                    _ref("Pattern", operand)
+            elif op == "sh":
+                _ref("Shading", operand_list[0])
+            elif op in ("BDC", "DP", "MP"):
+                if len(operand_list) > 1:
+                    _ref("Properties", operand_list[1])
         validated_dict = None
         if op in ("BMC", "BDC", "DP", "MP"):
             if not operand_list or str(
@@ -3895,6 +4049,10 @@ def content_stream_info(stream: Any) -> dict[str, Any]:
                                     if key_text.startswith("/")
                                     else key_text
                                 )
+                                if key_text in (
+                                    "/CS", "/ColorSpace",
+                                ):
+                                    _ref("ColorSpace", value)
                                 stack.append(value)
                         elif isinstance(node, pikepdf.Array):
                             stack.extend(list(node))
