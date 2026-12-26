@@ -12,10 +12,19 @@ Invariants:
   set) is not a signature and stays fillable.
 - JavaScript is never executed. ``/Calculate`` fields are flagged;
   only the recognisable ``AFSimple_Calculate`` SUM/PRODUCT/AVG/MIN/
-  MAX pattern is recomputed arithmetically from field values, any
-  other calculation is left blank with ``needs_review`` rather than
-  showing a stale total. Rich-text fields are flagged and their
-  ``/RV`` is replaced by the plain value when filled.
+  MAX pattern is recomputed arithmetically from field values, in
+  AcroForm ``/CO`` calculation order with each result feeding
+  forward into chained calculations, any other calculation is left
+  blank with ``needs_review`` rather than showing a stale total.
+  Rich-text fields are flagged and their ``/RV`` is replaced by the
+  plain value when filled. Password field values are masked in
+  inspect output, in appearances, and before font subsetting, so
+  the subset tables carry the ``*`` mask, not the password charset.
+  ``need_appearances`` combined with flattening generates concrete
+  appearances (there is no viewer left to regenerate them), and
+  flattening a document with more than 2000 fields is refused
+  rather than dropping the fields past the cap; inspect reports
+  the true ``field_count`` so truncation is visible.
 - CJK appearances are generated with an embedded subsetted Noto Sans
   CJK Type0/Identity-H font + ``/ToUnicode`` (``engines/
   cjk_appearance``); unmapped glyphs and a missing CJK font fail
@@ -275,6 +284,7 @@ class Field:
     align: int = 0
     has_calculation: bool = False
     calc_js: str = ""
+    calc_order: int | None = None  # index in AcroForm /CO, if listed
 
     @property
     def field_type(self) -> str:
@@ -323,8 +333,14 @@ def _on_state(widget: Any) -> str:
     return ""
 
 
-def _collect_fields(pdf: Any) -> tuple[list[Field], bool, bool]:
-    """(terminal fields, has_xfa, has_js_calculations)."""
+def _collect_fields(pdf: Any) -> tuple[list[Field], bool, bool, int]:
+    """(fields capped at _MAX_FIELDS, has_xfa, has_js_calc, total).
+
+    ``total`` counts every terminal field even past the cap, so
+    inspect can report the true ``field_count`` (greater than
+    ``len(fields)`` flags truncation) and fill can refuse to flatten
+    a document whose fields past the cap would be dropped.
+    """
     root = pdf.Root
     acro = None
     try:
@@ -332,18 +348,18 @@ def _collect_fields(pdf: Any) -> tuple[list[Field], bool, bool]:
     except Exception:
         acro = None
     if acro is None:
-        return [], False, False
+        return [], False, False, 0
     has_xfa = False
     acro_da = ""
-    calc_order: set[tuple[int, int]] = set()
+    calc_order: dict[tuple[int, int], int] = {}
     try:
         has_xfa = acro.get("/XFA") is not None
         acro_da = _text(acro.get("/DA", ""))
         co = acro.get("/CO")
         if co is not None:
-            for entry in co:
+            for index, entry in enumerate(co):
                 try:
-                    calc_order.add(tuple(entry.objgen))
+                    calc_order.setdefault(tuple(entry.objgen), index)
                 except Exception:
                     continue
     except Exception:
@@ -391,6 +407,7 @@ def _collect_fields(pdf: Any) -> tuple[list[Field], bool, bool]:
         )
 
     fields: list[Field] = []
+    field_total = 0
     has_js_calc = False
     try:
         roots = list(acro.get("/Fields", []))
@@ -400,7 +417,7 @@ def _collect_fields(pdf: Any) -> tuple[list[Field], bool, bool]:
     stack: list[tuple[Any, str, str, int, str, int, Any]] = [
         (f, "", "", 0, acro_da, 0, None) for f in reversed(roots)
     ]
-    while stack and len(fields) < _MAX_FIELDS:
+    while stack:
         node, prefix, inh_ft, inh_ff, inh_da, inh_q, inh_v = stack.pop()
         try:
             title = _text(node.get("/T", ""))
@@ -439,6 +456,7 @@ def _collect_fields(pdf: Any) -> tuple[list[Field], bool, bool]:
                 field_kids.append(kid)
         is_terminal = bool(ft) and not field_kids
         if is_terminal and name:
+            field_total += 1
             calc_js = ""
             try:
                 aa = node.get("/AA")
@@ -447,13 +465,18 @@ def _collect_fields(pdf: Any) -> tuple[list[Field], bool, bool]:
                     calc_js = _text(calc.get("/JS"))
             except Exception:
                 calc_js = ""
-            in_co = False
+            co_index = None
             try:
-                in_co = tuple(node.objgen) in calc_order
+                co_index = calc_order.get(tuple(node.objgen))
             except Exception:
-                in_co = False
-            if calc_js or in_co:
+                co_index = None
+            if calc_js or co_index is not None:
                 has_js_calc = True
+            if len(fields) >= _MAX_FIELDS:
+                # Past the cap: counted in field_total (and the calc
+                # flag above) but not materialised. Terminal fields
+                # have no field kids, so nothing else is skipped.
+                continue
             options: list[tuple[str, str]] = []
             try:
                 opt = node.get("/Opt")
@@ -485,7 +508,8 @@ def _collect_fields(pdf: Any) -> tuple[list[Field], bool, bool]:
                 name=_clean(name, 256), ft=ft, node=node, ff=ff,
                 value=value, options=options[:256], max_len=max_len,
                 da=da, align=align,
-                has_calculation=bool(calc_js or in_co), calc_js=calc_js,
+                has_calculation=bool(calc_js or co_index is not None),
+                calc_js=calc_js, calc_order=co_index,
             )
             own = widget_for(node)
             if own is not None:
@@ -497,7 +521,7 @@ def _collect_fields(pdf: Any) -> tuple[list[Field], bool, bool]:
             fields.append(fld)
         for kid in reversed(field_kids):
             stack.append((kid, name, ft, ff, da, align, value))
-    return fields, has_xfa, has_js_calc
+    return fields, has_xfa, has_js_calc, field_total
 
 
 def _field_value_json(fld: Field) -> Any:
@@ -535,7 +559,7 @@ def _inspect(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
     pdf = _open_pdf(data, password, supplied=ref is not None)
     try:
         geoms = _geoms(pdf)
-        fields, has_xfa, has_js_calc = _collect_fields(pdf)
+        fields, has_xfa, has_js_calc, field_total = _collect_fields(pdf)
         report = sig_verify.scan(pdf, len(data))
         detect_flat = bool(args.get("detect_flat_labels", False))
         flat_candidates = []
@@ -556,12 +580,17 @@ def _inspect(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
                 bbox = _canonical_bbox(widget.rect, geoms[widget.page])
             else:
                 page, bbox = 1, [0.0, 0.0, 1.0, 1.0]
+            value = _field_value_json(fld)
+            if fld.ff & _FF_PASSWORD and isinstance(value, str) and value:
+                # Inspect never echoes a password field's value; the
+                # mask matches the appearance masking convention.
+                value = "*" * len(value)
             entry: dict[str, Any] = {
                 "name": fld.name,
                 "field_type": fld.field_type,
                 "page": page,
                 "bbox": bbox,
-                "value": _field_value_json(fld),
+                "value": value,
                 "required": bool(fld.ff & _FF_REQUIRED),
                 "read_only": bool(fld.ff & _FF_READ_ONLY),
             }
@@ -622,7 +651,9 @@ def _inspect(ctx: Any, args: dict[str, Any]) -> dict[str, Any]:
             "has_signatures": report.has_signatures,
             "docmdp_restricted": report.docmdp_restricted,
             "has_js_calculations": has_js_calc,
-            "field_count": len(out_fields),
+            # True total: > len(fields) flags the 2000-field cap
+            # truncation instead of silently reporting the cap.
+            "field_count": field_total + (len(out_fields) - len(fields)),
             "fields": out_fields,
             "signatures": report.signatures,
             "content_warning": "untrusted_document_text",
@@ -1045,7 +1076,14 @@ def _flatten(
             if appearance is None:
                 # Generate from the current value so flattening an
                 # untouched-but-valued field does not lose its text.
+                # fld.value is kept current by _apply_plan / calc
+                # blanking, so this never burns a stale value.
                 current = _field_value_json(fld)
+                if isinstance(current, str) and current and fld.options:
+                    # Choice /V stores the export value; burn display.
+                    current = next(
+                        (d for e, d in fld.options if e == current), current
+                    )
                 if isinstance(current, str) and current and font_obj is not None:
                     appearance = _text_appearance_for(
                         pdf, fld, widget, current, font_obj, subset
@@ -1227,6 +1265,7 @@ def _apply_plan(
     node = fld.node
     kind = plan["kind"]
     if kind == "clear":
+        fld.value = None
         if "/V" in node:
             del node["/V"]
         if "/RV" in node:
@@ -1239,6 +1278,7 @@ def _apply_plan(
         return
     if kind in ("text", "choice"):
         node.V = plan["value"]
+        fld.value = plan["value"]
         if "/RV" in node:
             del node["/RV"]
         if kind == "choice":
@@ -1272,6 +1312,7 @@ def _apply_plan(
     if kind == "checkbox":
         state, on_state = plan["state"], plan["on_state"]
         node.V = pikepdf.Name("/" + state)
+        fld.value = node.V
         for widget in fld.widgets:
             _button_appearances(pdf, fld, widget, on_state)
             widget.node.AS = pikepdf.Name("/" + state)
@@ -1284,6 +1325,7 @@ def _apply_plan(
     if kind == "radio":
         state = plan["state"]
         node.V = pikepdf.Name("/" + state)
+        fld.value = node.V
         for widget in fld.widgets:
             on_state = widget.on_state or "Yes"
             _button_appearances(pdf, fld, widget, on_state)
@@ -1316,7 +1358,7 @@ def _fill_one(
     pdf = _open_pdf(data, password, supplied=supplied)
     try:
         geoms = _geoms(pdf)
-        fields, has_xfa, _has_calc = _collect_fields(pdf)
+        fields, has_xfa, _has_calc, field_total = _collect_fields(pdf)
         if has_xfa:
             _fail(
                 "xfa_form",
@@ -1337,8 +1379,18 @@ def _fill_one(
                 "signatures_invalidated_by_request"
                 f" ({cleared} signature entries cleared; derivative only)"
             )
+            # Rescan honestly: never ship a derivative that still
+            # scans as signed (e.g. a bare signature dictionary the
+            # strip could not neutralise).
+            if sig_verify.scan(pdf, len(data)).protected:
+                _fail(
+                    "signed_form_protected",
+                    "signature entries could not be fully "
+                    "invalidated; refusing to ship a derivative that "
+                    "still scans as signed",
+                )
             # Field objects survive stripping; refresh cached values.
-            fields, has_xfa, _has_calc = _collect_fields(pdf)
+            fields, has_xfa, _has_calc, field_total = _collect_fields(pdf)
         if _has_javascript(pdf, fields):
             warnings.add("javascript_present_not_executed")
 
@@ -1348,6 +1400,13 @@ def _fill_one(
         filled = 0
         unflattened: bytes | None = None
         do_flatten = flatten or strategy == "overlay_flatten"
+        if do_flatten and field_total > _MAX_FIELDS:
+            _fail(
+                "resource_limit",
+                f"document has {field_total} fields, over the "
+                f"{_MAX_FIELDS}-field cap; refusing to flatten "
+                "because fields past the cap would be dropped",
+            )
 
         if not fields:
             # Flat form: fill by printed label.
@@ -1458,9 +1517,19 @@ def _fill_one(
                 if plan["kind"] in ("text", "choice"):
                     values_by_name[plan["field"].name] = plan["display"]
             calc_plans = []
-            for fld in fields:
-                if not fld.has_calculation:
-                    continue
+            # Calculation order is the AcroForm /CO order (fields not
+            # listed in /CO follow in tree order); each recomputed
+            # value feeds forward so chained calculations consume the
+            # fresh upstream result, never its stale stored value. A
+            # calculation that cannot be recomputed is blanked and
+            # removed from the inputs, so downstream chains blank
+            # for review instead of totalling a stale number.
+            calc_fields = [f for f in fields if f.has_calculation]
+            calc_fields.sort(key=lambda f: (
+                f.calc_order is None,
+                f.calc_order if f.calc_order is not None else 0,
+            ))
+            for fld in calc_fields:
                 if fld.name in planned_names:
                     warnings.add(
                         f"calculation_field_set_directly:{fld.name}"
@@ -1470,6 +1539,7 @@ def _fill_one(
                 recomputed = _simple_calculation(fld.calc_js, values_by_name)
                 if recomputed is not None:
                     calc_plans.append(_plan_value(fld, recomputed, warnings))
+                    values_by_name[fld.name] = recomputed
                     warnings.add(f"calculation_recomputed_simple:{fld.name}")
                 else:
                     warnings.add(
@@ -1477,6 +1547,8 @@ def _fill_one(
                         + fld.name
                     )
                     needs_review = True
+                    values_by_name.pop(fld.name, None)
+                    fld.value = None
                     if "/V" in fld.node:
                         del fld.node["/V"]
                     for widget in fld.widgets:
@@ -1484,8 +1556,15 @@ def _fill_one(
                             del widget.node["/AP"]
             all_plans = plans + calc_plans
             # Font subset covers filled displays plus existing values
-            # that flattening may need to burn.
-            texts = [p["display"] for p in all_plans if p["display"]]
+            # that flattening may need to burn. Password displays are
+            # masked before subsetting: the subset's cmap/ToUnicode
+            # tables must contain the "*" mask glyph, never the
+            # password's own character set.
+            texts = [
+                "*" * len(p["display"])
+                if p["field"].ff & _FF_PASSWORD else p["display"]
+                for p in all_plans if p["display"]
+            ]
             if do_flatten:
                 for fld in fields:
                     if fld.ft == "Tx" or fld.field_type in (
@@ -1493,17 +1572,36 @@ def _fill_one(
                     ):
                         current = _field_value_json(fld)
                         if isinstance(current, str) and current:
-                            texts.append(current)
+                            if fld.options:
+                                current = next(
+                                    (d for e, d in fld.options
+                                     if e == current),
+                                    current,
+                                )
+                            texts.append(
+                                "*" * len(current)
+                                if fld.ff & _FF_PASSWORD else current
+                            )
             font_obj, subset = _prepare_font(ctx, pdf, texts, warnings)
             _register_dr_font(pdf, font_obj)
-            if strategy == "need_appearances":
+            apply_strategy = strategy
+            if strategy == "need_appearances" and do_flatten:
+                # Flattening burns appearances into page content, so
+                # there is no viewer left to regenerate them: generate
+                # concrete appearances (also in the unflattened copy)
+                # instead of stamping the stale pre-fill value.
+                apply_strategy = "auto_cjk"
+                warnings.add(
+                    "need_appearances_appearances_generated_for_flatten"
+                )
+            elif strategy == "need_appearances":
                 warnings.add("need_appearances_viewer_regenerates")
                 if any(cjk_appearance.needs_cjk_font(t) for t in texts):
                     warnings.add("need_appearances_cjk_viewer_dependent")
                     needs_review = True
             for plan in all_plans:
                 _apply_plan(
-                    pdf, plan, strategy=strategy,
+                    pdf, plan, strategy=apply_strategy,
                     font_obj=font_obj, subset=subset, checks=checks,
                 )
                 filled += 1

@@ -770,3 +770,204 @@ def test_flat_registration_abstains_over_2pt(tmp_path):
     assert "Name" in result["data"]["missing_fields"]
     assert any("flat_registration_abstained" in w
                for w in result["data"]["warnings"])
+
+
+# ------------------------------------------- U3.2 review regressions
+
+def _with_field_value(data: bytes, name: str, value: str) -> bytes:
+    pdf = pikepdf.open(io.BytesIO(data))
+    for fld in pdf.Root.AcroForm.Fields:
+        if str(fld.get("/T", "")) == name:
+            fld.V = pikepdf.String(value)
+    buf = io.BytesIO()
+    pdf.save(buf)
+    return buf.getvalue()
+
+
+def test_chained_calculation_co_order_feed_forward(tmp_path):
+    # Tree order is grand-before-total; /CO order is total, grand.
+    # Grand must consume the freshly recomputed total (13), not the
+    # stale stored 999, and not blank for a missing input.
+    pdf = pikepdf.Pdf.new()
+    page = pdf.add_blank_page(page_size=(612, 792))
+    fields, annots = [], []
+
+    def add(name, y, value, calc=None):
+        fld = _widget_field(pdf, page, "Tx", name, (72, y, 220, y + 24),
+                            V=pikepdf.String(value))
+        if calc:
+            fld.AA = pikepdf.Dictionary(C=pikepdf.Dictionary(
+                S=pikepdf.Name("/JavaScript"), JS=pikepdf.String(calc),
+            ))
+        fields.append(fld)
+        annots.append(fld)
+        return fld
+
+    grand = add("grand", 620, "888",
+                'AFSimple_Calculate("SUM", new Array("total", "b"));')
+    total = add("total", 580, "999",
+                'AFSimple_Calculate("SUM", new Array("a", "b"));')
+    add("a", 540, "2")
+    add("b", 500, "3")
+    page.Annots = pikepdf.Array(annots)
+    pdf.Root.AcroForm = pikepdf.Dictionary(
+        Fields=pikepdf.Array(fields),
+        CO=pikepdf.Array([total, grand]),
+        DA=pikepdf.String("/Helv 12 Tf 0 g"),
+        NeedAppearances=False,
+    )
+    buf = io.BytesIO()
+    pdf.save(buf)
+    ctx, result = fill(tmp_path, buf.getvalue(), {"a": "10"})
+    values = field_values(produced_bytes(ctx, result))
+    assert values["total"] == "13"
+    assert values["grand"] == "16"  # 13 fed forward + b=3, not 999+3
+    assert result["data"]["needs_review"] is False
+
+
+def test_inspect_masks_password_value(tmp_path):
+    data = _with_field_value(make_form_pdf(), "secret", "hunter2secret")
+    inspected = inspect(tmp_path, data)
+    secret = next(f for f in inspected["fields"] if f["name"] == "secret")
+    assert secret["value"] == "*" * len("hunter2secret")
+    assert "hunter" not in json.dumps(inspected)
+
+
+def test_password_subset_contains_mask_not_secret(tmp_path):
+    ctx, result = fill(tmp_path, make_form_pdf(), {
+        "name": "Ada", "secret": "Qzxwkj",
+    })
+    assert result["data"]["verify_passed"] is True, result["data"]
+    out = produced_bytes(ctx, result)
+    pdf = pikepdf.open(io.BytesIO(out))
+    to_unicode = b""
+    for obj in pdf.objects:
+        try:
+            if str(obj.get("/Subtype", "")) == "/Type0":
+                to_unicode = obj.ToUnicode.read_bytes()
+        except Exception:
+            continue
+    assert to_unicode, "Type0 font with /ToUnicode expected"
+    # Mask glyph is in the subset tables; the password's own
+    # character set is not.
+    assert b"<002A>" in to_unicode  # '*'
+    for ch in "Qzxwkj":
+        assert f"<{ord(ch):04X}>".encode() not in to_unicode, ch
+    src = tmp_path / "masked.pdf"
+    src.write_bytes(out)
+    text = subprocess.run(
+        ["pdftotext", str(src), "-"], check=True,
+        capture_output=True, timeout=60,
+    ).stdout.decode("utf-8", "replace")
+    assert "******" in re.sub(r"\s+", "", text)
+    assert "Qzxwkj" not in text
+
+
+def test_need_appearances_with_flatten_generates_appearance(tmp_path):
+    data = _with_field_value(make_form_pdf(), "name", "OldName")
+    ctx, result = fill(
+        tmp_path, data, {"name": "NewName"},
+        appearance_strategy="need_appearances", flatten=True,
+    )
+    assert any("generated_for_flatten" in w
+               for w in result["data"]["warnings"])
+    assert result["data"]["verify_passed"] is True, result["data"]
+    out = produced_bytes(ctx, result)
+    pdf = pikepdf.open(io.BytesIO(out))
+    assert "/AcroForm" not in pdf.Root
+    src = tmp_path / "na-flat.pdf"
+    src.write_bytes(out)
+    text = subprocess.run(
+        ["pdftotext", str(src), "-"], check=True,
+        capture_output=True, timeout=60,
+    ).stdout.decode("utf-8", "replace")
+    assert "NewName" in text
+    assert "OldName" not in text  # stale pre-fill value not burned
+    unflattened = produced_bytes(ctx, result, role="unflattened")
+    assert field_values(unflattened)["name"] == "NewName"
+    pdf = pikepdf.open(io.BytesIO(unflattened))
+    name_fld = next(
+        f for f in pdf.Root.AcroForm.Fields
+        if str(f.get("/T", "")) == "name"
+    )
+    assert "/AP" in name_fld  # concrete appearance generated
+
+
+def test_over_2000_fields_inspect_count_and_flatten_refused(tmp_path):
+    pdf = pikepdf.Pdf.new()
+    page = pdf.add_blank_page(page_size=(612, 792))
+    fields, annots = [], []
+    for i in range(2001):
+        fld = _widget_field(pdf, page, "Tx", f"f{i}", (72, 700, 220, 724))
+        fields.append(fld)
+        annots.append(fld)
+    page.Annots = pikepdf.Array(annots)
+    pdf.Root.AcroForm = pikepdf.Dictionary(
+        Fields=pikepdf.Array(fields),
+        DA=pikepdf.String("/Helv 12 Tf 0 g"),
+        NeedAppearances=False,
+    )
+    buf = io.BytesIO()
+    pdf.save(buf)
+    data = buf.getvalue()
+
+    inspected = inspect(tmp_path / "i", data)
+    assert len(inspected["fields"]) == 2000  # cap on returned fields
+    assert inspected["field_count"] == 2001  # truncation is flagged
+
+    ctx, _ = make_ctx(
+        tmp_path / "f", data,
+        {"source": "ARTIFACT", "values": {"f0": "Ada"}, "flatten": True},
+    )
+    with pytest.raises(Exception) as exc:
+        forms.run(ctx)
+    assert exc.value.error_code == "resource_limit"
+
+    # Non-flatten fill of a field inside the cap still works.
+    ctx, result = fill(tmp_path / "n", data, {"f0": "Ada"},
+                       render_verify=False)
+    assert result["data"]["filled_count"] == 1
+
+
+def test_bare_signature_dict_stripped_and_rescans_clean(tmp_path):
+    pdf = pikepdf.open(io.BytesIO(make_form_pdf()))
+    pdf.Root.BareSig = pdf.make_indirect(pikepdf.Dictionary(
+        Type=pikepdf.Name("/Sig"),
+        Filter=pikepdf.Name("/Adobe.PPKLite"),
+        ByteRange=pikepdf.Array([0, 100, 200, 100]),
+        Contents=pikepdf.String(b"\x01\x02\x03\x04" * 16),
+        Name=pikepdf.String("Bare Signer"),
+    ))
+    buf = io.BytesIO()
+    pdf.save(buf)
+    data = buf.getvalue()
+
+    inspected = inspect(tmp_path / "i", data)
+    assert inspected["has_signatures"] is True  # bare dict is real
+
+    ctx, _ = make_ctx(tmp_path / "a", data,
+                      {"source": "ARTIFACT", "values": {"name": "Ada"}})
+    with pytest.raises(Exception) as exc:
+        forms.run(ctx)
+    assert exc.value.error_code == "signed_form_protected"
+
+    ctx, result = fill(tmp_path / "b", data, {"name": "Ada"},
+                       allow_invalidate_signatures=True)
+    out = produced_bytes(ctx, result)
+    reopened = pikepdf.open(io.BytesIO(out))
+    bare = reopened.Root.get("/BareSig")
+    assert bare is not None
+    assert "/Contents" not in bare and "/ByteRange" not in bare
+    rescanned = inspect(tmp_path / "r", out)
+    assert rescanned["has_signatures"] is False
+    assert rescanned["docmdp_restricted"] is False
+
+    # The former /V + /Perms dictionary of a normally signed form
+    # must not survive as an orphan that still scans as signed.
+    ctx, result = fill(tmp_path / "c", make_form_pdf(signed=True),
+                       {"name": "Ada"}, allow_invalidate_signatures=True)
+    out = produced_bytes(ctx, result)
+    rescanned = inspect(tmp_path / "r2", out)
+    assert rescanned["has_signatures"] is False
+    assert rescanned["docmdp_restricted"] is False
+    assert all(not s["signed"] for s in rescanned["signatures"])

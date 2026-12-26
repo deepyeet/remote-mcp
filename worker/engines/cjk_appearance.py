@@ -162,8 +162,11 @@ def subset_font(text: str, font_path: Path) -> Subset:
         raise FontMissing("fontTools is not available for CJK subsetting") \
             from exc
     # Always include space and digits so comb/number layout and any
-    # viewer-side editing of the filled field keep working glyphs.
-    glyph_text = "".join(sorted(set(text) | set(" 0123456789.,-+")))
+    # viewer-side editing of the filled field keep working glyphs,
+    # plus "*" so password masking always has its mask glyph (the
+    # caller masks password values before subsetting, so the tables
+    # carry the mask, never the password's own character set).
+    glyph_text = "".join(sorted(set(text) | set(" 0123456789.,-+*")))
     font = _load_face(font_path, glyph_text)
     try:
         cmap = font.getBestCmap() or {}

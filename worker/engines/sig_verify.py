@@ -26,8 +26,10 @@ Mutation policy (``form_fill``): ``protected`` documents refuse with
 ``allow_invalidate_signatures: true``, in which case
 :func:`strip_signatures` makes the invalidation explicit in the
 derivative (``/Perms`` removed, signature values/appearances cleared,
-signature fields/widgets retained unflattened for re-signing) instead
-of shipping a broken signature that still claims to be signed.
+bare/orphaned signature dictionary objects neutralised, signature
+fields/widgets retained unflattened for re-signing) instead of
+shipping a broken signature that still claims to be signed; the
+caller rescans and refuses if anything still scans as protected.
 """
 
 from __future__ import annotations
@@ -443,13 +445,25 @@ def strip_signatures(pdf: Any) -> int:
 
     Removes ``/Perms``, clears ``/V`` and the normal appearance of
     every signature field/widget (fields and widgets themselves are
-    retained, unflattened, ready for re-signing), and resets
+    retained, unflattened, ready for re-signing), neutralises every
+    bare/orphaned signature dictionary object (including the former
+    ``/V``/``/Perms`` dictionaries, which would otherwise survive as
+    orphan objects and still scan as signed), and resets
     ``/SigFlags`` to reflect remaining signature fields. Returns the
-    number of signature values cleared.
+    number of signature entries cleared. Callers rescan afterwards
+    and refuse if the derivative still scans as protected.
     """
     cleared = 0
+    counted_values: set[tuple[int, int]] = set()
     root = pdf.Root
     if "/Perms" in root:
+        try:
+            for value in root["/Perms"].values():
+                vkey = _obj_key(value)
+                if vkey is not None:
+                    counted_values.add(vkey)
+        except Exception:
+            pass
         del root["/Perms"]
         cleared += 1
     sig_fields = 0
@@ -491,18 +505,22 @@ def strip_signatures(pdf: Any) -> int:
                 try:
                     if _name(annot.get("/Subtype", "")) != "Widget":
                         continue
-                    node, ft, seen = annot, "", set()
+                    node, ft, seen, chain = annot, "", set(), []
                     while node is not None:
                         nkey = _obj_key(node)
                         if nkey is not None:
                             if nkey in seen:
                                 break
                             seen.add(nkey)
+                        chain.append(node)
                         if not ft:
                             ft = _name(node.get("/FT", ""))
                         node = node.get("/Parent")
                     if ft == "Sig":
-                        nodes.append(annot)
+                        # Clear /V//AP on the whole chain: the value
+                        # may live on a parent field dictionary, not
+                        # on the widget annotation itself.
+                        nodes.extend(chain)
                 except Exception:
                     continue
     except Exception:
@@ -516,6 +534,9 @@ def strip_signatures(pdf: Any) -> int:
             seen_nodes.add(key)
         try:
             if node.get("/V") is not None:
+                vkey = _obj_key(node.get("/V"))
+                if vkey is not None:
+                    counted_values.add(vkey)
                 del node["/V"]
                 cleared += 1
             ap = node.get("/AP")
@@ -532,4 +553,41 @@ def strip_signatures(pdf: Any) -> int:
             acro.SigFlags = 1 if sig_fields else 0
         except Exception:
             pass
+    # Bare signature dictionaries: orphan objects reachable from no
+    # field/Perms entry, plus the former /V//Perms dictionaries just
+    # unreferenced above. Left alone they survive the rewrite and a
+    # rescan still reports the derivative as signed, so strip the
+    # signature payload keys from every non-unsigned one. Unsigned
+    # placeholders (zero-filled /Contents, [0 0 0 0] /ByteRange) are
+    # retained untouched for re-signing.
+    try:
+        import pikepdf
+
+        objects = list(pdf.objects)
+    except Exception:
+        objects = []
+    for obj in objects:
+        try:
+            if not isinstance(obj, pikepdf.Dictionary):
+                continue
+            is_sig_type = _name(obj.get("/Type", "")) == "Sig"
+            has_pair = "/ByteRange" in obj and "/Contents" in obj
+            if not (is_sig_type or has_pair):
+                continue
+            if classify_signature(obj, 0) == "unsigned":
+                continue
+            for key in (
+                "/Contents", "/ByteRange", "/Reference", "/Name",
+                "/M", "/Reason", "/Location", "/ContactInfo",
+                "/Prop_Build",
+            ):
+                if key in obj:
+                    del obj[key]
+            okey = _obj_key(obj)
+            if okey is None or okey not in counted_values:
+                cleared += 1
+                if okey is not None:
+                    counted_values.add(okey)
+        except Exception:
+            continue
     return cleared
