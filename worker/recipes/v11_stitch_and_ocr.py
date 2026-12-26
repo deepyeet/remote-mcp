@@ -1,8 +1,7 @@
 """stitch_and_ocr (U3.4): overlapping tiles -> stitch -> OCR/KV.
 
 Static step graph composing image_stitch (U3.1) then document_ocr.
-Until image_stitch lands in this worker build the stitch step
-fails ``missing_dependency`` explicitly; an abstaining stitch
+An abstaining stitch
 (needs_review / no output) becomes a blocking review item with
 the review overlay, never a silently partial OCR. Document text
 is data only.

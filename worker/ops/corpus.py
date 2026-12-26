@@ -40,6 +40,17 @@ silently counted as indexed.
 Cursors are snapshot-bound: ingest continuation and search
 pagination both carry the snapshot id + params hash, and any
 intervening corpus change fails the next page with ``cursor_stale``.
+
+Purge path: artifact deletion (artifact_manage delete / gc) is
+host-side and cannot reach this index, so every ingest first
+reconciles the index against the docstore: a document whose blob
+no longer exists is purged (text, findings and FTS rows removed,
+generation bumped) instead of staying searchable forever. The
+reconcile is skipped entirely when the blob tree is absent, so a
+mis-mounted store can never purge the whole corpus. A page whose
+visible text exceeds the per-page index cap is indexed truncated
+and the document counts partial (``size_limit``) rather than
+claiming exact coverage for text search cannot reach.
 Search normalization is NFC + casefold end to end (index, query,
 excerpt scan), so ``hit_count`` counts exactly the results the
 caller can page through.
@@ -249,11 +260,20 @@ def _record_or_raise(index: Any, **kwargs: Any) -> bool:
 def _page_entry(
     core: Any, doc: Any, page: int, geom: Any, deadline: Any,
     section: str,
-) -> tuple[dict[str, Any] | None, str, list[dict[str, Any]]]:
-    """Visible-text page entry, or (None, section, findings)."""
+) -> tuple[dict[str, Any] | None, str, list[dict[str, Any]], bool]:
+    """Visible-text page entry + truncation flag.
+
+    Returns (entry|None, section, findings, text_truncated). The
+    index caps stored page text/lines; when a page exceeds those
+    caps the stored copy is truncated explicitly here and the
+    caller flags the document partial instead of the truncation
+    happening silently inside the storage layer.
+    """
+    fts = _fts()
     findings = doc.page_findings(page, True, deadline)
     lines_out: list[dict[str, Any]] = []
     texts: list[str] = []
+    truncated = False
     for line in doc.page_lines(page, deadline):
         visible = line.visible_text
         if not visible:
@@ -261,15 +281,23 @@ def _page_entry(
         if line.font_size >= 16:
             section = core.mask_pii(visible[:4096], deadline)[:256]
         texts.append(visible)
-        if len(lines_out) < 2000:
+        if len(visible) > 4096:
+            truncated = True
+        if len(lines_out) < fts.MAX_LINES_PER_PAGE:
             lines_out.append({
                 "text": visible[:4096],
                 "bbox": line.bbox(
                     False, geom.width_pt, geom.height_pt),
                 "section": section,
             })
+        else:
+            truncated = True
     if not texts:
-        return None, section, findings
+        return None, section, findings, truncated
+    text = "\n".join(texts)
+    if len(text) > fts.MAX_PAGE_TEXT_CHARS:
+        truncated = True
+        text = text[:fts.MAX_PAGE_TEXT_CHARS]
     bbox = [
         min(item["bbox"][0] for item in lines_out),
         min(item["bbox"][1] for item in lines_out),
@@ -281,9 +309,9 @@ def _page_entry(
         "section": section,
         "bbox": core.clamp_bbox(bbox, geom.width_pt, geom.height_pt),
         "basis": "native",
-        "text": "\n".join(texts),
+        "text": text,
         "lines": lines_out,
-    }, section, findings
+    }, section, findings, truncated
 
 
 def _extract_native(
@@ -299,13 +327,17 @@ def _extract_native(
         doc.require_content_access()
         findings: list[dict[str, Any]] = []
         pages: list[dict[str, Any]] = []
+        text_truncated = False
         if doc.kind == "pdf":
             section = ""
             for geom in doc.geometry:
                 deadline.check()
-                entry, section, page_findings = _page_entry(
-                    core, doc, geom.page, geom, deadline, section)
+                entry, section, page_findings, page_truncated = (
+                    _page_entry(
+                        core, doc, geom.page, geom, deadline, section)
+                )
                 findings.extend(page_findings)
+                text_truncated = text_truncated or page_truncated
                 if entry is not None:
                     pages.append(entry)
             findings.extend(core.channel_findings(
@@ -327,6 +359,7 @@ def _extract_native(
             "pages": pages,
             "findings": findings[:MAX_FINDINGS],
             "kind": doc.kind,
+            "text_truncated": text_truncated,
         }
 
 
@@ -437,6 +470,30 @@ _SKIP_BY_CODE = {
 }
 
 
+def _purge_deleted(ctx: Any, index: Any) -> int:
+    """Purge indexed documents whose artifact blob is gone.
+
+    artifact_manage delete/gc unlinks blobs host-side; without
+    this reconcile the deleted document's full text stayed
+    searchable in the principal's corpus forever (the downgrade
+    guard even refused to overwrite it on re-ingest). Runs on
+    ingest, the corpus write path. Skipped when the blob tree is
+    absent so a mis-mounted artifacts dir cannot purge everything;
+    a blob that still exists for any principal keeps its entry.
+    """
+    artifacts_dir = Path(ctx.artifacts_dir)
+    if not (artifacts_dir / "sha256").is_dir():
+        return 0
+    purged = 0
+    for artifact_id in index.document_ids():
+        digest = artifact_id[len("sha256:"):]
+        blob = artifacts_dir / "sha256" / digest[:2] / digest
+        if blob.is_symlink() or not blob.is_file():
+            if index.delete_document(artifact_id):
+                purged += 1
+    return purged
+
+
 def run(ctx: Any) -> dict[str, Any]:
     """corpus_ingest: index sources into the principal's corpus."""
     args = ctx.args or {}
@@ -501,6 +558,10 @@ def run(ctx: Any) -> dict[str, Any]:
         skipped += count
 
     with fts.CorpusIndex(Path(ctx.cache_dir), principal) as index:
+        # Purge deleted artifacts before cursor validation: a
+        # purge bumps the generation, so a pre-purge cursor is
+        # correctly stale rather than paging a changed corpus.
+        _purge_deleted(ctx, index)
         offset = _cursor_payload(
             args.get("cursor"), kind="corpus", tool="corpus_ingest",
             args=args, snapshot_id=index.snapshot_id(),
@@ -590,6 +651,14 @@ def run(ctx: Any) -> dict[str, Any]:
                         )
                 if len(pages) < discovered:
                     skip_reason = "scanned_no_ocr"
+            if skip_reason is None and extracted.get(
+                "text_truncated"
+            ):
+                # Every page is present but at least one page's
+                # stored text hit the per-page cap: partial, so
+                # coverage/search honesty keeps the truncation
+                # visible as size_limit instead of exact.
+                skip_reason = "size_limit"
             if existing is not None and len(pages) < int(
                 existing["indexed_pages"]
             ):

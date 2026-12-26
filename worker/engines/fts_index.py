@@ -49,7 +49,16 @@ content hashes backfilled from stored rows, generation bumped);
 if migration cannot run, the open fails closed. Only v1 is
 migrated: an unknown or future schema version fails closed with
 ``worker_unavailable`` on both read-write and read-only opens and
-is never relabelled or downgraded to v2.
+is never relabelled or downgraded to v2. The version guard runs
+before ``PRAGMA journal_mode=WAL`` so a refused database is not
+mutated (journal-mode flip, -wal/-shm creation) on its way out.
+
+Purge: ``delete_document``/``purge_all`` remove a document's rows
+from documents/pages/FTS in one transaction, bump the generation
+(cursors go stale), and checkpoint-truncate the WAL under
+``secure_delete=ON`` so purged text does not linger in freelist
+pages or the write-ahead log. The corpus op reconciles deleted
+artifacts into this path on ingest.
 
 This module is storage only: document parsing, OCR, PII masking and
 cursor encoding live in ``worker/ops/corpus.py``.
@@ -215,12 +224,16 @@ class CorpusIndex:
         conn.row_factory = sqlite3.Row
         try:
             conn.execute("PRAGMA busy_timeout=5000")
+            # Guard order: validate the stored schema version
+            # BEFORE journal_mode=WAL (or any other write pragma).
+            # WAL flips the database header and creates -wal/-shm
+            # files, so running it first mutated an unknown/future
+            # database that the guard then refused.
+            stored_version = self._guard_version()
             if not read_only:
-                conn.execute("PRAGMA journal_mode=WAL")
-                conn.execute("PRAGMA wal_autocheckpoint=1000")
-                conn.execute("PRAGMA synchronous=NORMAL")
+                self._enable_wal(conn)
                 self._init_schema()
-            elif self._stored_version() == "1":
+            elif stored_version == "1":
                 # Search must not break on a pre-v2 corpus: reopen
                 # read-write just to migrate, then serve the search
                 # from that connection. self.read_only stays True,
@@ -231,9 +244,15 @@ class CorpusIndex:
                 conn = self._conn
                 conn.row_factory = sqlite3.Row
                 conn.execute("PRAGMA busy_timeout=5000")
-                conn.execute("PRAGMA journal_mode=WAL")
-                conn.execute("PRAGMA wal_autocheckpoint=1000")
-                conn.execute("PRAGMA synchronous=NORMAL")
+                # Re-guard on the new connection before WAL: the
+                # file could have changed between opens.
+                if self._guard_version() != "1":
+                    _fail(
+                        "worker_unavailable",
+                        "corpus index schema version is not "
+                        "supported",
+                    )
+                self._enable_wal(conn)
                 self._init_schema()
             else:
                 self._check_schema()
@@ -256,6 +275,42 @@ class CorpusIndex:
         except sqlite3.Error:
             return None
         return row[0] if row else None
+
+    def _guard_version(self) -> str | None:
+        """Refuse unknown/future/missing versions, pre-WAL.
+
+        Returns the stored version ("1", "2", or None for a
+        brand-new empty database). Tables with no version row, and
+        any version other than exact "1"/"2", fail closed before
+        the caller runs a single write pragma.
+        """
+        stored_version = self._stored_version()
+        if stored_version is None:
+            conn = self._conn
+            assert conn is not None
+            existing = conn.execute(
+                "SELECT COUNT(*) FROM sqlite_master "
+                "WHERE type='table'"
+            ).fetchone()[0]
+            if existing:
+                _fail(
+                    "worker_unavailable",
+                    "corpus index schema version is missing",
+                )
+        elif stored_version not in ("1", str(SCHEMA_VERSION)):
+            _fail(
+                "worker_unavailable",
+                "corpus index schema version is not supported",
+            )
+        return stored_version
+
+    @staticmethod
+    def _enable_wal(conn: sqlite3.Connection) -> None:
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA wal_autocheckpoint=1000")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        # Purged/replaced text must not survive in freelist pages.
+        conn.execute("PRAGMA secure_delete=ON")
 
     # -- lifecycle ---------------------------------------------------
 
@@ -280,27 +335,13 @@ class CorpusIndex:
     def _init_schema(self) -> None:
         conn = self._conn
         assert conn is not None
-        # Read the stored version before creating anything: a v1
-        # database must be migrated, not silently relabelled v2,
-        # and an unknown/future version must fail closed before
-        # any write can downgrade or relabel it. Only an exact
-        # "1" migrates; only an exact "2" opens as current.
-        stored_version = self._stored_version()
-        if stored_version is None:
-            existing = conn.execute(
-                "SELECT COUNT(*) FROM sqlite_master "
-                "WHERE type='table'"
-            ).fetchone()[0]
-            if existing:
-                _fail(
-                    "worker_unavailable",
-                    "corpus index schema version is missing",
-                )
-        elif stored_version not in ("1", str(SCHEMA_VERSION)):
-            _fail(
-                "worker_unavailable",
-                "corpus index schema version is not supported",
-            )
+        # The caller already ran _guard_version() before WAL;
+        # re-check here so _init_schema stays fail-closed on its
+        # own: a v1 database must be migrated, not silently
+        # relabelled v2, and an unknown/future version must fail
+        # before any write can downgrade or relabel it. Only an
+        # exact "1" migrates; only an exact "2" opens as current.
+        stored_version = self._guard_version()
         with conn:
             conn.executescript(
                 """
@@ -513,6 +554,73 @@ class CorpusIndex:
             (artifact_id,),
         ).fetchone()
         return dict(row) if row else None
+
+    def document_ids(self) -> list[str]:
+        """Every indexed/coverage artifact id (purge reconcile)."""
+        if self._conn is None:
+            return []
+        rows = self._conn.execute(
+            "SELECT artifact_id FROM documents ORDER BY artifact_id"
+        ).fetchall()
+        return [str(row[0]) for row in rows]
+
+    def delete_document(self, artifact_id: str) -> bool:
+        """Purge one document's text/findings from the index.
+
+        Returns True when a document was removed. The generation
+        bumps in the same transaction (snapshot cursors go stale)
+        and the WAL is checkpoint-truncated afterwards so the
+        purged text does not linger in the log; secure_delete
+        (set on read-write open) zeroes the freed pages.
+        """
+        if self.read_only or self._conn is None:
+            _fail("worker_unavailable", "corpus index is read-only")
+        if not ARTIFACT_RE.match(artifact_id or ""):
+            _fail("validation_failed", "artifact_id is malformed")
+        conn = self._conn
+        if self.document(artifact_id) is None:
+            return False
+        generation = self._meta_int("generation") + 1
+        with conn:
+            conn.execute(
+                "DELETE FROM page_fts WHERE artifact_id=?",
+                (artifact_id,),
+            )
+            conn.execute(
+                "DELETE FROM pages WHERE artifact_id=?", (artifact_id,)
+            )
+            conn.execute(
+                "DELETE FROM documents WHERE artifact_id=?",
+                (artifact_id,),
+            )
+            conn.execute(
+                "UPDATE meta SET value=? WHERE key='generation'",
+                (str(generation),),
+            )
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return True
+
+    def purge_all(self) -> int:
+        """Purge every document; return how many were removed."""
+        if self.read_only or self._conn is None:
+            _fail("worker_unavailable", "corpus index is read-only")
+        conn = self._conn
+        count = self.counts()["documents"]
+        if count == 0:
+            return 0
+        generation = self._meta_int("generation") + 1
+        with conn:
+            conn.execute("DELETE FROM page_fts")
+            conn.execute("DELETE FROM pages")
+            conn.execute("DELETE FROM documents")
+            conn.execute(
+                "UPDATE meta SET value=? WHERE key='generation'",
+                (str(generation),),
+            )
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        conn.execute("VACUUM")
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        return count
 
     # -- mutation ------------------------------------------------------
 

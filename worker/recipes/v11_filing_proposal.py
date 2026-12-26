@@ -90,11 +90,13 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                 step.status = "partial"
 
     texts: dict[int, str] = {}
+    truncated_texts: dict[int, bool] = {}
     with runner.step("extract") as step:
         for inp in runner.inputs:
             text = ""
+            truncated = False
             try:
-                text = v11.extract_text(
+                text, truncated = v11.extract_text_info(
                     runner, common, inp.artifact_id)
             except common.StepFailure as exc:
                 runner.warn(
@@ -111,8 +113,9 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                         label_prefix=f"input-{inp.index}-ocr",
                         input_index=inp.index,
                     )
-                    text = v11.extract_text(
+                    text, ocr_truncated = v11.extract_text_info(
                         runner, common, ocr_id)
+                    truncated = truncated or ocr_truncated
                 except common.StepFailure as exc:
                     runner.add_gap(
                         step_id="extract",
@@ -126,6 +129,7 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                     )
                     step.status = "partial"
             texts[inp.index] = text
+            truncated_texts[inp.index] = truncated
 
     proposals: list[dict[str, Any]] = []
     with runner.step("propose") as step:
@@ -134,9 +138,16 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
         for inp in runner.inputs:
             text = texts.get(inp.index, "")
             date = v11.find_date(text)
+            # Mask PII on a generously long first line, then
+            # slice: slicing to 80 first could leak the unmasked
+            # prefix of a value straddling the boundary, and
+            # card-only masking left email/phone/ssn/account
+            # values in the title, filename and index PDF.
             title = common.mask_card_text(
-                v11.first_line(text)) or "untitled"
+                v11.mask_pii_text(
+                    v11.first_line(text, 512))) or "untitled"
             title = common.clean_text(title, 80, "untitled")
+            text_truncated = truncated_texts.get(inp.index, False)
             scored = sorted(
                 (
                     (_folder_score(folder, text, date), folder)
@@ -195,6 +206,10 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                 else "medium" if best_score >= 1 or date
                 else "low"
             )
+            if text_truncated and confidence == "high":
+                # Title/date/folder/duplicate verdicts came from
+                # a byte-capped sample, not the whole document.
+                confidence = "medium"
             proposal = {
                 "input_index": inp.index,
                 "artifact_id": inp.artifact_id,
@@ -206,6 +221,7 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                 "folder_score": best_score,
                 "confidence": confidence,
                 "duplicate_of_input": duplicate_of,
+                "text_truncated": text_truncated,
                 "text_sha256": hashlib.sha256(
                     text.encode("utf-8")).hexdigest(),
                 "action": "proposal_only_no_move",
@@ -215,6 +231,23 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                 inp.index, status="completed",
                 extra={"filing_proposal": proposal},
             )
+            if text_truncated:
+                runner.add_review(
+                    {
+                        "item_id": f"text-truncated-{inp.index}",
+                        "stage": "propose",
+                        "reason": (
+                            f"input {inp.index}: proposal derived "
+                            "from a truncated text sample; date, "
+                            "folder and duplicate checks may have "
+                            "missed later pages"
+                        ),
+                        "severity": "warning",
+                    },
+                    prefix="filing-proposal",
+                    input_index=inp.index,
+                )
+                step.status = "partial"
             if confidence == "low":
                 runner.add_review(
                     {

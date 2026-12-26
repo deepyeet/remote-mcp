@@ -8,9 +8,43 @@ selects steps or parameters. Synthetic fixtures only in tests.
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import re
+import sys
+from pathlib import Path
 from typing import Any
+
+# Same per-image decode cap as image_process/scan_process: the
+# blank/split helpers decode caller images locally, so they must
+# refuse oversized frames from the header before any pixel buffer
+# is allocated (decompression-bomb guard).
+MAX_DECODE_PIXELS = 40_000_000
+
+
+def _core() -> Any:
+    """The shared read core (worker/ops/inspect.py), for mask_pii."""
+    path = Path(__file__).resolve().parent.parent / "ops" / "inspect.py"
+    cached = sys.modules.get("u22_read_core")
+    if cached is not None and Path(
+        getattr(cached, "__file__", "")
+    ).resolve() == path.resolve():
+        return cached
+    spec = importlib.util.spec_from_file_location(
+        "u22_read_core", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["u22_read_core"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def mask_pii_text(text: str) -> str:
+    """Full PII masking (email/phone/ssn/card/account/ip/...).
+
+    Callers mask before slicing to length so a value straddling
+    the slice boundary cannot leak its unmasked prefix.
+    """
+    return _core().mask_pii(text)
 
 
 def ocr_pdf(
@@ -52,13 +86,25 @@ def ocr_pdf(
     return output_id, data
 
 
-def extract_text(
+def extract_text_info(
     runner: Any, common: Any, artifact_id: str, *,
     max_bytes: int = 65536,
-) -> str:
-    """Visible-text sample via document_extract (strip_and_flag)."""
+) -> tuple[str, bool]:
+    """Visible-text sample + truncation flag.
+
+    The sample is byte-capped; document_extract reports that via
+    ``truncated``/``next_cursor``. Callers deriving titles, dates,
+    folder scores or duplicate verdicts from the sample must
+    surface the flag instead of treating a partial sample as the
+    whole document.
+    """
     args: dict[str, Any] = {
         "source": artifact_id, "include": ["text"],
+        # Scoped all-pages: unscoped extract of a >10-page PDF
+        # returns a document_map with no text blocks at all,
+        # which silently starved title/date/folder derivation.
+        # The byte budget still caps the sample and flags it.
+        "pages": "1-",
         "max_bytes": max_bytes,
         "hidden_text_policy": "strip_and_flag",
     }
@@ -70,11 +116,25 @@ def extract_text(
         label_prefix="extract",
         ship_roles=frozenset(),
     )
+    data = result["data"]
     parts = []
-    for block in result["data"].get("blocks") or []:
+    for block in data.get("blocks") or []:
         if isinstance(block, dict) and block.get("text"):
             parts.append(str(block["text"]))
-    return "\n".join(parts)
+    truncated = bool(
+        data.get("truncated") or data.get("next_cursor")
+        or data.get("document_map"))
+    return "\n".join(parts), truncated
+
+
+def extract_text(
+    runner: Any, common: Any, artifact_id: str, *,
+    max_bytes: int = 65536,
+) -> str:
+    """Visible-text sample via document_extract (strip_and_flag)."""
+    text, _truncated = extract_text_info(
+        runner, common, artifact_id, max_bytes=max_bytes)
+    return text
 
 
 def is_blank_image(runner: Any, artifact_id: str) -> bool:
@@ -90,8 +150,12 @@ def is_blank_image(runner: Any, artifact_id: str) -> bool:
     try:
         path = runner.artifact_path(artifact_id)
         with Image.open(path) as img:
+            # Header size first: an oversized frame is kept
+            # (not blank) without decoding it at all.
+            if img.width * img.height > MAX_DECODE_PIXELS:
+                return False
+            img.thumbnail((512, 512))
             gray = img.convert("L")
-            gray.thumbnail((512, 512))
             pixels = list(gray.tobytes())
     except Exception:
         return False
@@ -119,6 +183,11 @@ def split_two_up(
         return None
     try:
         with Image.open(inp.path) as img:
+            # Header size first: refuse oversized frames before
+            # exif_transpose/crop allocate full pixel buffers;
+            # the caller falls back to the whole spread + gap.
+            if img.width * img.height > MAX_DECODE_PIXELS:
+                return None
             img = ImageOps.exif_transpose(img)
             width, height = img.size
             if width < 200 or height < 100:

@@ -5,11 +5,12 @@ Corpus: per-principal isolation, visible-text-only indexing
 with skip reasons, duplicate handling, snapshot-bound cursor
 pagination + staleness, short-query (<3 chars) fallback, CJK
 trigram search at the engine level, schema-valid outputs.
-Recipes: book_scan + filing_proposal run end to end on U2.x ops;
-stitch_and_ocr / form_fill_batch / image_batch compose U3.1/U3.2
-tools and must fail missing_dependency explicitly until those
-modules land (asserted conditionally so the test stays true
-after they merge).
+Recipes: all five v1.1 recipes run end to end (U3.1/U3.2 ops
+landed on main): stitch_and_ocr, form_fill_batch (assembled
+variants + per-record bookmarks) and image_batch (contact sheet
+shipped) included, plus the residual guards (text truncation
+flag, corpus purge, filing title mask_pii, blank/split pixel
+cap, WAL guard order).
 """
 
 from __future__ import annotations
@@ -18,6 +19,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -147,6 +149,7 @@ class Store:
         self.artifacts = root / "artifacts"
         self.artifacts.mkdir(parents=True)
         self._seq = 0
+        self.models_dir = root / "models"
 
     def put(self, data: bytes) -> str:
         digest = hashlib.sha256(data).hexdigest()
@@ -167,7 +170,7 @@ class Store:
             staging_dir=job / "staging",
             tmp_dir=job / "tmp",
             cache_dir=self.root / "cache",
-            models_dir=self.root / "models",
+            models_dir=self.models_dir,
             principal_hash=principal,
         )
 
@@ -800,11 +803,18 @@ def run_pipeline(store: Store, blobs: list[bytes],
 
 
 def manifest_of(result: dict[str, Any], store: Store) -> dict:
-    # Produced manifest bytes live in the job staging dir.
-    for entry in result["produced_files"]:
-        if entry["role"] == "manifest":
-            for path in store.root.rglob(entry["rel_path"]):
-                return json.loads(path.read_text())
+    # Produced manifest bytes live in the job staging dir. A
+    # sub-op manifest (image_process) may also ship under role
+    # manifest; the pipeline manifest is the one to read.
+    entries = [
+        entry for entry in result["produced_files"]
+        if entry["role"] == "manifest"
+    ]
+    entries.sort(
+        key=lambda entry: "pipeline" not in entry["rel_path"])
+    for entry in entries:
+        for path in store.root.rglob(entry["rel_path"]):
+            return json.loads(path.read_text())
     raise AssertionError("no manifest produced")
 
 
@@ -894,34 +904,354 @@ def test_book_scan_split_two_up(store: Store) -> None:
     runner.cleanup()
 
 
-@pytest.mark.parametrize("recipe,params,module", [
-    ("stitch_and_ocr", {}, "image_stitch"),
-    ("form_fill_batch",
-     {"records": [{"name": "Synthetic"}]}, "forms"),
-    ("image_batch",
-     {"ops": [{"op": "thumbnail", "max_edge": 128}]},
-     "image_process"),
-])
-def test_v11_recipes_missing_dependency_until_ops_land(
-    store: Store, recipe: str, params: dict, module: str,
+def produced_by_role(
+    result: dict, store: Store, role: str,
+) -> list[bytes]:
+    out = []
+    for entry in result["produced_files"]:
+        if entry["role"] != role:
+            continue
+        for path in store.root.rglob(entry["rel_path"]):
+            out.append(path.read_bytes())
+            break
+    return out
+
+
+def form_template_pdf() -> bytes:
+    import pikepdf
+    from pikepdf import Dictionary, Name
+
+    pdf = pikepdf.new()
+    page = pdf.add_blank_page(page_size=(612, 792))
+    font = pdf.make_indirect(Dictionary(
+        Type=Name("/Font"), Subtype=Name("/Type1"),
+        BaseFont=Name("/Helvetica"),
+        Encoding=Name("/WinAnsiEncoding"),
+    ))
+    page.Resources = Dictionary(Font=Dictionary(Helv=font))
+    page.Contents = pdf.make_stream(
+        b"BT /Helv 12 Tf 72 750 Td (Synthetic form) Tj ET")
+    field = pdf.make_indirect(Dictionary(
+        FT=Name("/Tx"), T=pikepdf.String("name"),
+        Subtype=Name("/Widget"),
+        Rect=pikepdf.Array([72, 700, 320, 724]),
+        P=page.obj, DA=pikepdf.String("/Helv 12 Tf 0 g"),
+    ))
+    page.Annots = pikepdf.Array([field])
+    pdf.Root.AcroForm = Dictionary(
+        Fields=pikepdf.Array([field]),
+        DA=pikepdf.String("/Helv 12 Tf 0 g"),
+        DR=Dictionary(Font=Dictionary(Helv=font)),
+    )
+    buf = io.BytesIO()
+    pdf.save(buf)
+    return buf.getvalue()
+
+
+def test_form_fill_batch_recipe_assembles_variants(
+    store: Store,
 ) -> None:
-    if (WORKER_DIR / "ops" / f"{module}.py").is_file():
-        pytest.skip(f"{module} landed; covered by its own unit")
-    if recipe != "form_fill_batch":
-        # page_photo() draws with cv2; guard like the book_scan
-        # tests so a venv without opencv skips instead of failing.
-        pytest.importorskip("cv2")
-    photo, _quad = page_photo() if recipe != "form_fill_batch" \
-        else (born_pdf([["Template"]]), None)
-    blobs = [photo, photo] if recipe == "stitch_and_ocr" \
-        else [photo]
-    ids = [store.put(blob) for blob in blobs]
-    ctx = store.ctx({
-        "recipe": recipe, "inputs": ids, "params": params,
+    # B1 regression: form_fill batch output_artifact_id names
+    # record 1 only. The recipe must assemble every per-record
+    # variant into one PDF with per-record bookmarks, not ship
+    # record 1 as the batch output.
+    import pikepdf
+
+    result = run_pipeline(store, [form_template_pdf()], {
+        "recipe": "form_fill_batch",
+        "params": {"records": [
+            {"name": "Alpha Synthetic"},
+            {"name": "Beta Synthetic"},
+        ]},
     })
-    with pytest.raises(OpError) as exc:
-        pipeline.run(ctx)
-    assert exc.value.error_code == "missing_dependency"
+    data = result["data"]
+    assert data["output_artifact_id"]
+    manifest = manifest_of(result, store)
+    batch = manifest["form_fill_batch"]
+    assert batch["records"] == 2
+    assert batch["filled_artifacts"] == 2
+    assert batch["assembled_records"] == 2
+    assert batch["bookmarks"] == 2
+
+    outputs = produced_by_role(result, store, "output")
+    assert len(outputs) == 1
+    assembled = pikepdf.open(io.BytesIO(outputs[0]))
+    assert len(assembled.pages) == 2
+    with assembled.open_outline() as outline:
+        titles = [item.title for item in outline.root]
+    assert titles == ["Record 1", "Record 2"]
+    # Assembly is flattened (merge refuses AcroForm docs); the
+    # record values extract as page text, in order, while the
+    # shipped variants keep the live form.
+    extract = _load("test_op_extract_u34",
+                    WORKER_DIR / "ops" / "extract.py")
+    assembled_id = store.put(outputs[0])
+    blocks = extract.run(store.ctx({
+        "source": assembled_id, "include": ["text"],
+        "pages": "1-",
+    }))["data"]["blocks"]
+    page_text = {
+        page: " ".join(
+            block["text"] for block in blocks
+            if block["page"] == page)
+        for page in (1, 2)
+    }
+    assert "Alpha Synthetic" in page_text[1]
+    assert "Beta Synthetic" in page_text[2]
+    assert batch["assembled_flattened"] is True
+    # Per-record variants stay shipped alongside the assembly,
+    # and the output is not just the first variant.
+    variants = produced_by_role(result, store, "variant")
+    assert len(variants) >= 2
+    assert outputs[0] not in variants
+
+
+def test_image_batch_recipe_ships_contact_sheet(
+    store: Store,
+) -> None:
+    # Contact-sheet regression: image_process produces the sheet
+    # under role contact_sheet; the recipe must ship that role.
+    blobs = [
+        png_bytes(size=(400, 300), color=(220, 40, 40)),
+        png_bytes(size=(320, 320), color=(40, 220, 40)),
+        png_bytes(size=(300, 400), color=(40, 40, 220)),
+    ]
+    result = run_pipeline(store, blobs, {
+        "recipe": "image_batch",
+        "params": {
+            "ops": [{"op": "thumbnail", "max_edge": 128}],
+            "contact_sheet": True,
+        },
+    })
+    data = result["data"]
+    assert data["output_artifact_id"]
+    assert data.get("contact_sheet_artifact_id")
+    manifest = manifest_of(result, store)
+    batch = manifest["image_batch"]
+    assert batch["processed"] == 3
+    assert batch["failed"] == 0
+    assert batch["contact_sheet_artifact_id"] == (
+        data["contact_sheet_artifact_id"])
+    sheets = produced_by_role(result, store, "contact_sheet")
+    assert len(sheets) == 1
+    from PIL import Image
+
+    with Image.open(io.BytesIO(sheets[0])) as sheet:
+        assert sheet.width > 128 and sheet.height > 0
+    # First success is promoted to output; the other two stay
+    # variants.
+    assert len(produced_by_role(result, store, "output")) == 1
+    assert len(produced_by_role(result, store, "variant")) == 2
+
+
+def test_stitch_and_ocr_recipe(store: Store) -> None:
+    pytest.importorskip("cv2")
+    # OCR needs the rapidocr models mount (present on juju-vm /
+    # in the worker image, absent in a bare venv).
+    candidates = []
+    if os.environ.get("REMOTE_MCP_TEST_MODELS_DIR"):
+        candidates.append(
+            Path(os.environ["REMOTE_MCP_TEST_MODELS_DIR"]))
+    candidates.append(
+        Path.home() / ".local/share/remote-mcp/docstore/models")
+    candidates.append(Path("/docstore/models"))
+    models = next(
+        (c for c in candidates
+         if (c / "PP-OCRv6_det_small.onnx").is_file()),
+        None,
+    )
+    if models is None:
+        pytest.skip("rapidocr models not available")
+    store.models_dir = models
+    import random
+
+    from PIL import Image, ImageDraw
+
+    rng = random.Random(7)
+    canvas = Image.new("RGB", (600, 1200), (250, 250, 246))
+    draw = ImageDraw.Draw(canvas)
+    y = 40
+    while y < 1140:
+        x = 60
+        while x < 460:
+            seg = rng.randint(18, 70)
+            draw.rectangle([x, y, x + seg, y + 14], fill=(25, 25, 25))
+            x += seg + rng.randint(10, 30)
+        y += rng.randint(52, 78)
+    tiles = []
+    for top, bottom in ((0, 700), (550, 1200)):
+        buf = io.BytesIO()
+        canvas.crop((0, top, 600, bottom)).save(buf, format="PNG")
+        tiles.append(buf.getvalue())
+    result = run_pipeline(store, tiles, {
+        "recipe": "stitch_and_ocr",
+        "params": {
+            "extract_kv": "none",
+            "output_type": "pdf",
+            "languages": ["en"],
+        },
+    })
+    data = result["data"]
+    assert data["output_artifact_id"]
+    manifest = manifest_of(result, store)
+    stitch = manifest["stitch_and_ocr"]
+    assert stitch["tiles"] == 2
+    assert stitch["seam_count"] == 1
+    assert stitch["stitched_artifact_id"]
+    outputs = produced_by_role(result, store, "output")
+    assert len(outputs) == 1
+    assert outputs[0].startswith(b"%PDF-")
+
+
+def test_filing_title_mask_pii_and_truncation_flag(
+    store: Store,
+) -> None:
+    # Title/filename/index must not carry raw email/phone/ssn,
+    # and a byte-capped text sample must be flagged (proposal
+    # field + review item), not treated as the whole document.
+    first = (
+        "Contact jane.doe@example.com 415-555-0132 "
+        "SSN 123-45-6789 Dec 26, 2026"
+    )
+    pages = [[first] + [f"filler line {i} " + "x" * 48
+                         for i in range(29)]]
+    for page_no in range(40):
+        pages.append([
+            f"page {page_no} line {i} " + "y" * 48
+            for i in range(30)
+        ])
+    result = run_pipeline(store, [born_pdf(pages)], {
+        "recipe": "filing_proposal",
+        "params": {
+            "existing_folders": ["Receipts 2026"],
+            "ocr_as_needed": False,
+        },
+    })
+    manifest = manifest_of(result, store)
+    proposal = manifest["filing_proposal"]["proposals"][0]
+    assert proposal["text_truncated"] is True
+    for raw in ("jane.doe@example.com", "415-555-0132",
+                "123-45-6789", "4155550132"):
+        assert raw not in proposal["title"]
+        assert raw not in proposal["proposed_filename"]
+    review_ids = {
+        item["item_id"] for item in result["data"]["review_items"]
+    }
+    assert any("text-truncated" in item_id for item_id in review_ids)
+
+
+def test_blank_and_split_pixel_cap(store: Store) -> None:
+    # A header claiming >40MP must be refused before decode:
+    # blank detection keeps the page, split falls back (None).
+    import struct
+    import zlib
+    from types import SimpleNamespace
+
+    data = bytearray(png_bytes(size=(64, 64)))
+    # Patch IHDR width/height (bytes 16..24) + its CRC (29..33).
+    data[16:24] = struct.pack(">II", 10000, 5000)
+    crc = zlib.crc32(bytes(data[12:29])) & 0xFFFFFFFF
+    data[29:33] = struct.pack(">I", crc)
+    huge = store.put(bytes(data))
+    v11 = _load("test_v11_common_cap",
+                WORKER_DIR / "recipes" / "v11_common.py")
+    assert v11.MAX_DECODE_PIXELS == 40_000_000
+    runner = SimpleNamespace(
+        artifact_path=lambda artifact_id: (
+            store.artifacts / "sha256" / artifact_id[7:9]
+            / artifact_id[7:]),
+    )
+    assert v11.is_blank_image(runner, huge) is False
+    inp = SimpleNamespace(
+        index=0,
+        path=store.artifacts / "sha256" / huge[7:9] / huge[7:],
+    )
+    assert v11.split_two_up(runner, common, inp) is None
+    # Normal blank detection still works under the cap.
+    blank = store.put(png_bytes(size=(400, 300)))
+    assert v11.is_blank_image(runner, blank) is True
+
+
+def test_corpus_purge_deleted_artifact(store: Store) -> None:
+    # Deleting the artifact blob (artifact_manage delete/gc is
+    # host-side) must purge its indexed text on the next ingest
+    # instead of leaving it searchable forever.
+    doc1 = store.put(born_pdf([["purge needle synthetic"]]))
+    doc2 = store.put(born_pdf([["keeper synthetic memo"]]))
+    ingest(store, [doc1, doc2])
+    assert search(store, "purge needle")["hit_count"] == 1
+    blob = (
+        store.artifacts / "sha256" / doc1[7:9] / doc1[7:])
+    blob.unlink()
+    ingest(store, [doc2])  # duplicate for doc2, purge for doc1
+    assert search(store, "purge needle")["hit_count"] == 0
+    assert search(store, "keeper synthetic")["hit_count"] == 1
+    # Purged text does not linger in the DB/WAL bytes.
+    cache = store.root / "cache"
+    for path in cache.glob(f"corpus_{PRINCIPAL_A}.sqlite*"):
+        assert b"purge needle" not in path.read_bytes()
+    # Engine-level purge_all empties the principal index.
+    with fts.CorpusIndex(cache, PRINCIPAL_A) as index:
+        assert index.purge_all() == 1
+        assert index.counts()["documents"] == 0
+        assert index.search("keeper", offset=0, limit=10)[0] == 0
+        assert index.delete_document(doc2) is False
+
+
+def test_wal_guard_order_refused_db_unmutated(
+    tmp_path: Path,
+) -> None:
+    # The schema guard must run before PRAGMA journal_mode=WAL:
+    # a refused unknown-version database in DELETE journal mode
+    # stays byte-identical with no -wal/-shm created.
+    import sqlite3
+
+    cache = tmp_path / "cache"
+    with fts.CorpusIndex(cache, PRINCIPAL_A):
+        pass
+    db = cache / f"corpus_{PRINCIPAL_A}.sqlite"
+    conn = sqlite3.connect(db)
+    conn.execute("PRAGMA journal_mode=DELETE")
+    conn.execute(
+        "UPDATE meta SET value='999' WHERE key='schema_version'")
+    conn.commit()
+    conn.close()
+    for suffix in ("-wal", "-shm"):
+        sidecar = Path(str(db) + suffix)
+        if sidecar.exists():
+            sidecar.unlink()
+    before = db.read_bytes()
+    for read_only in (False, True):
+        with pytest.raises(fts.IndexError_) as exc:
+            fts.CorpusIndex(cache, PRINCIPAL_A, read_only=read_only)
+        assert exc.value.error_code == "worker_unavailable"
+        assert db.read_bytes() == before
+        assert not Path(str(db) + "-wal").exists()
+        assert not Path(str(db) + "-shm").exists()
+
+
+def test_corpus_page_text_truncation_flagged() -> None:
+    # A page over the per-page text cap is truncated explicitly
+    # and flagged, so ingest counts it partial (size_limit).
+    from types import SimpleNamespace
+
+    core = corpus._core()
+    long_line = SimpleNamespace(
+        visible_text="z" * (fts.MAX_PAGE_TEXT_CHARS + 5000),
+        font_size=12,
+        bbox=lambda *_args: [0.0, 0.0, 1.0, 1.0],
+    )
+    doc = SimpleNamespace(
+        page_findings=lambda *_args: [],
+        page_lines=lambda *_args: [long_line],
+    )
+    geom = SimpleNamespace(width_pt=612.0, height_pt=792.0)
+    deadline = SimpleNamespace(check=lambda: None)
+    entry, _section, _findings, truncated = corpus._page_entry(
+        core, doc, 1, geom, deadline, "")
+    assert truncated is True
+    assert entry is not None
+    assert len(entry["text"]) == fts.MAX_PAGE_TEXT_CHARS
 
 
 def test_v11_param_validation(store: Store) -> None:

@@ -4,9 +4,9 @@ Static step graph composing image_process (U3.1) once over the
 whole batch (its per-source outputs report ok/error per input),
 then an optional contact sheet. Per-image failures become gaps;
 the batch completes partial with the successful outputs shipped
-as variants and the first success as the pipeline output. Until
-image_process lands the process step fails ``missing_dependency``
-explicitly. Document text is data only.
+as variants and the first success as the pipeline output. The
+contact-sheet call ships image_process's ``contact_sheet`` role
+as the pipeline contact sheet. Document text is data only.
 """
 
 from __future__ import annotations
@@ -161,16 +161,32 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                     },
                     source_ids=completed[:100],
                     label_prefix="contact-sheet",
-                    ship_roles=frozenset({"output", "variant"}),
+                    # image_process produces the sheet under role
+                    # contact_sheet (plus a manifest); shipping
+                    # only output/variant dropped it silently.
+                    ship_roles=frozenset(
+                        {"contact_sheet", "output", "variant"}),
                     role_map={"output": "contact_sheet",
                               "variant": "contact_sheet"},
                 )
                 for entry in sheet["produced"]:
-                    if entry["shipped"]:
+                    if entry["role"] == "contact_sheet" and (
+                        entry["shipped"]
+                    ):
                         contact_id = entry["artifact_id"]
                         break
                 if contact_id is None:
+                    runner.add_gap(
+                        step_id="contact_sheet",
+                        error_code="worker_crashed",
+                        message=(
+                            "contact sheet was produced but not "
+                            "shipped within the produced cap"
+                        ),
+                    )
                     step.status = "partial"
+                else:
+                    runner.promote_role(contact_id, "contact_sheet")
             except common.StepFailure as exc:
                 runner.add_gap(
                     step_id="contact_sheet",
@@ -190,6 +206,7 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                 "processed": data.get("processed_count"),
                 "failed": data.get("failed_count"),
                 "outputs": completed,
+                "contact_sheet_artifact_id": contact_id,
             },
         },
     }
