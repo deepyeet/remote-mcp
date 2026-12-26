@@ -545,10 +545,10 @@ def test_unsupported_and_locked_gates(store: Store) -> None:
     with pytest.raises(OpError) as exc:
         scan.run(ctx, predictor=predictor_for(quad))
     assert exc.value.error_code == "unsupported_format"
+    # profile "book" landed in U3.4: same geometry gates, scans.
     ctx = store.ctx({"sources": [source], "profile": "book"})
-    with pytest.raises(OpError) as exc:
-        scan.run(ctx, predictor=predictor_for(quad))
-    assert exc.value.error_code == "missing_dependency"
+    result = scan.run(ctx, predictor=predictor_for(quad))
+    assert result["data"]["state"] == "completed"
     ctx = store.ctx({
         "sources": [source], "profile": "receipt", "dewarp": "force",
     })
@@ -669,9 +669,11 @@ def test_supervisor_child_loads_op_and_preserves_operror(
     assert ok["kind"] == "result"
     validate_completed(ok["data"])
     assert ok["produced_files"]
-    err = child({"sources": [source], "profile": "book"})
-    assert err["kind"] == "error"
-    assert err["error_code"] == "missing_dependency"
+    # profile "book" landed in U3.4 (was missing_dependency in
+    # U2.3); without a quad override/model it may abstain, but it
+    # must not fail missing_dependency.
+    book = child({"sources": [source], "profile": "book"})
+    assert book.get("error_code") != "missing_dependency"
 
 
 # --- U2.3 fix round: review majors M1-M3 + minors ----------------------

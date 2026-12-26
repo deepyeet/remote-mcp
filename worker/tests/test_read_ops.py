@@ -557,9 +557,11 @@ def test_search_document_scope_and_cursor(store: Store) -> None:
     assert len(data["results"]) == 2
     assert data["results"][0]["page"] == 3
 
+    # Corpus scope landed in U3.4; without a principal identity it
+    # fails closed validation_failed (never a shared corpus).
     with pytest.raises(OpError) as exc:
         search_op.run(store.ctx({"query": "needle", "scope": "corpus"}))
-    assert exc.value.error_code == "missing_dependency"
+    assert exc.value.error_code == "validation_failed"
 
 
 def test_find_ref_drives_extract_and_render(store: Store) -> None:

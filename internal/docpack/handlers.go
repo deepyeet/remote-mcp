@@ -654,6 +654,24 @@ func (p *Pack) clientErrorResult(err error, san *Sanitizer) protocol.Result {
 	})}
 }
 
+// corpusGrantsFor returns the frame grant set for a corpus
+// reconcile dispatch, or (nil, false) for non-corpus tools.
+// Corpus search is scope-gated: document-scope search needs no
+// grant set. A store error fails the dispatch closed rather
+// than reconciling against a guessed set.
+func (p *Pack) corpusGrantsFor(principal, tool string, args map[string]any) (*[]string, bool, error) {
+	isCorpus := tool == "corpus_ingest" ||
+		(tool == "document_search" && args["scope"] == "corpus")
+	if !isCorpus {
+		return nil, false, nil
+	}
+	ids, truncated, err := p.store.GrantedArtifactIDs(principal, 20000)
+	if err != nil {
+		return nil, false, err
+	}
+	return &ids, truncated, nil
+}
+
 // Call executes one document/job tool with C-A1 schema+runtime gating first,
 // before any store, root, password, or worker side effect.
 func (p *Pack) Call(ctx context.Context, principal string, access protocol.DocumentAccess, tool string, rawArgs json.RawMessage) (protocol.Result, error) {
@@ -1979,17 +1997,23 @@ func (p *Pack) handleSyncRead(ctx context.Context, receiptTime time.Time, princi
 	if deadlineMs > 25000 {
 		deadlineMs = 25000
 	}
+	corpusGrants, corpusTruncated, gerr := p.corpusGrantsFor(principal, tool, workerArgs)
+	if gerr != nil {
+		return protocol.ErrorResult("worker_unavailable", "corpus grant set unavailable", "", "retry")
+	}
 	reqID := newRequestID("sync")
 	req := worker.RequestFrame{
-		Proto:         worker.ProtoVersion,
-		Type:          "request",
-		RequestID:     reqID,
-		Tool:          tool,
-		Slot:          "light",
-		Args:          rawWorkerArgs,
-		DeadlineMs:    deadlineMs,
-		PrincipalHash: ph,
-		Secrets:       secrets,
+		Proto:                 worker.ProtoVersion,
+		Type:                  "request",
+		RequestID:             reqID,
+		Tool:                  tool,
+		Slot:                  "light",
+		Args:                  rawWorkerArgs,
+		DeadlineMs:            deadlineMs,
+		PrincipalHash:         ph,
+		CorpusGrants:          corpusGrants,
+		CorpusGrantsTruncated: corpusTruncated,
+		Secrets:               secrets,
 	}
 
 	// Sync scratch is wiped on every exit path.
@@ -2795,17 +2819,24 @@ func (p *Pack) runAsyncJob(ctx context.Context, aj *activeJob, d asyncDispatch) 
 	if deadlineMs > 3600000 {
 		deadlineMs = 3600000
 	}
+	corpusGrants, corpusTruncated, gerr := p.corpusGrantsFor(d.principal, d.tool, d.workerArgs)
+	if gerr != nil {
+		failJob("worker_unavailable", "corpus grant set unavailable", 2000)
+		return
+	}
 	req := worker.RequestFrame{
-		Proto:         worker.ProtoVersion,
-		Type:          "request",
-		RequestID:     aj.requestID,
-		JobID:         d.jobID,
-		Tool:          d.tool,
-		Slot:          slot,
-		Args:          rawArgs,
-		DeadlineMs:    deadlineMs,
-		PrincipalHash: ph,
-		Secrets:       d.secrets,
+		Proto:                 worker.ProtoVersion,
+		Type:                  "request",
+		RequestID:             aj.requestID,
+		JobID:                 d.jobID,
+		Tool:                  d.tool,
+		Slot:                  slot,
+		Args:                  rawArgs,
+		DeadlineMs:            deadlineMs,
+		PrincipalHash:         ph,
+		CorpusGrants:          corpusGrants,
+		CorpusGrantsTruncated: corpusTruncated,
+		Secrets:               d.secrets,
 	}
 
 	startedAt := p.cfg.Now().UTC()

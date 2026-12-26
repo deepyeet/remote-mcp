@@ -102,7 +102,16 @@ TOOL_MODULES = {
     "document_ocr": "ocr",
     "document_transform": "transform",
     "document_sanitize": "sanitize",
+    # v1.1 (U3.1-U3.4): modules land in their own units; a missing
+    # module fails the step missing_dependency, never silently.
+    "image_process": "image_process",
+    "image_stitch": "image_stitch",
+    "form_inspect": "forms",
+    "form_fill": "forms",
     "document_redact": "redact",
+    "corpus_ingest": "corpus",
+    "document_search": "search",
+    "document_find": "find",
 }
 KV_FIELDS = (
     "merchant", "date", "currency", "subtotal", "tax_total",
@@ -202,8 +211,18 @@ def _load_module(cache_key: str, path: Path) -> Any:
 
 
 def load_op(tool: str) -> Any:
-    stem = TOOL_MODULES[tool]
+    stem = TOOL_MODULES.get(tool)
+    if stem is None:
+        raise StepFailure(
+            "missing_dependency", f"tool {tool} is not composable"
+        )
     path = Path(__file__).resolve().parent.parent / "ops" / f"{stem}.py"
+    if not path.is_file():
+        raise StepFailure(
+            "missing_dependency",
+            f"tool {tool} is not available in this worker build "
+            f"(op module {stem}.py has not landed)",
+        )
     return _load_module(f"u26_op_{stem}", path)
 
 
@@ -980,6 +999,7 @@ class Runner:
             models_dir=self.ctx.models_dir,
             cache_dir=self.ctx.cache_dir,
             deadline_ms=max(1_000, self.remaining_ms() - 1_000),
+            principal_hash=getattr(self.ctx, "principal_hash", ""),
             progress=lambda done, total, stage: self.progress(
                 f"{self.recipe}:{tool}"
             ),

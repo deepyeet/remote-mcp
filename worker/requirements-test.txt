@@ -1,7 +1,7 @@
 # Test-only dependencies for worker/tests (worker/proto.py itself is
 # stdlib-only). Exact pins only, matching deploy/doc-worker/pyproject.toml
 # (the doc-worker container) so the venv route and the container route
-# exercise identical pikepdf/qpdf/pypdfium2/Pillow versions. Do not
+# exercise identical pikepdf/qpdf/pypdfium2/Pillow/opencv versions. Do not
 # loosen these to ranges: a floating pikepdf once let the transform /
 # sanitize tests silently skip (importorskip) and report green.
 #
@@ -11,7 +11,7 @@
 #     python -m pytest worker/tests/test_transform_sanitize.py -q
 #
 # Reproducible container route (image built from
-# deploy/doc-worker/Dockerfile; pikepdf/pypdfium2/Pillow/jsonschema
+# deploy/doc-worker/Dockerfile; pikepdf/pypdfium2/Pillow/opencv/jsonschema
 # and qpdf are in the image, only pytest is added, from the same
 # pin, into a throwaway target dir -- verified 2026-12-26):
 #   docker run --rm -v "$PWD":/work -w /work \
@@ -23,6 +23,8 @@
 #        worker/tests/test_transform_sanitize.py -q"
 pytest==9.2.0
 jsonschema==4.26.0
+numpy==2.5.5
+opencv-python-headless==5.1.0.95
 pikepdf[pdfa]==10.19.0
 pypdfium2==5.16.0
 Pillow==13.0.0

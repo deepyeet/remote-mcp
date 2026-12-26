@@ -1498,6 +1498,13 @@ def _open_image(doc: OpenDoc) -> None:
     # MAX_DECODE_PIXELS, enforced before any convert/load.
     Image.MAX_IMAGE_PIXELS = 200_000_000
     try:
+        # Integrity check first: Pillow verify() must be called
+        # directly after open(); seeking frames first raises
+        # RuntimeError and would mark every image damaged.
+        with Image.open(doc.blob.path) as img:
+            width, height = int(img.size[0]), int(img.size[1])
+            if width * height <= MAX_DECODE_PIXELS:
+                img.verify()
         with Image.open(doc.blob.path) as img:
             frames: list[tuple[int, int]] = []
             n_frames = int(getattr(img, "n_frames", 1) or 1)
@@ -1516,9 +1523,6 @@ def _open_image(doc: OpenDoc) -> None:
             doc.page_count = len(frames)
             if any(w * h > MAX_DECODE_PIXELS for w, h in frames):
                 doc.warn("image_frame_exceeds_decode_pixel_cap")
-            else:
-                # Integrity check only when decoding is within cap.
-                img.verify()
         with Image.open(doc.blob.path) as img:
             exif = {}
             try:

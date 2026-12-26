@@ -265,11 +265,14 @@ def test_static_step_graphs_declared():
 
 
 def test_v11_recipe_fails_closed(tmp_path):
+    # v1.1 recipes landed in U3.4; book_scan on a PDF input gaps
+    # unsupported_format (page photos required), never silently
+    # succeeds. Full v1.1 coverage: test_corpus_v11.py.
     ctx, _ = make_ctx(
         tmp_path, [receipt_pdf()], {"recipe": "book_scan"}
     )
     assert error_code_of(lambda: pipeline.run(ctx)) == (
-        "missing_dependency"
+        "unsupported_format"
     )
 
 

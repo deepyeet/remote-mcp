@@ -208,6 +208,17 @@
           "description": "Operation execution deadline in milliseconds (100..25000 for sync read tools; 1000..3600000 for async tools)."
         },
         "principal_hash": { "$ref": "envelope.schema.json#/$defs/PrincipalHash" },
+        "corpus_grants": {
+          "type": "array",
+          "maxItems": 20000,
+          "uniqueItems": true,
+          "items": { "$ref": "envelope.schema.json#/$defs/ArtifactID" },
+          "description": "Host-supplied current grant set for corpus reconcile (corpus_ingest / corpus-scope document_search only, requires principal_hash). An indexed document outside an untruncated set is purged even if its blob exists for another principal, and an ingest source outside it fails."
+        },
+        "corpus_grants_truncated": {
+          "type": "boolean",
+          "description": "True when the principal grant set exceeded the 20000 frame cap; corpus_grants is then an exactly-20000-entry prefix. It must not be used for purge-by-absence: corpus search filters to the prefix and corpus_ingest fails for a source outside it."
+        },
         "secrets": { "$ref": "#/$defs/RequestSecrets" }
       },
       "allOf": [
@@ -305,6 +316,34 @@
           },
           "then": {
             "not": { "required": ["secrets"] }
+          }
+        },
+        {
+          "if": {
+            "anyOf": [
+              { "required": ["corpus_grants"] },
+              { "required": ["corpus_grants_truncated"] }
+            ]
+          },
+          "then": {
+            "required": ["principal_hash"],
+            "properties": {
+              "tool": { "enum": ["corpus_ingest", "document_search"] }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "corpus_grants_truncated": { "const": true }
+            },
+            "required": ["corpus_grants_truncated"]
+          },
+          "then": {
+            "required": ["corpus_grants"],
+            "properties": {
+              "corpus_grants": { "minItems": 20000, "maxItems": 20000 }
+            }
           }
         }
       ],

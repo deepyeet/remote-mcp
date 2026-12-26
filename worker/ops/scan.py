@@ -43,9 +43,10 @@ Locked defaults (E6 default-lock, Plan v3; do not relitigate here):
   decoder runs, and every derivative carries provenance (sidecar
   manifest artifact + PDF/PNG metadata). Low confidence abstains
   to review; a batch with no document at all fails ``no_document``.
-- ``profile: "book"`` is v1.1 in the plan and fails closed
-  ``missing_dependency`` in U2.3 rather than silently scanning a
-  two-up spread as one page.
+- ``profile: "book"`` (v1.1, U3.4) scans each input as one book
+  page with the same geometry/ensemble gates; two-up spread
+  splitting and blank-page detection are recipe-level steps in
+  ``book_scan``, never a silent reinterpretation here.
 
 The frozen input schema has no ``docaligner_mode`` field, so the
 mode is a locked internal constant recorded in provenance, not a
@@ -1415,12 +1416,8 @@ def _validate_args(args: dict) -> dict:
     profile = args.get("profile")
     if profile not in PROFILES:
         _fail("validation_failed", "profile is not a scan profile")
-    if profile == "book":
-        _fail(
-            "missing_dependency",
-            "profile 'book' is v1.1; U2.3 scans receipt/photo/form/manual",
-            hint="use profile 'manual' for single pages until v1.1",
-        )
+    # profile "book" (U3.4): same per-page geometry gates; the
+    # book_scan recipe owns two-up splitting / blank detection.
     variants = args.get("variants", ["archival_color"])
     if (
         not isinstance(variants, list)
