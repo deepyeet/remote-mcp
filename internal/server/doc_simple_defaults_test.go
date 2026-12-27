@@ -155,6 +155,13 @@ func TestDefaultedDocumentPackDirsCreated(t *testing.T) {
 				t.Fatalf("pass %d defaulted dir %q: %v mode %v", i, dir, err, fi)
 			}
 		}
+		// Canonical default paths, consistent everywhere:
+		// ~/doc-inbox (not ~/workspace/doc-inbox) and the
+		// XDG-style docstore under ~/.local/share.
+		if p.AllowedRoots[0] != filepath.Join(home, "doc-inbox") ||
+			p.DocstoreDir != filepath.Join(home, ".local", "share", "remote-mcp", "docstore") {
+			t.Fatalf("pass %d default paths drifted: %q %q", i, p.AllowedRoots[0], p.DocstoreDir)
+		}
 	}
 	p := &DocumentPackConfig{
 		DeploymentProfile: protocol.ProfileVMDoc,

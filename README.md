@@ -42,7 +42,15 @@ rules). Paths, size caps, TTLs, job slots, queues, timeouts,
 artifact visibility and feature flags default from the profile in
 code; any of them may still be set explicitly in `document_pack`
 to override the default, and an existing full config keeps working
-unchanged. Export stays disabled unless `export_roots` is set.
+unchanged. Default paths: input root `~/doc-inbox`, docstore
+`~/.local/share/remote-mcp/docstore`, worker socket under the user
+runtime directory (`/run/user/<uid>/remote-mcp/worker-sock/`);
+defaulted directories are created with mode 0700, while explicitly
+configured paths must already exist. Feature flags
+(`allow_hardlinks`, `allow_ghostscript_fallback`, `enable_*`)
+default off, and setting one true fails startup until the worker
+capability it gates is negotiated. Export stays disabled unless
+`export_roots` is set.
 
 Start the server with a hostname and tags for its Tailscale node:
 
