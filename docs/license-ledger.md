@@ -5,7 +5,7 @@ Plan v2 unit `U0.1`. Machine-readable source of truth:
 `deploy/doc-worker/gen_notice.py`. Tests:
 `deploy/doc-worker/tests/test_ledger.py`.
 
-This ledger is an architecture gate, not legal advice. Its job is to make
+This ledger lists third-party components and licenses. Its job is to make
 every license obligation a chosen, recorded decision instead of something
 stumbled into at image-build time.
 
@@ -13,7 +13,7 @@ stumbled into at image-build time.
 
 Private local-only OCI image builds on `vm-host`, transferred privately to
 the Pi as a tarball in Phase 4. The image is **never published to a public
-registry** without a separate AGPL/GPL compliance review and owner sign-off
+registry** without a separate AGPL/GPL compliance review and maintainer review
 (plan v2 §9.3). Every entry therefore records both `local_private_ok` and
 `public_image_obligations`: what private local use allows, and what public
 redistribution would additionally require.
@@ -285,7 +285,7 @@ be exactly one generated block; a second block fails `--check`.
 ```text
 remote-mcp document pack - third-party NOTICE (generated, do not edit)
 Distribution posture: private local-only image; never publish publicly
-without a separate license compliance review and owner sign-off.
+without a separate license compliance review and maintainer review.
 Entries with required_before_use=true are not cleared for use until
 their upstream commit, license text hash, pinned URLs, observed
 version, and real attribution are recorded. Clearing an entry in

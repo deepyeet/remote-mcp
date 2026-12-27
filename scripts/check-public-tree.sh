@@ -25,6 +25,20 @@ if [ -n "$hosts" ]; then
   echo "$hosts" >&2
   fail=1
 fi
+# No private/tailnet IPs, vault ciphertext, or tracked vault files.
+if grep -I -n -E '\b(192\.168\.[0-9]+\.[0-9]+|10\.[0-9]+\.[0-9]+\.[0-9]+|172\.(1[6-9]|2[0-9]|3[01])\.[0-9]+\.[0-9]+|100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+)\b|^\$ANSIBLE_VAULT;' $files | grep -vE '(^|/)(tests?|test_[^/]*)(/|:)'; then
+  echo "check-public-tree: private IP or vault ciphertext found (above)" >&2
+  fail=1
+fi
+if printf '%s\n' $files | grep -E '(^|/)vault\.yml$'; then
+  echo "check-public-tree: tracked vault.yml" >&2
+  fail=1
+fi
+# No architecture/state/brief/plan/review narrative docs in public tree.
+if printf '%s\n' $files | grep -iE '(^|/)(docs/.*|.*(architecture|state|brief|plan|review|runbook|handoff|fanfic).*\.md)$' | grep -v '^docs/license-ledger.md$'; then
+  echo "check-public-tree: narrative doc in public tree (above)" >&2
+  fail=1
+fi
 if [ "$fail" -eq 0 ]; then
   echo "check-public-tree: clean"
 fi
