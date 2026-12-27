@@ -146,6 +146,12 @@ type DocumentPackConfig struct {
 	EnableMineru             bool `json:"enable_mineru,omitempty"`
 	EnableSemanticSearch     bool `json:"enable_semantic_search,omitempty"`
 	EnableURLFetch           bool `json:"enable_url_fetch,omitempty"`
+
+	// defaultedDirs/defaultedSocket record which paths applyDefaults
+	// filled in, so validation may create exactly those (0700) and
+	// never an explicitly configured path, which must pre-exist.
+	defaultedDirs   []string
+	defaultedSocket bool
 }
 
 // DocumentPackEnabled reports whether the pack is configured on.
@@ -395,6 +401,27 @@ func LoadConfigForInstance(path, stateDir string) (*Config, error) {
 	if err := d.Decode(&struct{}{}); err != io.EOF {
 		return nil, errors.New("config: expected one JSON object")
 	}
+	// Minimal document_pack: {deployment_profile, principal_access}
+	// is enough. An omitted "enabled" is inferred from a non-off
+	// profile; an explicit enabled:false with a non-off profile
+	// still fails closed in validate, so inference must key on key
+	// presence, not the decoded bool. Key spelling/duplicates were
+	// already rejected above, so this presence probe is exact.
+	if cfg.DocumentPack != nil && !cfg.DocumentPack.Enabled &&
+		cfg.DocumentPack.DeploymentProfile != "" &&
+		cfg.DocumentPack.DeploymentProfile != protocol.ProfileOff {
+		var probe struct {
+			DocumentPack *struct {
+				Enabled *bool `json:"enabled"`
+			} `json:"document_pack"`
+		}
+		if err := json.Unmarshal(data, &probe); err != nil {
+			return nil, fmt.Errorf("config: %w", err)
+		}
+		if probe.DocumentPack != nil && probe.DocumentPack.Enabled == nil {
+			cfg.DocumentPack.Enabled = true
+		}
+	}
 	hash, err := hex.DecodeString(strings.TrimSpace(cfg.TokenSHA256))
 	if err != nil || len(hash) != sha256.Size {
 		return nil, errors.New("config: token_sha256 must be 64 hex characters")
@@ -562,6 +589,9 @@ func (c *Config) CheckToken(token string) bool {
 }
 
 func (p *DocumentPackConfig) validate(goos, home string, inst instancePaths) error {
+	if p.ConfigVersion == 0 {
+		p.ConfigVersion = 1 // omitted in a minimal config
+	}
 	if p.ConfigVersion != 1 {
 		return fmt.Errorf("config: document_pack.config_version must be 1, got %d", p.ConfigVersion)
 	}
@@ -629,22 +659,35 @@ func (p *DocumentPackConfig) validate(goos, home string, inst instancePaths) err
 	return p.validatePaths(home, inst)
 }
 
-// applyDefaults fills dead-simple deployment defaults so an enabled
-// pack needs only {config_version, enabled, deployment_profile,
-// principal_access}. Explicit values win. Caps bound accidents for
-// trusted family inputs, profile-sized, one heavy job.
+// runtimeDirBase is the per-user runtime directory parent for the
+// default worker socket (/run/user/<uid> on systemd hosts). A var
+// only so tests can point it at a temp dir.
+var runtimeDirBase = "/run/user"
+
+// applyDefaults fills profile defaults so an enabled pack needs
+// only {deployment_profile, principal_access} in the config file:
+// paths, caps, TTLs, slots, queues and timeouts come from the
+// pi-doc/vm-doc profile here, artifact_visibility defaults to
+// principal in validate, and the feature flags (allow_hardlinks,
+// allow_ghostscript_fallback, enable_*) default false. Explicit
+// values always win, so an existing full config is unchanged.
+// Caps bound accidents for trusted inputs, profile-sized, one
+// heavy job.
 func (p *DocumentPackConfig) applyDefaults(home string) {
 	if !p.Enabled || home == "" {
 		return
 	}
 	if p.WorkerSocket == "" {
-		p.WorkerSocket = filepath.Join("/run/user", strconv.Itoa(os.Geteuid()), "remote-mcp", "worker-sock", "doc-worker.sock")
+		p.WorkerSocket = filepath.Join(runtimeDirBase, strconv.Itoa(os.Geteuid()), "remote-mcp", "worker-sock", "doc-worker.sock")
+		p.defaultedSocket = true
 	}
 	if p.DocstoreDir == "" {
 		p.DocstoreDir = filepath.Join(home, ".local", "share", "remote-mcp", "docstore")
+		p.defaultedDirs = append(p.defaultedDirs, p.DocstoreDir)
 	}
 	if len(p.AllowedRoots) == 0 {
 		p.AllowedRoots = []string{filepath.Join(home, "doc-inbox")}
+		p.defaultedDirs = append(p.defaultedDirs, p.AllowedRoots[0])
 	}
 	// ExportRoots deliberately not defaulted: omitted = export
 	// disabled, never silently enable a write surface.
@@ -1063,6 +1106,27 @@ func (p *DocumentPackConfig) validatePaths(home string, inst instancePaths) erro
 	}
 	if err := checkDisjoint(resolvedDirs, resolvedEndpoints, resolvedSensitive); err != nil {
 		return err
+	}
+	if p.Enabled {
+		// Create only the directories applyDefaults filled in
+		// (0700), after the disjointness checks above, so a
+		// minimal profile+principals config loads on a fresh
+		// host. Explicitly configured paths are never created:
+		// they must pre-exist with safe owner/mode, checked
+		// below, and a pre-existing defaulted directory with a
+		// wrong mode still fails there instead of being
+		// silently chmodded.
+		for _, dir := range p.defaultedDirs {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return fmt.Errorf("config: document_pack default directory %q: %w", dir, err)
+			}
+		}
+		if p.defaultedSocket {
+			parent := filepath.Dir(p.WorkerSocket)
+			if err := os.MkdirAll(parent, 0o700); err != nil {
+				return fmt.Errorf("config: document_pack worker socket parent %q: %w", parent, err)
+			}
+		}
 	}
 	if p.Enabled {
 		// Directories must already exist (Ansible creates them)

@@ -33,8 +33,16 @@ chmod 600 ~/.config/remote-mcp/config.json
 Edit the config: set `token_sha256` to the hash printed by
 `gen-token`, set `allowed_callers` to the client identities permitted
 to connect (for example `node:client.example.ts.net`), and set
-`audit_log` to a writable path. All other fields are optional and
-documented by the example.
+`audit_log` to a writable path. All other fields are optional.
+
+The document tool set needs only `document_pack.deployment_profile`
+(`vm-doc` or `pi-doc`; `off` disables it) and
+`document_pack.principal_access` (per-principal `off`/`read`/`full`
+rules). Paths, size caps, TTLs, job slots, queues, timeouts,
+artifact visibility and feature flags default from the profile in
+code; any of them may still be set explicitly in `document_pack`
+to override the default, and an existing full config keeps working
+unchanged. Export stays disabled unless `export_roots` is set.
 
 Start the server with a hostname and tags for its Tailscale node:
 
