@@ -1,0 +1,73 @@
+{
+  "$defs": {
+    "cursor_ref__CursorToken": {
+      "description": "Opaque versioned token formatted as 'v1:' followed by unpadded RFC 4648 base64url-encoded UTF-8 JSON conforming to #/$defs/CursorPayload.",
+      "maxLength": 4096,
+      "minLength": 5,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^v1:[A-Za-z0-9_-]+$",
+      "type": "string"
+    },
+    "envelope__AckFlag": {
+      "description": "Opt-in slim acknowledgement flag consumed by mcpserver before tool execution; returns scalar summary instead of full payload.",
+      "type": "boolean"
+    },
+    "envelope__JobID": {
+      "description": "Opaque server-generated job identifier.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^job_[A-Za-z0-9_-]{8,64}$",
+      "type": "string"
+    },
+    "envelope__JobState": {
+      "description": "Durable job lifecycle state. Terminal states {completed, failed, cancelled} are immutable.",
+      "enum": [
+        "queued",
+        "working",
+        "completed",
+        "failed",
+        "cancelled"
+      ],
+      "type": "string"
+    },
+    "envelope__WaitMs": {
+      "default": 0,
+      "description": "Optional milliseconds to wait for async job progress/completion before returning handle (0..20000; 0 recommended with single-flight client daemon).",
+      "maximum": 20000,
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "$id": "https://remote-mcp.local/schemas/v1/bundled/job_status.input.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Standalone bundled JSON Schema 2020-12 input contract for job_status. Generated deterministically from schemas/v1/tools/job_status.schema.json#/$defs/input by schemas/v1/bundle.py. Do not edit manually.",
+  "properties": {
+    "_ack": {
+      "$ref": "#/$defs/envelope__AckFlag"
+    },
+    "cursor": {
+      "$ref": "#/$defs/cursor_ref__CursorToken"
+    },
+    "job_id": {
+      "$ref": "#/$defs/envelope__JobID"
+    },
+    "limit": {
+      "default": 50,
+      "maximum": 200,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "state_filter": {
+      "$ref": "#/$defs/envelope__JobState"
+    },
+    "wait_ms": {
+      "$ref": "#/$defs/envelope__WaitMs"
+    }
+  },
+  "title": "job_status (input)",
+  "type": "object"
+}

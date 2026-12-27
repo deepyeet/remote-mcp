@@ -1,0 +1,5 @@
+#!/bin/sh
+# vm = mcp vm (vm-host). Installed opt-in as vm2 -> mcp2 by install_cli.py.
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ -x "$dir/mcp2" ]; then exec "$dir/mcp2" vm "$@"; fi
+exec "$dir/mcp" vm "$@"

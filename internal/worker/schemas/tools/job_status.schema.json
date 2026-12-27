@@ -1,0 +1,309 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/tools/job_status.schema.json",
+  "title": "job_status Tool Schema",
+  "description": "Tool contract for job_status (sync, read/full, R=T D=F I=T O=F). ENFORCEMENT GATE (NOT ADVISORY): schema and runtime validation fail closed. State-discriminated output (B5): queued/working carry progress only; failed carries StructuredError (no result); cancelled carries terminal status only; completed returns full typed result matching the originating async tool's CompletedOutput (<= MAX_INLINE_RESULT_BYTES = 256 KiB canonical JSON) XOR explicit result_truncated + result_artifact_id + truncation spill with coherent progress/review fields. Listing without job_id returns ListJobsOutput.",
+  "$defs": {
+    "JobListItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["job_id", "state", "version", "tool", "done", "total", "stage", "partial", "needs_review", "review_count", "created_at", "updated_at"],
+      "properties": {
+        "job_id": { "$ref": "../envelope.schema.json#/$defs/JobID" },
+        "state": { "$ref": "../envelope.schema.json#/$defs/JobState" },
+        "version": { "type": "integer", "minimum": 1 },
+        "tool": { "$ref": "../envelope.schema.json#/$defs/AsyncToolName" },
+        "recipe": { "$ref": "document_pipeline.schema.json#/$defs/RecipeName" },
+        "done": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0 },
+        "stage": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "partial": { "type": "boolean" },
+        "needs_review": { "type": "boolean" },
+        "review_count": { "type": "integer", "minimum": 0 },
+        "output_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "created_at": { "$ref": "../envelope.schema.json#/$defs/TimestampRFC3339" },
+        "updated_at": { "$ref": "../envelope.schema.json#/$defs/TimestampRFC3339" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "needs_review": { "const": false } }, "required": ["needs_review"] },
+          "then": { "properties": { "review_count": { "const": 0 } } },
+          "else": { "properties": { "review_count": { "minimum": 1 } } }
+        },
+        {
+          "if": { "properties": { "tool": { "const": "document_pipeline" } }, "required": ["tool"] },
+          "then": { "required": ["recipe"] },
+          "else": { "not": { "required": ["recipe"] } }
+        }
+      ]
+    },
+    "SingleJobPending": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["job_id", "state", "version", "tool", "done", "total", "stage"],
+      "properties": {
+        "job_id": { "$ref": "../envelope.schema.json#/$defs/JobID" },
+        "state": { "type": "string", "enum": ["queued", "working"] },
+        "version": { "type": "integer", "minimum": 1 },
+        "tool": { "$ref": "../envelope.schema.json#/$defs/AsyncToolName" },
+        "recipe": { "$ref": "document_pipeline.schema.json#/$defs/RecipeName" },
+        "done": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0 },
+        "stage": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "tool": { "const": "document_pipeline" } }, "required": ["tool"] },
+          "then": { "required": ["recipe"] },
+          "else": { "not": { "required": ["recipe"] } }
+        }
+      ],
+      "description": "In-progress job status; forbids completed result, outputs, and error."
+    },
+    "SingleJobCompleted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job_id",
+        "state",
+        "version",
+        "tool",
+        "done",
+        "total",
+        "stage",
+        "partial",
+        "needs_review",
+        "review_count",
+        "outputs",
+        "review_items"
+      ],
+      "properties": {
+        "job_id": { "$ref": "../envelope.schema.json#/$defs/JobID" },
+        "state": { "type": "string", "const": "completed" },
+        "version": { "type": "integer", "minimum": 2 },
+        "tool": { "$ref": "../envelope.schema.json#/$defs/AsyncToolName" },
+        "recipe": { "$ref": "document_pipeline.schema.json#/$defs/RecipeName" },
+        "done": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0 },
+        "stage": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "partial": { "type": "boolean" },
+        "output_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "manifest_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "needs_review": { "type": "boolean" },
+        "review_count": { "type": "integer", "minimum": 0 },
+        "outputs": {
+          "type": "array",
+          "items": { "$ref": "../job.schema.json#/$defs/JobOutputRef" },
+          "maxItems": 256
+        },
+        "review_items": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/ReviewItem" },
+          "maxItems": 256
+        },
+        "result": {
+          "type": "object",
+          "description": "Full completed output payload matching the originating tool's CompletedOutput schema (required unless result_truncated=true)."
+        },
+        "result_truncated": {
+          "type": "boolean",
+          "description": "True when the full completed result exceeded MaxInlineResultBytes (256 KiB) and was spilled to result_artifact_id."
+        },
+        "result_artifact_id": {
+          "$ref": "../envelope.schema.json#/$defs/ArtifactID",
+          "description": "Artifact ID of full JSON result when result_truncated=true."
+        },
+        "truncation": { "$ref": "../envelope.schema.json#/$defs/TruncationMeta" },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "result_truncated": { "const": true } }, "required": ["result_truncated"] },
+          "then": {
+            "required": ["result_artifact_id", "truncation"],
+            "properties": {
+              "truncation": {
+                "properties": {
+                  "reason": { "const": "inline_result_budget" },
+                  "unit": { "const": "bytes" },
+                  "original_size": { "minimum": 262145 },
+                  "returned_size": { "const": 0 }
+                },
+                "required": ["artifact_id"]
+              }
+            },
+            "not": { "required": ["result"] }
+          },
+          "else": {
+            "required": ["result"],
+            "not": {
+              "anyOf": [
+                { "required": ["result_artifact_id"] },
+                { "required": ["truncation"] }
+              ]
+            }
+          }
+        },
+        {
+          "if": { "properties": { "needs_review": { "const": false } }, "required": ["needs_review"] },
+          "then": {
+            "properties": {
+              "review_count": { "const": 0 },
+              "review_items": { "maxItems": 0 }
+            }
+          },
+          "else": {
+            "properties": {
+              "review_count": { "minimum": 1 },
+              "review_items": { "minItems": 1 }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "tool": { "const": "scan_process" } }, "required": ["tool", "result"] },
+          "then": { "properties": { "result": { "$ref": "scan_process.schema.json#/$defs/CompletedOutput" } } }
+        },
+        {
+          "if": { "properties": { "tool": { "const": "image_process" } }, "required": ["tool", "result"] },
+          "then": { "properties": { "result": { "$ref": "image_process.schema.json#/$defs/CompletedOutput" } } }
+        },
+        {
+          "if": { "properties": { "tool": { "const": "image_stitch" } }, "required": ["tool", "result"] },
+          "then": { "properties": { "result": { "$ref": "image_stitch.schema.json#/$defs/CompletedOutput" } } }
+        },
+        {
+          "if": { "properties": { "tool": { "const": "document_ocr" } }, "required": ["tool", "result"] },
+          "then": { "properties": { "result": { "$ref": "document_ocr.schema.json#/$defs/CompletedOutput" } } }
+        },
+        {
+          "if": { "properties": { "tool": { "const": "document_transform" } }, "required": ["tool", "result"] },
+          "then": { "properties": { "result": { "$ref": "document_transform.schema.json#/$defs/CompletedOutput" } } }
+        },
+        {
+          "if": { "properties": { "tool": { "const": "form_fill" } }, "required": ["tool", "result"] },
+          "then": { "properties": { "result": { "$ref": "form_fill.schema.json#/$defs/CompletedOutput" } } }
+        },
+        {
+          "if": { "properties": { "tool": { "const": "document_redact" } }, "required": ["tool", "result"] },
+          "then": { "properties": { "result": { "$ref": "document_redact.schema.json#/$defs/CompletedOutput" } } }
+        },
+        {
+          "if": { "properties": { "tool": { "const": "document_sanitize" } }, "required": ["tool", "result"] },
+          "then": { "properties": { "result": { "$ref": "document_sanitize.schema.json#/$defs/CompletedOutput" } } }
+        },
+        {
+          "if": { "properties": { "tool": { "const": "document_pipeline" } }, "required": ["tool", "result"] },
+          "then": { "properties": { "result": { "$ref": "document_pipeline.schema.json#/$defs/CompletedOutput" } } }
+        },
+        {
+          "if": { "properties": { "tool": { "const": "corpus_ingest" } }, "required": ["tool", "result"] },
+          "then": { "properties": { "result": { "$ref": "corpus_ingest.schema.json#/$defs/CompletedOutput" } } }
+        },
+        {
+          "if": { "properties": { "tool": { "const": "document_pipeline" } }, "required": ["tool"] },
+          "then": { "required": ["recipe"] },
+          "else": { "not": { "required": ["recipe"] } }
+        }
+      ],
+      "description": "Completed job status with full typed originating tool result (or explicit artifact spill on inline budget overflow)."
+    },
+    "SingleJobFailed": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["job_id", "state", "version", "tool", "done", "total", "stage", "partial", "error"],
+      "properties": {
+        "job_id": { "$ref": "../envelope.schema.json#/$defs/JobID" },
+        "state": { "type": "string", "const": "failed" },
+        "version": { "type": "integer", "minimum": 2 },
+        "tool": { "$ref": "../envelope.schema.json#/$defs/AsyncToolName" },
+        "recipe": { "$ref": "document_pipeline.schema.json#/$defs/RecipeName" },
+        "done": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0 },
+        "stage": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "partial": { "type": "boolean" },
+        "outputs": {
+          "type": "array",
+          "items": { "$ref": "../job.schema.json#/$defs/JobOutputRef" },
+          "maxItems": 256
+        },
+        "error": { "$ref": "../error.schema.json#/$defs/StructuredError" },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "tool": { "const": "document_pipeline" } }, "required": ["tool"] },
+          "then": { "required": ["recipe"] },
+          "else": { "not": { "required": ["recipe"] } }
+        }
+      ],
+      "description": "Failed job status; requires StructuredError and forbids result."
+    },
+    "SingleJobCancelled": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["job_id", "state", "version", "tool", "done", "total", "stage"],
+      "properties": {
+        "job_id": { "$ref": "../envelope.schema.json#/$defs/JobID" },
+        "state": { "type": "string", "const": "cancelled" },
+        "version": { "type": "integer", "minimum": 2 },
+        "tool": { "$ref": "../envelope.schema.json#/$defs/AsyncToolName" },
+        "recipe": { "$ref": "document_pipeline.schema.json#/$defs/RecipeName" },
+        "done": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0 },
+        "stage": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "tool": { "const": "document_pipeline" } }, "required": ["tool"] },
+          "then": { "required": ["recipe"] },
+          "else": { "not": { "required": ["recipe"] } }
+        }
+      ],
+      "description": "Cancelled job status; forbids result and error."
+    },
+    "ListJobsOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["jobs"],
+      "properties": {
+        "jobs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/JobListItem" },
+          "maxItems": 200
+        },
+        "next_cursor": { "$ref": "../cursor_ref.schema.json#/$defs/CursorToken" },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "job_id": { "$ref": "../envelope.schema.json#/$defs/JobID" },
+        "wait_ms": { "$ref": "../envelope.schema.json#/$defs/WaitMs" },
+        "state_filter": { "$ref": "../envelope.schema.json#/$defs/JobState" },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 50
+        },
+        "cursor": { "$ref": "../cursor_ref.schema.json#/$defs/CursorToken" },
+        "_ack": { "$ref": "../envelope.schema.json#/$defs/AckFlag" }
+      }
+    },
+    "output": {
+      "oneOf": [
+        { "$ref": "#/$defs/SingleJobPending" },
+        { "$ref": "#/$defs/SingleJobCompleted" },
+        { "$ref": "#/$defs/SingleJobFailed" },
+        { "$ref": "#/$defs/SingleJobCancelled" },
+        { "$ref": "#/$defs/ListJobsOutput" }
+      ],
+      "description": "State-discriminated single-job output when job_id was queried, or ListJobsOutput when listing jobs."
+    }
+  }
+}

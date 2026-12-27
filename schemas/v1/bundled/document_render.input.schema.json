@@ -1,0 +1,118 @@
+{
+  "$defs": {
+    "cursor_ref__HitRefToken": {
+      "description": "Opaque versioned hit reference token formatted as 'v1:' followed by unpadded base64url JSON with kind='hit_ref'.",
+      "maxLength": 4096,
+      "minLength": 5,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^v1:[A-Za-z0-9_-]+$",
+      "type": "string"
+    },
+    "envelope__AckFlag": {
+      "description": "Opt-in slim acknowledgement flag consumed by mcpserver before tool execution; returns scalar summary instead of full payload.",
+      "type": "boolean"
+    },
+    "envelope__PageRange": {
+      "description": "1-indexed page selection grammar (e.g. '1', '1-3,5,10-'). Enforces 1-indexed positive integers (rejecting page 0 and trailing newlines); semantic range ordering (start <= end) and page_count bounds are enforced in Go/Python validators.",
+      "maxLength": 256,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[1-9][0-9]*(-([1-9][0-9]*)?)?(,[1-9][0-9]*(-([1-9][0-9]*)?)?)*$",
+      "type": "string"
+    },
+    "envelope__PasswordRef": {
+      "description": "Opaque lookup key into host password_refs_file (0600). Inline passwords are strictly forbidden.",
+      "maxLength": 128,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "type": "string"
+    },
+    "envelope__PdfRect": {
+      "description": "Canonical PDF rectangle [x0, y0, x1, y1] (exact length 4) in visible post-/Rotate CropBox top-left origin PDF points (1/72 in). Semantic validator enforces finite >= 0, non-bool, x0 < x1, y0 < y1, and optional page bounds.",
+      "items": false,
+      "maxItems": 4,
+      "minItems": 4,
+      "prefixItems": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        }
+      ],
+      "type": "array"
+    },
+    "envelope__SourceRef": {
+      "description": "Input document source: either an ArtifactID (sha256:<64hex>) or a server-side path confined to configured allowed_roots via Go openat2. Go normalizes all host paths to ArtifactID before worker UDS dispatch.",
+      "maxLength": 4096,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[^\\x00\\r\\n]+$",
+      "type": "string"
+    }
+  },
+  "$id": "https://remote-mcp.local/schemas/v1/bundled/document_render.input.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Standalone bundled JSON Schema 2020-12 input contract for document_render. Generated deterministically from schemas/v1/tools/document_render.schema.json#/$defs/input by schemas/v1/bundle.py. Do not edit manually.",
+  "properties": {
+    "_ack": {
+      "$ref": "#/$defs/envelope__AckFlag"
+    },
+    "contact_sheet": {
+      "default": false,
+      "type": "boolean"
+    },
+    "dpi": {
+      "default": 150,
+      "maximum": 300,
+      "minimum": 72,
+      "type": "integer"
+    },
+    "max_images": {
+      "default": 4,
+      "maximum": 4,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "pages": {
+      "$ref": "#/$defs/envelope__PageRange"
+    },
+    "password_ref": {
+      "$ref": "#/$defs/envelope__PasswordRef"
+    },
+    "ref": {
+      "$ref": "#/$defs/cursor_ref__HitRefToken"
+    },
+    "region": {
+      "$ref": "#/$defs/envelope__PdfRect"
+    },
+    "source": {
+      "$ref": "#/$defs/envelope__SourceRef"
+    }
+  },
+  "required": [
+    "source"
+  ],
+  "title": "document_render (input)",
+  "type": "object"
+}

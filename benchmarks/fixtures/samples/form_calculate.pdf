@@ -1,0 +1,57 @@
+%PDF-1.7
+%‚„œ”
+1 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+2 0 obj
+<< /Length 131  >>
+stream
+BT /F1 13 Tf 0 Tr 0 0 0 rg 56 740 Td 16 TL
+(Synthetic form fixture) Tj T*
+(Variant: calculate) Tj T*
+(Form number: 113318) Tj T*
+ET
+endstream
+endobj
+3 0 obj
+<< /Type /Page /Parent 6 0 R /MediaBox [0 0 612 792] /CropBox [0 0 612 792] /Contents 2 0 R /Resources << /Font << /F1 1 0 R >> >>  /Annots [7 0 R 8 0 R 9 0 R] >>
+endobj
+4 0 obj
+<< /Type /Catalog /Pages 6 0 R /AcroForm 10 0 R >>
+endobj
+5 0 obj
+<< /Title (Synthetic document) /Producer (remote-mcp synthetic fixture generator) /CreationDate (D:20260101000000Z)  >>
+endobj
+6 0 obj
+<< /Type /Pages /Kids [3 0 R] /Count 1 >>
+endobj
+7 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Tx /T (tune_amount_a) /V (344) /Rect [56 212 180 234] /F 4 >>
+endobj
+8 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Tx /T (tune_amount_b) /V (613) /Rect [56 172 180 194] /F 4 >>
+endobj
+9 0 obj
+<< /Type /Annot /Subtype /Widget /FT /Tx /T (tune_amount_total) /V (957) /Rect [56 132 180 154] /F 4 /AA << /C << /S /JavaScript /JS (AFSimple_Calculate("SUM", new Array("tune_amount_a", "tune_amount_b"));) >> >> >>
+endobj
+10 0 obj
+<< /Fields [7 0 R 8 0 R 9 0 R] /CO [9 0 R] /DA (/Helv 11 Tf 0 g) >>
+endobj
+xref
+0 11
+0000000000 65535 f 
+0000000015 00000 n 
+0000000112 00000 n 
+0000000295 00000 n 
+0000000473 00000 n 
+0000000539 00000 n 
+0000000674 00000 n 
+0000000731 00000 n 
+0000000846 00000 n 
+0000000961 00000 n 
+0000001192 00000 n 
+trailer
+<< /Size 11 /Root 4 0 R /Info 5 0 R /ID [<01010101010101010101010101010101><01010101010101010101010101010101>] >>
+startxref
+1276
+%%EOF

@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/tools/document_find.schema.json",
+  "title": "document_find Tool Schema",
+  "description": "Tool contract for document_find (sync, read/full, R=T D=F I=T O=F). Uses linear-time RE2 regex (query <= 256 chars, 5s timeout) and masks sensitive values in match_preview for mode='pii'. Consumers MUST extract InputSchema from #/$defs/input and OutputSchema from #/$defs/output.",
+  "$defs": {
+    "FindHit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["page", "bbox", "ref", "match_preview"],
+      "properties": {
+        "page": { "$ref": "../envelope.schema.json#/$defs/PageNumber" },
+        "bbox": { "$ref": "../envelope.schema.json#/$defs/PdfRect" },
+        "ref": { "$ref": "../cursor_ref.schema.json#/$defs/HitRefToken" },
+        "match_preview": {
+          "type": "string",
+          "maxLength": 256,
+          "description": "Short match preview; raw PII/card digits MUST be masked when mode='pii'."
+        },
+        "rule_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "section": { "type": "string", "maxLength": 256 }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "query", "mode"],
+      "properties": {
+        "source": { "$ref": "../envelope.schema.json#/$defs/SourceRef" },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256,
+          "description": "Literal text, RE2 regex (<= 256 chars), PII rule category ('card_number'|'ssn'|'phone'|'email'|'bank_account'|'my_number'|'all'), or form field query."
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["text", "regex", "pii", "field"]
+        },
+        "pages": { "$ref": "../envelope.schema.json#/$defs/PageRange" },
+        "max_hits": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500,
+          "default": 50
+        },
+        "password_ref": { "$ref": "../envelope.schema.json#/$defs/PasswordRef" },
+        "_ack": { "$ref": "../envelope.schema.json#/$defs/AckFlag" }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "artifact_id",
+        "hit_count",
+        "unusable_pages",
+        "hits",
+        "content_warning",
+        "truncated"
+      ],
+      "properties": {
+        "artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "hit_count": { "type": "integer", "minimum": 0 },
+        "unusable_pages": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/PageNumber" },
+          "maxItems": 2000
+        },
+        "hits": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/FindHit" },
+          "maxItems": 500
+        },
+        "content_warning": { "$ref": "../envelope.schema.json#/$defs/ContentWarning" },
+        "truncated": { "type": "boolean" },
+        "truncation": { "$ref": "../envelope.schema.json#/$defs/TruncationMeta" },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "truncated": { "const": true } }, "required": ["truncated"] },
+          "then": { "required": ["truncation"] },
+          "else": { "not": { "required": ["truncation"] } }
+        }
+      ]
+    }
+  }
+}

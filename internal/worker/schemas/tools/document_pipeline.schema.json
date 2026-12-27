@@ -1,0 +1,408 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/tools/document_pipeline.schema.json",
+  "title": "document_pipeline Tool Schema",
+  "description": "Tool contract for document_pipeline (async, v1.0 [5 core recipes] / v1.1 [all 10 recipes], full, R=F D=F I=F O=F). ENFORCEMENT GATE (NOT ADVISORY): schema + runtime validation fail closed on both Go and Python sides. Retry-safe ONLY when idempotency_key is supplied. Static declarative step graphs discriminated by recipe name so recipe and params cannot mismatch. Canonical params hashing materializes recipe defaults (absent params == {} == explicit defaults) and includes overrides (quad_overrides/field_overrides cannot bypass hashing or binding). publish_clean preview binding hashes normalized inputs + mandatory normalized redact_targets + overrides so swapping inputs/targets/overrides invalidates approval. Recipes never interpret document text as parameters or commands. Consumers MUST extract InputSchema from #/$defs/input and OutputSchema from #/$defs/output.",
+  "$defs": {
+    "RecipeName": {
+      "type": "string",
+      "enum": [
+        "receipt_archive",
+        "photo_scan",
+        "searchable_pdf",
+        "tax_evidence_pack",
+        "publish_clean",
+        "book_scan",
+        "stitch_and_ocr",
+        "form_fill_batch",
+        "image_batch",
+        "filing_proposal"
+      ]
+    },
+    "PipelineOverrides": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "quad_overrides": { "$ref": "../envelope.schema.json#/$defs/QuadOverrides" },
+        "field_overrides": { "$ref": "../envelope.schema.json#/$defs/FieldOverrides" }
+      },
+      "description": "Human/agent review overrides applied when resuming a pipeline job. quad_overrides uses clockwise [[x,y]x4] in EXIF-normalized image pixel space."
+    },
+    "ParamsReceiptArchive": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "languages": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/LanguageCode" },
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "output_type": { "type": "string", "enum": ["pdfa-2b", "pdf"], "default": "pdfa-2b" },
+        "variants": {
+          "type": "array",
+          "items": { "$ref": "scan_process.schema.json#/$defs/ScanVariant" },
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true
+        },
+        "dewarp": { "type": "string", "enum": ["auto", "off", "force"], "default": "auto" },
+        "extract_kv": { "type": "boolean", "default": true },
+        "assemble_pdf": { "type": "boolean", "default": true },
+        "contact_sheet": { "type": "boolean", "default": true }
+      }
+    },
+    "ParamsPhotoScan": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "variants": {
+          "type": "array",
+          "items": { "$ref": "scan_process.schema.json#/$defs/ScanVariant" },
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true
+        },
+        "dewarp": { "type": "string", "enum": ["auto", "off", "force"], "default": "auto" },
+        "assemble_pdf": { "type": "boolean", "default": true },
+        "enhance_color": { "type": "boolean", "default": true },
+        "contact_sheet": { "type": "boolean", "default": true }
+      }
+    },
+    "ParamsSearchablePdf": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "languages": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/LanguageCode" },
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "engine": { "$ref": "document_ocr.schema.json#/$defs/OcrEngine" },
+        "ocr_mode": { "type": "string", "enum": ["skip_text", "redo_ocr", "force_ocr"], "default": "skip_text" },
+        "output_type": { "type": "string", "enum": ["pdfa-2b", "pdf"], "default": "pdfa-2b" },
+        "sidecars": {
+          "type": "array",
+          "items": { "$ref": "document_ocr.schema.json#/$defs/OcrSidecar" },
+          "maxItems": 5,
+          "uniqueItems": true
+        }
+      }
+    },
+    "ParamsTaxEvidencePack": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "languages": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/LanguageCode" },
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "date_from": { "$ref": "../envelope.schema.json#/$defs/DateYMD" },
+        "date_to": { "$ref": "../envelope.schema.json#/$defs/DateYMD" },
+        "label": { "$ref": "../envelope.schema.json#/$defs/Label" },
+        "detect_duplicates": { "type": "boolean", "default": true },
+        "include_originals_index": { "type": "boolean", "default": true },
+        "output_type": { "type": "string", "enum": ["pdfa-2b", "pdf"], "default": "pdfa-2b" }
+      }
+    },
+    "ParamsPublishClean": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "strip": {
+          "type": "array",
+          "items": { "$ref": "document_sanitize.schema.json#/$defs/StripChannel" },
+          "minItems": 1,
+          "maxItems": 11,
+          "uniqueItems": true
+        },
+        "optimize_profile": { "type": "string", "enum": ["lossless", "balanced", "compact"], "default": "lossless" },
+        "linearize": { "type": "boolean", "default": true },
+        "redact_targets": {
+          "type": "array",
+          "items": { "$ref": "document_redact.schema.json#/$defs/RedactTarget" },
+          "minItems": 1,
+          "maxItems": 200
+        },
+        "preview_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "preview_binding_hash": {
+          "$ref": "../envelope.schema.json#/$defs/SHA256Hex",
+          "description": "REQUIRED when redact_targets is present unless explicit_bboxes_only=true. Canonical SHA-256 preview binding digest stored on the preview ArtifactGrantRecord keyed by preview_artifact_id. Server MUST look up stored binding by preview_artifact_id and verify hash + ordered inputs + normalized redact_targets + overrides (never trusting client hash alone)."
+        },
+        "explicit_bboxes_only": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, permits redacting inside publish_clean without preview_artifact_id ONLY when redact_targets is non-empty AND EVERY target in redact_targets has kind='bbox' (B4)."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": ["redact_targets"],
+            "not": {
+              "properties": { "explicit_bboxes_only": { "const": true } },
+              "required": ["explicit_bboxes_only"]
+            }
+          },
+          "then": { "required": ["preview_artifact_id", "preview_binding_hash"] }
+        },
+        {
+          "if": {
+            "properties": { "explicit_bboxes_only": { "const": true } },
+            "required": ["explicit_bboxes_only"]
+          },
+          "then": {
+            "required": ["redact_targets"],
+            "properties": {
+              "redact_targets": {
+                "minItems": 1,
+                "items": {
+                  "properties": { "kind": { "const": "bbox" } },
+                  "required": ["kind"]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "ParamsBookScan": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "languages": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/LanguageCode" },
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "dewarp": { "type": "string", "enum": ["auto", "off", "force"], "default": "auto" },
+        "split_two_up": { "type": "boolean", "default": false },
+        "detect_blank_pages": { "type": "boolean", "default": true },
+        "variants": {
+          "type": "array",
+          "items": { "$ref": "scan_process.schema.json#/$defs/ScanVariant" },
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true
+        },
+        "output_type": { "type": "string", "enum": ["pdfa-2b", "pdf"], "default": "pdfa-2b" }
+      }
+    },
+    "ParamsStitchAndOcr": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "stitch_mode": { "type": "string", "enum": ["long_receipt", "document_tile", "panorama"], "default": "long_receipt" },
+        "ordered": { "type": "boolean", "default": true },
+        "stitch_engine": { "type": "string", "enum": ["constrained", "opencv_scans"], "default": "constrained" },
+        "languages": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/LanguageCode" },
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "extract_kv": { "type": "string", "enum": ["none", "receipt"], "default": "receipt" },
+        "output_type": { "type": "string", "enum": ["pdfa-2b", "pdf"], "default": "pdfa-2b" }
+      }
+    },
+    "ParamsFormFillBatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["records"],
+      "properties": {
+        "template_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "records": {
+          "type": "array",
+          "items": { "$ref": "form_fill.schema.json#/$defs/FieldValueMap" },
+          "minItems": 1,
+          "maxItems": 500
+        },
+        "appearance_strategy": { "$ref": "form_fill.schema.json#/$defs/AppearanceStrategy" },
+        "flatten": { "type": "boolean", "default": false },
+        "allow_invalidate_signatures": { "type": "boolean", "default": false },
+        "render_verify": { "type": "boolean", "default": true }
+      }
+    },
+    "ParamsImageBatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ops"],
+      "properties": {
+        "ops": {
+          "type": "array",
+          "items": { "$ref": "image_process.schema.json#/$defs/ImageOp" },
+          "minItems": 1,
+          "maxItems": 32
+        },
+        "preserve_icc": { "type": "boolean", "default": true },
+        "contact_sheet": { "type": "boolean", "default": false }
+      }
+    },
+    "ParamsFilingProposal": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "languages": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/LanguageCode" },
+          "minItems": 1,
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "existing_folders": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 256 },
+          "maxItems": 500
+        },
+        "naming_pattern": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "check_duplicates": { "type": "boolean", "default": true },
+        "ocr_as_needed": { "type": "boolean", "default": true }
+      },
+      "description": "Proposal-only filing/renaming metadata; never moves or uploads files."
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["recipe", "inputs"],
+      "properties": {
+        "recipe": { "$ref": "#/$defs/RecipeName" },
+        "inputs": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/SourceRef" },
+          "minItems": 1,
+          "maxItems": 200
+        },
+        "params": { "type": "object" },
+        "resume_from_job": { "$ref": "../envelope.schema.json#/$defs/JobID" },
+        "overrides": { "$ref": "#/$defs/PipelineOverrides" },
+        "password_ref": { "$ref": "../envelope.schema.json#/$defs/PasswordRef" },
+        "idempotency_key": { "$ref": "../envelope.schema.json#/$defs/IdempotencyKey" },
+        "wait_ms": { "$ref": "../envelope.schema.json#/$defs/WaitMs" },
+        "_ack": { "$ref": "../envelope.schema.json#/$defs/AckFlag" }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "recipe": { "const": "receipt_archive" },
+            "params": { "$ref": "#/$defs/ParamsReceiptArchive" }
+          },
+          "required": ["recipe"]
+        },
+        {
+          "properties": {
+            "recipe": { "const": "photo_scan" },
+            "params": { "$ref": "#/$defs/ParamsPhotoScan" }
+          },
+          "required": ["recipe"]
+        },
+        {
+          "properties": {
+            "recipe": { "const": "searchable_pdf" },
+            "params": { "$ref": "#/$defs/ParamsSearchablePdf" }
+          },
+          "required": ["recipe"]
+        },
+        {
+          "properties": {
+            "recipe": { "const": "tax_evidence_pack" },
+            "params": { "$ref": "#/$defs/ParamsTaxEvidencePack" }
+          },
+          "required": ["recipe"]
+        },
+        {
+          "properties": {
+            "recipe": { "const": "publish_clean" },
+            "params": { "$ref": "#/$defs/ParamsPublishClean" }
+          },
+          "required": ["recipe"]
+        },
+        {
+          "properties": {
+            "recipe": { "const": "book_scan" },
+            "params": { "$ref": "#/$defs/ParamsBookScan" }
+          },
+          "required": ["recipe"]
+        },
+        {
+          "properties": {
+            "recipe": { "const": "stitch_and_ocr" },
+            "params": { "$ref": "#/$defs/ParamsStitchAndOcr" }
+          },
+          "required": ["recipe"]
+        },
+        {
+          "properties": {
+            "recipe": { "const": "form_fill_batch" },
+            "params": { "$ref": "#/$defs/ParamsFormFillBatch" }
+          },
+          "required": ["recipe", "params"]
+        },
+        {
+          "properties": {
+            "recipe": { "const": "image_batch" },
+            "params": { "$ref": "#/$defs/ParamsImageBatch" }
+          },
+          "required": ["recipe", "params"]
+        },
+        {
+          "properties": {
+            "recipe": { "const": "filing_proposal" },
+            "params": { "$ref": "#/$defs/ParamsFilingProposal" }
+          },
+          "required": ["recipe"]
+        }
+      ]
+    },
+    "CompletedOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job_id",
+        "state",
+        "recipe",
+        "partial",
+        "steps_done",
+        "steps_total",
+        "needs_review",
+        "review_items",
+        "content_warning"
+      ],
+      "properties": {
+        "job_id": { "$ref": "../envelope.schema.json#/$defs/JobID" },
+        "state": { "type": "string", "const": "completed" },
+        "recipe": { "$ref": "#/$defs/RecipeName" },
+        "partial": { "type": "boolean" },
+        "output_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "manifest_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "contact_sheet_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "steps_done": { "type": "integer", "minimum": 0 },
+        "steps_total": { "type": "integer", "minimum": 0 },
+        "needs_review": { "type": "boolean" },
+        "review_items": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/ReviewItem" },
+          "maxItems": 256
+        },
+        "content_warning": { "$ref": "../envelope.schema.json#/$defs/ContentWarning" },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      }
+    },
+    "output": {
+      "oneOf": [
+        { "$ref": "../envelope.schema.json#/$defs/AsyncPendingOutput" },
+        { "$ref": "#/$defs/CompletedOutput" },
+        { "$ref": "../envelope.schema.json#/$defs/AsyncFailedOutput" },
+        { "$ref": "../envelope.schema.json#/$defs/AsyncCancelledOutput" }
+      ]
+    }
+  }
+}

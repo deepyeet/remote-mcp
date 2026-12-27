@@ -1,0 +1,96 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/tools/document_inspect.schema.json",
+  "title": "document_inspect Tool Schema",
+  "description": "Tool contract for document_inspect (sync, read/full, R=T D=F I=T O=F). Consumers MUST extract InputSchema from #/$defs/input and OutputSchema from #/$defs/output.",
+  "$defs": {
+    "PageSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["page", "width_pt", "height_pt", "kind"],
+      "properties": {
+        "page": { "$ref": "../envelope.schema.json#/$defs/PageNumber" },
+        "width_pt": { "type": "number", "exclusiveMinimum": 0 },
+        "height_pt": { "type": "number", "exclusiveMinimum": 0 },
+        "rotation_deg": { "type": "integer", "enum": [0, 90, 180, 270] },
+        "kind": { "type": "string", "enum": ["native", "scanned", "hybrid", "blank", "image"] },
+        "char_count": { "type": "integer", "minimum": 0 },
+        "image_count": { "type": "integer", "minimum": 0 },
+        "has_hidden_text": { "type": "boolean" },
+        "width_px": { "type": "integer", "minimum": 1 },
+        "height_px": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source"],
+      "properties": {
+        "source": { "$ref": "../envelope.schema.json#/$defs/SourceRef" },
+        "password_ref": { "$ref": "../envelope.schema.json#/$defs/PasswordRef" },
+        "_ack": { "$ref": "../envelope.schema.json#/$defs/AckFlag" }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "artifact_id",
+        "media_type",
+        "bytes",
+        "page_count",
+        "doc_class",
+        "encrypted",
+        "has_forms",
+        "has_xfa",
+        "has_signatures",
+        "has_hidden_text",
+        "recommended_route",
+        "pages_summary",
+        "metadata",
+        "content_warning",
+        "warnings"
+      ],
+      "properties": {
+        "artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "media_type": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "page_count": { "type": "integer", "minimum": 1 },
+        "doc_class": {
+          "type": "string",
+          "enum": ["born_digital_pdf", "scanned_pdf", "hybrid_pdf", "photo_image", "raster_image", "encrypted_pdf", "damaged_pdf", "unknown"]
+        },
+        "encrypted": { "type": "boolean" },
+        "has_forms": { "type": "boolean" },
+        "has_xfa": { "type": "boolean" },
+        "has_signatures": { "type": "boolean" },
+        "has_hidden_text": { "type": "boolean" },
+        "recommended_route": {
+          "type": "string",
+          "enum": ["extract_native", "ocr_required", "scan_and_ocr", "render_inspect", "decrypt_first", "repair_first", "form_inspect"]
+        },
+        "pages_summary": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/PageSummary" },
+          "maxItems": 2000
+        },
+        "metadata": {
+          "type": "object",
+          "description": "Extracted untrusted document metadata fields.",
+          "additionalProperties": {
+            "oneOf": [
+              { "type": "string", "maxLength": 2048 },
+              { "type": "number" },
+              { "type": "boolean" },
+              { "type": "null" }
+            ]
+          },
+          "maxProperties": 128
+        },
+        "content_warning": { "$ref": "../envelope.schema.json#/$defs/ContentWarning" },
+        "warnings": { "$ref": "../envelope.schema.json#/$defs/WarningsList" },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      }
+    }
+  }
+}

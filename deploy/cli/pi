@@ -1,0 +1,5 @@
+#!/bin/sh
+# pi = mcp pi (Pi). Installed opt-in as pi2 -> mcp2 by install_cli.py.
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ -x "$dir/mcp2" ]; then exec "$dir/mcp2" pi "$@"; fi
+exec "$dir/mcp" pi "$@"

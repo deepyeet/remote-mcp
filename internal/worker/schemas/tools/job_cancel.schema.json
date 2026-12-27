@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/tools/job_cancel.schema.json",
+  "title": "job_cancel Tool Schema",
+  "description": "Tool contract for job_cancel (sync, full, R=F D=F I=T O=F). Cancels queued or working job and sends process-group kill to worker; returns already_terminal=true with existing terminal state if job already terminated. Consumers MUST extract InputSchema from #/$defs/input and OutputSchema from #/$defs/output.",
+  "$defs": {
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["job_id"],
+      "properties": {
+        "job_id": { "$ref": "../envelope.schema.json#/$defs/JobID" },
+        "reason": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "_ack": { "$ref": "../envelope.schema.json#/$defs/AckFlag" }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["job_id", "state", "already_terminal", "killed_worker_pg"],
+      "properties": {
+        "job_id": { "$ref": "../envelope.schema.json#/$defs/JobID" },
+        "state": {
+          "type": "string",
+          "enum": ["completed", "failed", "cancelled"],
+          "description": "Resulting terminal state of the job."
+        },
+        "already_terminal": { "type": "boolean" },
+        "killed_worker_pg": { "type": "boolean" },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      }
+    }
+  }
+}

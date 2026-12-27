@@ -1,0 +1,300 @@
+{
+  "$defs": {
+    "envelope__Arch": {
+      "description": "Worker CPU architecture.",
+      "enum": [
+        "amd64",
+        "arm64"
+      ],
+      "type": "string"
+    },
+    "envelope__ArtifactID": {
+      "description": "Content-addressed immutable artifact identifier (SHA-256 hex digest). Never a host filesystem path.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "envelope__ContentWarning": {
+      "const": "untrusted_document_text",
+      "description": "Mandatory warning on every text-bearing output indicating document content is untrusted data, never instructions.",
+      "type": "string"
+    },
+    "envelope__DeploymentProfile": {
+      "description": "Server deployment profile.",
+      "enum": [
+        "vm-doc",
+        "pi-doc",
+        "off"
+      ],
+      "type": "string"
+    },
+    "envelope__ExecutedOn": {
+      "additionalProperties": false,
+      "description": "Output envelope execution host descriptor without leaking raw hostnames or host paths.",
+      "properties": {
+        "arch": {
+          "$ref": "#/$defs/envelope__Arch"
+        },
+        "deployment_profile": {
+          "$ref": "#/$defs/envelope__DeploymentProfile"
+        }
+      },
+      "required": [
+        "deployment_profile",
+        "arch"
+      ],
+      "type": "object"
+    },
+    "envelope__PageNumber": {
+      "description": "1-indexed page number.",
+      "maximum": 1000000,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "envelope__PdfRect": {
+      "description": "Canonical PDF rectangle [x0, y0, x1, y1] (exact length 4) in visible post-/Rotate CropBox top-left origin PDF points (1/72 in). Semantic validator enforces finite >= 0, non-bool, x0 < x1, y0 < y1, and optional page bounds.",
+      "items": false,
+      "maxItems": 4,
+      "minItems": 4,
+      "prefixItems": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        }
+      ],
+      "type": "array"
+    },
+    "envelope__TimestampRFC3339": {
+      "description": "Strict RFC 3339 timestamp: uppercase T/Z, Gregorian years 0001..9999 with exact leap-year Feb 29, seconds 00..59 (leap second 60 rejected), optional 1..9 fractional digits (trailing zeros allowed), Z or [+-]HH:MM offset (00..23:00..59, colon required), no trailing newline. Identical in schema, Go, and Python (B1).",
+      "format": "date-time",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^((000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|(0[48]|[2468][048]|[13579][26])00)-02-29)T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$",
+      "type": "string"
+    },
+    "form_inspect__FormField": {
+      "additionalProperties": false,
+      "properties": {
+        "bbox": {
+          "$ref": "#/$defs/envelope__PdfRect"
+        },
+        "field_type": {
+          "enum": [
+            "text",
+            "checkbox",
+            "radio",
+            "dropdown",
+            "listbox",
+            "signature",
+            "button",
+            "flat_label"
+          ],
+          "type": "string"
+        },
+        "has_calculation": {
+          "type": "boolean"
+        },
+        "is_comb": {
+          "type": "boolean"
+        },
+        "is_rich_text": {
+          "type": "boolean"
+        },
+        "max_len": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "name": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "options": {
+          "items": {
+            "$ref": "#/$defs/form_inspect__FormFieldOption"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "page": {
+          "$ref": "#/$defs/envelope__PageNumber"
+        },
+        "read_only": {
+          "type": "boolean"
+        },
+        "required": {
+          "type": "boolean"
+        },
+        "value": {
+          "oneOf": [
+            {
+              "maxLength": 4096,
+              "type": "string"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "name",
+        "field_type",
+        "page",
+        "bbox",
+        "required",
+        "read_only"
+      ],
+      "type": "object"
+    },
+    "form_inspect__FormFieldOption": {
+      "additionalProperties": false,
+      "properties": {
+        "display_value": {
+          "maxLength": 256,
+          "type": "string"
+        },
+        "export_value": {
+          "maxLength": 256,
+          "type": "string"
+        }
+      },
+      "required": [
+        "export_value",
+        "display_value"
+      ],
+      "type": "object"
+    },
+    "form_inspect__SignatureInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "docmdp_permission": {
+          "enum": [
+            1,
+            2,
+            3
+          ],
+          "type": "integer"
+        },
+        "field_name": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "signed": {
+          "type": "boolean"
+        },
+        "signed_at": {
+          "$ref": "#/$defs/envelope__TimestampRFC3339"
+        },
+        "signer_cn": {
+          "maxLength": 256,
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "unsigned",
+            "valid",
+            "invalid",
+            "unverified_chain",
+            "docmdp_locked"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "field_name",
+        "signed",
+        "status"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://remote-mcp.local/schemas/v1/bundled/form_inspect.output.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Standalone bundled JSON Schema 2020-12 output contract for form_inspect. Generated deterministically from schemas/v1/tools/form_inspect.schema.json#/$defs/output by schemas/v1/bundle.py. Do not edit manually.",
+  "properties": {
+    "artifact_id": {
+      "$ref": "#/$defs/envelope__ArtifactID"
+    },
+    "content_warning": {
+      "$ref": "#/$defs/envelope__ContentWarning"
+    },
+    "docmdp_restricted": {
+      "type": "boolean"
+    },
+    "executed_on": {
+      "$ref": "#/$defs/envelope__ExecutedOn"
+    },
+    "field_count": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "fields": {
+      "items": {
+        "$ref": "#/$defs/form_inspect__FormField"
+      },
+      "maxItems": 2000,
+      "type": "array"
+    },
+    "form_type": {
+      "enum": [
+        "acroform",
+        "xfa",
+        "hybrid_xfa",
+        "flat",
+        "none"
+      ],
+      "type": "string"
+    },
+    "has_js_calculations": {
+      "type": "boolean"
+    },
+    "has_signatures": {
+      "type": "boolean"
+    },
+    "has_xfa": {
+      "type": "boolean"
+    },
+    "signatures": {
+      "items": {
+        "$ref": "#/$defs/form_inspect__SignatureInfo"
+      },
+      "maxItems": 64,
+      "type": "array"
+    }
+  },
+  "required": [
+    "artifact_id",
+    "form_type",
+    "has_xfa",
+    "has_signatures",
+    "docmdp_restricted",
+    "has_js_calculations",
+    "field_count",
+    "fields",
+    "signatures",
+    "content_warning"
+  ],
+  "title": "form_inspect (output)",
+  "type": "object"
+}

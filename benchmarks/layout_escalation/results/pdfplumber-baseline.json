@@ -1,0 +1,614 @@
+{
+ "engine": "pdfplumber-baseline",
+ "config": {
+  "pdfplumber": "0.11.11",
+  "method": "extract_tables() default settings, page 1"
+ },
+ "cold_seconds": 0.009,
+ "peak_rss_mb": 37.3,
+ "docs": {
+  "ruled_0": {
+   "tables": [
+    [
+     [
+      "Item",
+      "Qty",
+      "Unit Price",
+      "Amount"
+     ],
+     [
+      "Filter",
+      "16",
+      "173.01",
+      "2,768.16"
+     ],
+     [
+      "Gadget",
+      "28",
+      "57.65",
+      "1,614.20"
+     ],
+     [
+      "Housing",
+      "8",
+      "146.45",
+      "1,171.60"
+     ],
+     [
+      "Panel",
+      "21",
+      "89.79",
+      "1,885.59"
+     ],
+     [
+      "Switch",
+      "16",
+      "136.53",
+      "2,184.48"
+     ]
+    ]
+   ],
+   "text": "Quarterly Inventory Report 1\nThis report summarises stock levels for warehouse 1.\nItem Qty Unit Price Amount\nFilter 16 173.01 2,768.16\nGadget 28 57.65 1,614.20\nHousing 8 146.45 1,171.60\nPanel 21 89.79 1,885.59\nSwitch 16 136.53 2,184.48\nAll amounts are in dollars and exclude tax.",
+   "heading_found": false,
+   "seconds": 0.009
+  },
+  "borderless_0": {
+   "tables": [],
+   "text": "Regional Sales Summary 1\nSales by region for the current quarter are shown below.\nRegion Orders Revenue\nNorth 155 24,189.67\nSouth 242 37,746.49\nEast 828 41,244.77\nWest 212 6,828.32\nCentral 561 9,618.48\nCoastal 880 32,193.73\nRevenue figures are preliminary and unaudited.",
+   "heading_found": false,
+   "seconds": 0.006
+  },
+  "span_0": {
+   "tables": [
+    [
+     [
+      "Line",
+      "Shift Output",
+      "",
+      "Total"
+     ],
+     [
+      "",
+      "Day",
+      "Night",
+      ""
+     ],
+     [
+      "Alpha",
+      "120",
+      "80",
+      "200"
+     ],
+     [
+      "",
+      "110",
+      "90",
+      "200"
+     ],
+     [
+      "Beta",
+      "95",
+      "65",
+      "160"
+     ],
+     [
+      "",
+      "100",
+      "70",
+      "170"
+     ]
+    ]
+   ],
+   "text": "Production Schedule 1\nPlanned output by line and shift for next week.\nLine Shift Output Total\nDay Night\nAlpha 120 80 200\n110 90 200\nBeta 95 65 160\n100 70 170\nTotals include planned maintenance downtime.",
+   "heading_found": false,
+   "seconds": 0.006
+  },
+  "columns_0": {
+   "tables": [
+    [
+     [
+      "Check",
+      "Interval"
+     ],
+     [
+      "Torque",
+      "Weekly"
+     ],
+     [
+      "Grease",
+      "Monthly"
+     ]
+    ]
+   ],
+   "text": "Maintenance Bulletin 1\nSection one describes inspection Section two covers lubrication\nstep 1 in detail. intervals for bearings.\nTechnicians must record torque Use only the approved synthetic\nvalues after each check. grease for this unit.\nReplacement seals are stored in Report abnormal vibration to the\ncabinet four. shift supervisor.\nCheck Interval\nTorque Weekly\nGrease Monthly",
+   "heading_found": false,
+   "seconds": 0.007
+  },
+  "invoice_0": {
+   "tables": [
+    [
+     [
+      "Description",
+      "Qty",
+      "Unit Price",
+      "Amount"
+     ],
+     [
+      "Filter",
+      "16",
+      "173.01",
+      "2,768.16"
+     ],
+     [
+      "Gadget",
+      "28",
+      "57.65",
+      "1,614.20"
+     ],
+     [
+      "Housing",
+      "8",
+      "146.45",
+      "1,171.60"
+     ],
+     [
+      "Panel",
+      "21",
+      "89.79",
+      "1,885.59"
+     ]
+    ]
+   ],
+   "text": "Invoice INV-2026-100\nCustomer: Example Trading Company 1\nDate: 2026-12-10\nTerms: Net 30 days\nDescription Qty Unit Price Amount\nFilter 16 173.01 2,768.16\nGadget 28 57.65 1,614.20\nHousing 8 146.45 1,171.60\nPanel 21 89.79 1,885.59\nSubtotal: 7,439.55\nTax: 743.95\nTotal Due: 8,183.50",
+   "heading_found": false,
+   "seconds": 0.008
+  },
+  "scanned_0": {
+   "tables": [],
+   "text": "",
+   "heading_found": false,
+   "seconds": 0.001
+  },
+  "cjk_0": {
+   "tables": [
+    [
+     [
+      "品目",
+      "数量",
+      "単価",
+      "金額"
+     ],
+     [
+      "ねじ",
+      "120",
+      "15",
+      "1800"
+     ],
+     [
+      "ボルト",
+      "80",
+      "25",
+      "2000"
+     ],
+     [
+      "ワッシャー",
+      "200",
+      "5",
+      "1000"
+     ],
+     [
+      "ナット",
+      "150",
+      "8",
+      "1200"
+     ]
+    ]
+   ],
+   "text": "在庫レポート \u0000\n今月の在庫状況を以下に示します。\n品目 数量 単価 金額\nねじ 120 15 1800\nボルト 80 25 2000\nワッシャー 200 5 1000\nナット 150 8 1200\n金額は税抜きです。",
+   "heading_found": false,
+   "seconds": 0.009
+  },
+  "ruled_1": {
+   "tables": [
+    [
+     [
+      "Item",
+      "Qty",
+      "Unit Price",
+      "Amount"
+     ],
+     [
+      "Gasket",
+      "35",
+      "133.72",
+      "4,680.20"
+     ],
+     [
+      "Bracket",
+      "23",
+      "201.48",
+      "4,634.04"
+     ],
+     [
+      "Cable",
+      "7",
+      "115.11",
+      "805.77"
+     ],
+     [
+      "Panel",
+      "4",
+      "111.30",
+      "445.20"
+     ],
+     [
+      "Filter",
+      "13",
+      "14.40",
+      "187.20"
+     ]
+    ]
+   ],
+   "text": "Quarterly Inventory Report 2\nThis report summarises stock levels for warehouse 2.\nItem Qty Unit Price Amount\nGasket 35 133.72 4,680.20\nBracket 23 201.48 4,634.04\nCable 7 115.11 805.77\nPanel 4 111.30 445.20\nFilter 13 14.40 187.20\nAll amounts are in dollars and exclude tax.",
+   "heading_found": false,
+   "seconds": 0.008
+  },
+  "borderless_1": {
+   "tables": [],
+   "text": "Regional Sales Summary 2\nSales by region for the current quarter are shown below.\nRegion Orders Revenue\nNorth 303 36,639.39\nSouth 194 88,065.73\nEast 514 71,290.80\nWest 699 86,296.67\nCentral 213 26,443.90\nCoastal 97 14,737.63\nRevenue figures are preliminary and unaudited.",
+   "heading_found": false,
+   "seconds": 0.005
+  },
+  "span_1": {
+   "tables": [
+    [
+     [
+      "Line",
+      "Shift Output",
+      "",
+      "Total"
+     ],
+     [
+      "",
+      "Day",
+      "Night",
+      ""
+     ],
+     [
+      "Alpha",
+      "120",
+      "80",
+      "200"
+     ],
+     [
+      "",
+      "110",
+      "90",
+      "200"
+     ],
+     [
+      "Beta",
+      "95",
+      "65",
+      "160"
+     ],
+     [
+      "",
+      "100",
+      "70",
+      "170"
+     ]
+    ]
+   ],
+   "text": "Production Schedule 2\nPlanned output by line and shift for next week.\nLine Shift Output Total\nDay Night\nAlpha 120 80 200\n110 90 200\nBeta 95 65 160\n100 70 170\nTotals include planned maintenance downtime.",
+   "heading_found": false,
+   "seconds": 0.007
+  },
+  "columns_1": {
+   "tables": [
+    [
+     [
+      "Check",
+      "Interval"
+     ],
+     [
+      "Torque",
+      "Weekly"
+     ],
+     [
+      "Grease",
+      "Monthly"
+     ]
+    ]
+   ],
+   "text": "Maintenance Bulletin 2\nSection one describes inspection Section two covers lubrication\nstep 2 in detail. intervals for bearings.\nTechnicians must record torque Use only the approved synthetic\nvalues after each check. grease for this unit.\nReplacement seals are stored in Report abnormal vibration to the\ncabinet four. shift supervisor.\nCheck Interval\nTorque Weekly\nGrease Monthly",
+   "heading_found": false,
+   "seconds": 0.008
+  },
+  "invoice_1": {
+   "tables": [
+    [
+     [
+      "Description",
+      "Qty",
+      "Unit Price",
+      "Amount"
+     ],
+     [
+      "Gasket",
+      "35",
+      "133.72",
+      "4,680.20"
+     ],
+     [
+      "Bracket",
+      "23",
+      "201.48",
+      "4,634.04"
+     ],
+     [
+      "Cable",
+      "7",
+      "115.11",
+      "805.77"
+     ],
+     [
+      "Panel",
+      "4",
+      "111.30",
+      "445.20"
+     ]
+    ]
+   ],
+   "text": "Invoice INV-2026-101\nCustomer: Example Trading Company 2\nDate: 2026-12-11\nTerms: Net 30 days\nDescription Qty Unit Price Amount\nGasket 35 133.72 4,680.20\nBracket 23 201.48 4,634.04\nCable 7 115.11 805.77\nPanel 4 111.30 445.20\nSubtotal: 10,565.21\nTax: 1,056.52\nTotal Due: 11,621.73",
+   "heading_found": false,
+   "seconds": 0.012
+  },
+  "scanned_1": {
+   "tables": [],
+   "text": "",
+   "heading_found": false,
+   "seconds": 0.002
+  },
+  "cjk_1": {
+   "tables": [
+    [
+     [
+      "品目",
+      "数量",
+      "単価",
+      "金額"
+     ],
+     [
+      "ねじ",
+      "120",
+      "15",
+      "1800"
+     ],
+     [
+      "ボルト",
+      "80",
+      "25",
+      "2000"
+     ],
+     [
+      "ワッシャー",
+      "200",
+      "5",
+      "1000"
+     ],
+     [
+      "ナット",
+      "150",
+      "8",
+      "1200"
+     ]
+    ]
+   ],
+   "text": "在庫レポート \u0000\n今月の在庫状況を以下に示します。\n品目 数量 単価 金額\nねじ 120 15 1800\nボルト 80 25 2000\nワッシャー 200 5 1000\nナット 150 8 1200\n金額は税抜きです。",
+   "heading_found": false,
+   "seconds": 0.01
+  },
+  "ruled_2": {
+   "tables": [
+    [
+     [
+      "Item",
+      "Qty",
+      "Unit Price",
+      "Amount"
+     ],
+     [
+      "Gadget",
+      "26",
+      "143.37",
+      "3,727.62"
+     ],
+     [
+      "Bracket",
+      "21",
+      "74.49",
+      "1,564.29"
+     ],
+     [
+      "Cable",
+      "27",
+      "191.96",
+      "5,182.92"
+     ],
+     [
+      "Motor",
+      "10",
+      "106.99",
+      "1,069.90"
+     ],
+     [
+      "Sensor",
+      "8",
+      "65.29",
+      "522.32"
+     ]
+    ]
+   ],
+   "text": "Quarterly Inventory Report 3\nThis report summarises stock levels for warehouse 3.\nItem Qty Unit Price Amount\nGadget 26 143.37 3,727.62\nBracket 21 74.49 1,564.29\nCable 27 191.96 5,182.92\nMotor 10 106.99 1,069.90\nSensor 8 65.29 522.32\nAll amounts are in dollars and exclude tax.",
+   "heading_found": false,
+   "seconds": 0.008
+  },
+  "borderless_2": {
+   "tables": [],
+   "text": "Regional Sales Summary 3\nSales by region for the current quarter are shown below.\nRegion Orders Revenue\nNorth 772 9,567.91\nSouth 275 69,231.93\nEast 125 40,454.85\nWest 99 76,943.22\nCentral 412 82,226.72\nCoastal 93 50,152.56\nRevenue figures are preliminary and unaudited.",
+   "heading_found": false,
+   "seconds": 0.005
+  },
+  "span_2": {
+   "tables": [
+    [
+     [
+      "Line",
+      "Shift Output",
+      "",
+      "Total"
+     ],
+     [
+      "",
+      "Day",
+      "Night",
+      ""
+     ],
+     [
+      "Alpha",
+      "120",
+      "80",
+      "200"
+     ],
+     [
+      "",
+      "110",
+      "90",
+      "200"
+     ],
+     [
+      "Beta",
+      "95",
+      "65",
+      "160"
+     ],
+     [
+      "",
+      "100",
+      "70",
+      "170"
+     ]
+    ]
+   ],
+   "text": "Production Schedule 3\nPlanned output by line and shift for next week.\nLine Shift Output Total\nDay Night\nAlpha 120 80 200\n110 90 200\nBeta 95 65 160\n100 70 170\nTotals include planned maintenance downtime.",
+   "heading_found": false,
+   "seconds": 0.006
+  },
+  "columns_2": {
+   "tables": [
+    [
+     [
+      "Check",
+      "Interval"
+     ],
+     [
+      "Torque",
+      "Weekly"
+     ],
+     [
+      "Grease",
+      "Monthly"
+     ]
+    ]
+   ],
+   "text": "Maintenance Bulletin 3\nSection one describes inspection Section two covers lubrication\nstep 3 in detail. intervals for bearings.\nTechnicians must record torque Use only the approved synthetic\nvalues after each check. grease for this unit.\nReplacement seals are stored in Report abnormal vibration to the\ncabinet four. shift supervisor.\nCheck Interval\nTorque Weekly\nGrease Monthly",
+   "heading_found": false,
+   "seconds": 0.008
+  },
+  "invoice_2": {
+   "tables": [
+    [
+     [
+      "Description",
+      "Qty",
+      "Unit Price",
+      "Amount"
+     ],
+     [
+      "Gadget",
+      "26",
+      "143.37",
+      "3,727.62"
+     ],
+     [
+      "Bracket",
+      "21",
+      "74.49",
+      "1,564.29"
+     ],
+     [
+      "Cable",
+      "27",
+      "191.96",
+      "5,182.92"
+     ],
+     [
+      "Motor",
+      "10",
+      "106.99",
+      "1,069.90"
+     ]
+    ]
+   ],
+   "text": "Invoice INV-2026-102\nCustomer: Example Trading Company 3\nDate: 2026-12-12\nTerms: Net 30 days\nDescription Qty Unit Price Amount\nGadget 26 143.37 3,727.62\nBracket 21 74.49 1,564.29\nCable 27 191.96 5,182.92\nMotor 10 106.99 1,069.90\nSubtotal: 11,544.73\nTax: 1,154.47\nTotal Due: 12,699.20",
+   "heading_found": false,
+   "seconds": 0.007
+  },
+  "scanned_2": {
+   "tables": [],
+   "text": "",
+   "heading_found": false,
+   "seconds": 0.001
+  },
+  "cjk_2": {
+   "tables": [
+    [
+     [
+      "品目",
+      "数量",
+      "単価",
+      "金額"
+     ],
+     [
+      "ねじ",
+      "120",
+      "15",
+      "1800"
+     ],
+     [
+      "ボルト",
+      "80",
+      "25",
+      "2000"
+     ],
+     [
+      "ワッシャー",
+      "200",
+      "5",
+      "1000"
+     ],
+     [
+      "ナット",
+      "150",
+      "8",
+      "1200"
+     ]
+    ]
+   ],
+   "text": "在庫レポート \u0000\n今月の在庫状況を以下に示します。\n品目 数量 単価 金額\nねじ 120 15 1800\nボルト 80 25 2000\nワッシャー 200 5 1000\nナット 150 8 1200\n金額は税抜きです。",
+   "heading_found": false,
+   "seconds": 0.006
+  }
+ }
+}

@@ -1,0 +1,86 @@
+{
+  "$defs": {
+    "cursor_ref__CursorToken": {
+      "description": "Opaque versioned token formatted as 'v1:' followed by unpadded RFC 4648 base64url-encoded UTF-8 JSON conforming to #/$defs/CursorPayload.",
+      "maxLength": 4096,
+      "minLength": 5,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^v1:[A-Za-z0-9_-]+$",
+      "type": "string"
+    },
+    "envelope__AckFlag": {
+      "description": "Opt-in slim acknowledgement flag consumed by mcpserver before tool execution; returns scalar summary instead of full payload.",
+      "type": "boolean"
+    },
+    "envelope__IdempotencyKey": {
+      "description": "Caller-supplied idempotency key scoped to (principal, tool, idempotency_key) for 24h.",
+      "maxLength": 128,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "type": "string"
+    },
+    "envelope__SourceRef": {
+      "description": "Input document source: either an ArtifactID (sha256:<64hex>) or a server-side path confined to configured allowed_roots via Go openat2. Go normalizes all host paths to ArtifactID before worker UDS dispatch.",
+      "maxLength": 4096,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[^\\x00\\r\\n]+$",
+      "type": "string"
+    },
+    "envelope__WaitMs": {
+      "default": 0,
+      "description": "Optional milliseconds to wait for async job progress/completion before returning handle (0..20000; 0 recommended with single-flight client daemon).",
+      "maximum": 20000,
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "$id": "https://remote-mcp.local/schemas/v1/bundled/corpus_ingest.input.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Standalone bundled JSON Schema 2020-12 input contract for corpus_ingest. Generated deterministically from schemas/v1/tools/corpus_ingest.schema.json#/$defs/input by schemas/v1/bundle.py. Do not edit manually.",
+  "properties": {
+    "_ack": {
+      "$ref": "#/$defs/envelope__AckFlag"
+    },
+    "cursor": {
+      "$ref": "#/$defs/cursor_ref__CursorToken"
+    },
+    "idempotency_key": {
+      "$ref": "#/$defs/envelope__IdempotencyKey"
+    },
+    "ocr_as_needed": {
+      "default": false,
+      "type": "boolean"
+    },
+    "sources": {
+      "items": {
+        "$ref": "#/$defs/envelope__SourceRef"
+      },
+      "maxItems": 500,
+      "minItems": 1,
+      "type": "array"
+    },
+    "time_budget_ms": {
+      "default": 120000,
+      "maximum": 1800000,
+      "minimum": 1000,
+      "type": "integer"
+    },
+    "wait_ms": {
+      "$ref": "#/$defs/envelope__WaitMs"
+    }
+  },
+  "required": [
+    "sources"
+  ],
+  "title": "corpus_ingest (input)",
+  "type": "object"
+}

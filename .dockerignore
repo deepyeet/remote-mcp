@@ -1,0 +1,17 @@
+# Document worker image build context is the repo root; only worker/,
+# schemas/v1/bundled/ and deploy/doc-worker/ inputs may enter it.
+*
+!worker/
+!worker/**
+!schemas/
+!schemas/v1/
+!schemas/v1/bundled/
+!schemas/v1/bundled/**
+!deploy/
+!deploy/doc-worker/
+!deploy/doc-worker/**
+**/__pycache__/
+**/*.pyc
+deploy/doc-worker/.venv/
+deploy/doc-worker/tests/
+worker/tests/

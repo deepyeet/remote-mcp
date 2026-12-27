@@ -1,0 +1,187 @@
+{
+  "$defs": {
+    "envelope__AckFlag": {
+      "description": "Opt-in slim acknowledgement flag consumed by mcpserver before tool execution; returns scalar summary instead of full payload.",
+      "type": "boolean"
+    },
+    "envelope__ArtifactID": {
+      "description": "Content-addressed immutable artifact identifier (SHA-256 hex digest). Never a host filesystem path.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "envelope__IdempotencyKey": {
+      "description": "Caller-supplied idempotency key scoped to (principal, tool, idempotency_key) for 24h.",
+      "maxLength": 128,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "type": "string"
+    },
+    "envelope__PasswordRef": {
+      "description": "Opaque lookup key into host password_refs_file (0600). Inline passwords are strictly forbidden.",
+      "maxLength": 128,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "type": "string"
+    },
+    "envelope__SourceRef": {
+      "description": "Input document source: either an ArtifactID (sha256:<64hex>) or a server-side path confined to configured allowed_roots via Go openat2. Go normalizes all host paths to ArtifactID before worker UDS dispatch.",
+      "maxLength": 4096,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[^\\x00\\r\\n]+$",
+      "type": "string"
+    },
+    "envelope__WaitMs": {
+      "default": 0,
+      "description": "Optional milliseconds to wait for async job progress/completion before returning handle (0..20000; 0 recommended with single-flight client daemon).",
+      "maximum": 20000,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "form_fill__AppearanceStrategy": {
+      "enum": [
+        "auto_cjk",
+        "overlay_flatten",
+        "need_appearances"
+      ],
+      "type": "string"
+    },
+    "form_fill__FieldValue": {
+      "oneOf": [
+        {
+          "maxLength": 4096,
+          "type": "string"
+        },
+        {
+          "type": "number"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "form_fill__FieldValueMap": {
+      "additionalProperties": {
+        "$ref": "#/$defs/form_fill__FieldValue"
+      },
+      "maxProperties": 500,
+      "minProperties": 1,
+      "propertyNames": {
+        "maxLength": 256,
+        "minLength": 1,
+        "type": "string"
+      },
+      "type": "object"
+    }
+  },
+  "$id": "https://remote-mcp.local/schemas/v1/bundled/form_fill.input.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Standalone bundled JSON Schema 2020-12 input contract for form_fill. Generated deterministically from schemas/v1/tools/form_fill.schema.json#/$defs/input by schemas/v1/bundle.py. Do not edit manually.",
+  "oneOf": [
+    {
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "template_artifact_id"
+            ]
+          },
+          {
+            "required": [
+              "records"
+            ]
+          }
+        ]
+      },
+      "required": [
+        "source",
+        "values"
+      ]
+    },
+    {
+      "not": {
+        "anyOf": [
+          {
+            "required": [
+              "source"
+            ]
+          },
+          {
+            "required": [
+              "values"
+            ]
+          }
+        ]
+      },
+      "required": [
+        "template_artifact_id",
+        "records"
+      ]
+    }
+  ],
+  "properties": {
+    "_ack": {
+      "$ref": "#/$defs/envelope__AckFlag"
+    },
+    "allow_invalidate_signatures": {
+      "default": false,
+      "description": "Default false fails closed with signed_form_protected on signed/DocMDP PDFs.",
+      "type": "boolean"
+    },
+    "appearance_strategy": {
+      "$ref": "#/$defs/form_fill__AppearanceStrategy",
+      "default": "auto_cjk"
+    },
+    "flatten": {
+      "default": false,
+      "type": "boolean"
+    },
+    "idempotency_key": {
+      "$ref": "#/$defs/envelope__IdempotencyKey"
+    },
+    "password_ref": {
+      "$ref": "#/$defs/envelope__PasswordRef"
+    },
+    "records": {
+      "items": {
+        "$ref": "#/$defs/form_fill__FieldValueMap"
+      },
+      "maxItems": 500,
+      "minItems": 1,
+      "type": "array"
+    },
+    "render_verify": {
+      "default": true,
+      "type": "boolean"
+    },
+    "source": {
+      "$ref": "#/$defs/envelope__SourceRef"
+    },
+    "template_artifact_id": {
+      "$ref": "#/$defs/envelope__ArtifactID"
+    },
+    "values": {
+      "$ref": "#/$defs/form_fill__FieldValueMap"
+    },
+    "wait_ms": {
+      "$ref": "#/$defs/envelope__WaitMs"
+    }
+  },
+  "title": "form_fill (input)",
+  "type": "object"
+}

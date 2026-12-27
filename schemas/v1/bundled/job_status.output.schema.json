@@ -1,0 +1,2378 @@
+{
+  "$defs": {
+    "corpus_ingest__CompletedOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "corpus_coverage_pct": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        },
+        "error_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "indexed_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "next_cursor": {
+          "$ref": "#/$defs/cursor_ref__CursorToken"
+        },
+        "skipped_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "snapshot_id": {
+          "$ref": "#/$defs/envelope__SnapshotID"
+        },
+        "state": {
+          "const": "completed",
+          "type": "string"
+        },
+        "unindexed_reasons": {
+          "additionalProperties": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/corpus_ingest__UnindexedReason"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "job_id",
+        "state",
+        "snapshot_id",
+        "indexed_count",
+        "skipped_count",
+        "error_count",
+        "corpus_coverage_pct",
+        "unindexed_reasons"
+      ],
+      "type": "object"
+    },
+    "corpus_ingest__UnindexedReason": {
+      "enum": [
+        "encrypted",
+        "unsupported_format",
+        "scanned_no_ocr",
+        "corrupt",
+        "budget_exhausted",
+        "duplicate",
+        "size_limit"
+      ],
+      "type": "string"
+    },
+    "cursor_ref__CursorToken": {
+      "description": "Opaque versioned token formatted as 'v1:' followed by unpadded RFC 4648 base64url-encoded UTF-8 JSON conforming to #/$defs/CursorPayload.",
+      "maxLength": 4096,
+      "minLength": 5,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^v1:[A-Za-z0-9_-]+$",
+      "type": "string"
+    },
+    "document_ocr__CompletedOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "confidence_summary": {
+          "$ref": "#/$defs/envelope__ConfidenceSummary"
+        },
+        "content_warning": {
+          "$ref": "#/$defs/envelope__ContentWarning"
+        },
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "extracted_fields": {
+          "$ref": "#/$defs/document_ocr__ExtractedReceiptFields"
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "needs_review": {
+          "type": "boolean"
+        },
+        "output_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "pdfa_verdict": {
+          "$ref": "#/$defs/document_ocr__PdfaVerdict"
+        },
+        "review_items": {
+          "items": {
+            "$ref": "#/$defs/envelope__ReviewItem"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "sidecar_artifact_ids": {
+          "additionalProperties": {
+            "$ref": "#/$defs/envelope__ArtifactID"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/document_ocr__OcrSidecar"
+          },
+          "type": "object"
+        },
+        "state": {
+          "const": "completed",
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id",
+        "state",
+        "pdfa_verdict",
+        "confidence_summary",
+        "needs_review",
+        "sidecar_artifact_ids",
+        "content_warning",
+        "review_items"
+      ],
+      "type": "object"
+    },
+    "document_ocr__ExtractedReceiptFields": {
+      "additionalProperties": false,
+      "properties": {
+        "arithmetic_ok": {
+          "type": "boolean"
+        },
+        "currency": {
+          "$ref": "#/$defs/envelope__CurrencyISO4217"
+        },
+        "date": {
+          "$ref": "#/$defs/envelope__DateYMD"
+        },
+        "line_items": {
+          "items": {
+            "$ref": "#/$defs/document_ocr__ReceiptLineItem"
+          },
+          "maxItems": 200,
+          "type": "array"
+        },
+        "masked_payment_hint": {
+          "description": "Masked payment method hint only (e.g. 'card:****', 'cash'); raw card digits are strictly forbidden.",
+          "maxLength": 64,
+          "type": "string"
+        },
+        "merchant": {
+          "maxLength": 256,
+          "type": "string"
+        },
+        "subtotal": {
+          "type": "number"
+        },
+        "tax_10_pct": {
+          "type": "number"
+        },
+        "tax_8_pct": {
+          "type": "number"
+        },
+        "tax_total": {
+          "type": "number"
+        },
+        "total": {
+          "type": "number"
+        }
+      },
+      "type": "object"
+    },
+    "document_ocr__OcrSidecar": {
+      "enum": [
+        "txt",
+        "json",
+        "hocr",
+        "alto",
+        "tsv"
+      ],
+      "type": "string"
+    },
+    "document_ocr__PdfaVerdict": {
+      "enum": [
+        "pass",
+        "fail",
+        "not_checked",
+        "not_requested"
+      ],
+      "type": "string"
+    },
+    "document_ocr__ReceiptLineItem": {
+      "additionalProperties": false,
+      "properties": {
+        "amount": {
+          "type": "number"
+        },
+        "description": {
+          "maxLength": 256,
+          "type": "string"
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "tax_rate_pct": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "number"
+        },
+        "unit_price": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "description"
+      ],
+      "type": "object"
+    },
+    "document_pipeline__CompletedOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "contact_sheet_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "content_warning": {
+          "$ref": "#/$defs/envelope__ContentWarning"
+        },
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "manifest_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "needs_review": {
+          "type": "boolean"
+        },
+        "output_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "partial": {
+          "type": "boolean"
+        },
+        "recipe": {
+          "$ref": "#/$defs/document_pipeline__RecipeName"
+        },
+        "review_items": {
+          "items": {
+            "$ref": "#/$defs/envelope__ReviewItem"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "state": {
+          "const": "completed",
+          "type": "string"
+        },
+        "steps_done": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "steps_total": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "job_id",
+        "state",
+        "recipe",
+        "partial",
+        "steps_done",
+        "steps_total",
+        "needs_review",
+        "review_items",
+        "content_warning"
+      ],
+      "type": "object"
+    },
+    "document_pipeline__RecipeName": {
+      "enum": [
+        "receipt_archive",
+        "photo_scan",
+        "searchable_pdf",
+        "tax_evidence_pack",
+        "publish_clean",
+        "book_scan",
+        "stitch_and_ocr",
+        "form_fill_batch",
+        "image_batch",
+        "filing_proposal"
+      ],
+      "type": "string"
+    },
+    "document_redact__CompletedOutput": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "apply"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "properties": {
+              "verification_passed": {
+                "const": true
+              }
+            },
+            "required": [
+              "output_artifact_id"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "preview"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "required": [
+              "preview_artifact_id",
+              "preview_binding_hash"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "mode": {
+          "enum": [
+            "preview",
+            "apply"
+          ],
+          "type": "string"
+        },
+        "output_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "preview_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "preview_binding_hash": {
+          "$ref": "#/$defs/envelope__SHA256Hex"
+        },
+        "preview_deleted": {
+          "type": "boolean"
+        },
+        "redacted_regions": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "const": "completed",
+          "type": "string"
+        },
+        "verification_passed": {
+          "type": "boolean"
+        },
+        "verification_report": {
+          "$ref": "#/$defs/document_redact__VerificationReport"
+        }
+      },
+      "required": [
+        "job_id",
+        "state",
+        "mode",
+        "redacted_regions",
+        "verification_passed",
+        "verification_report"
+      ],
+      "type": "object"
+    },
+    "document_redact__VerificationReport": {
+      "additionalProperties": false,
+      "properties": {
+        "affected_pages": {
+          "items": {
+            "$ref": "#/$defs/envelope__PageNumber"
+          },
+          "maxItems": 2000,
+          "type": "array"
+        },
+        "channels_checked": {
+          "items": {
+            "enum": [
+              "body_text",
+              "split_tj",
+              "ocr_layer",
+              "info_dict",
+              "xmp_metadata",
+              "outlines",
+              "embedded_files",
+              "annotations",
+              "acroform_values",
+              "thumbnails",
+              "incremental_history"
+            ],
+            "type": "string"
+          },
+          "maxItems": 16,
+          "type": "array"
+        },
+        "detector_rerun_hits": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "mask_uniform": {
+          "type": "boolean"
+        },
+        "outside_ssim_min": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "residue_count": {
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "channels_checked",
+        "residue_count",
+        "detector_rerun_hits",
+        "mask_uniform",
+        "outside_ssim_min"
+      ],
+      "type": "object"
+    },
+    "document_sanitize__CompletedOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "output_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "remaining_warnings": {
+          "$ref": "#/$defs/envelope__WarningsList"
+        },
+        "removed_counts": {
+          "additionalProperties": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/document_sanitize__StripChannel"
+          },
+          "type": "object"
+        },
+        "sanitize_note": {
+          "const": "sanitize_is_not_redaction",
+          "type": "string"
+        },
+        "state": {
+          "const": "completed",
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id",
+        "state",
+        "removed_counts",
+        "remaining_warnings",
+        "sanitize_note"
+      ],
+      "type": "object"
+    },
+    "document_sanitize__StripChannel": {
+      "enum": [
+        "javascript",
+        "openaction",
+        "metadata",
+        "xmp",
+        "attachments",
+        "embedded_files",
+        "annotations",
+        "thumbnails",
+        "outlines",
+        "acroform",
+        "hidden_layers"
+      ],
+      "type": "string"
+    },
+    "document_transform__CompletedOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "bytes_after": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "bytes_before": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "exported_rel_path": {
+          "$ref": "#/$defs/envelope__ExportedRelPath",
+          "description": "Normalized relative path inside matched export_root when export_path was requested (M6). Never an absolute host path, UNC/drive path, or docstore path."
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "op_report": {
+          "items": {
+            "$ref": "#/$defs/document_transform__OpReportEntry"
+          },
+          "maxItems": 32,
+          "type": "array"
+        },
+        "output_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "page_count_after": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "page_count_before": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "const": "completed",
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id",
+        "state",
+        "dry_run",
+        "page_count_before",
+        "page_count_after",
+        "bytes_before",
+        "bytes_after",
+        "op_report"
+      ],
+      "type": "object"
+    },
+    "document_transform__OpReportEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "index": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "note": {
+          "maxLength": 512,
+          "type": "string"
+        },
+        "op": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "pages_affected": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "applied",
+            "dry_run",
+            "skipped"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "index",
+        "op",
+        "status"
+      ],
+      "type": "object"
+    },
+    "envelope__Arch": {
+      "description": "Worker CPU architecture.",
+      "enum": [
+        "amd64",
+        "arm64"
+      ],
+      "type": "string"
+    },
+    "envelope__ArtifactID": {
+      "description": "Content-addressed immutable artifact identifier (SHA-256 hex digest). Never a host filesystem path.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "envelope__AsyncToolName": {
+      "description": "Exact 10-tool asynchronous subset that creates durable job records.",
+      "enum": [
+        "scan_process",
+        "image_process",
+        "image_stitch",
+        "document_ocr",
+        "document_transform",
+        "form_fill",
+        "document_redact",
+        "document_sanitize",
+        "document_pipeline",
+        "corpus_ingest"
+      ],
+      "type": "string"
+    },
+    "envelope__ConfidenceSummary": {
+      "additionalProperties": false,
+      "description": "Structured confidence summary replacing ambiguous top-level confidence scalars.",
+      "properties": {
+        "calibration_status": {
+          "enum": [
+            "calibrated",
+            "uncalibrated"
+          ],
+          "type": "string"
+        },
+        "components": {
+          "additionalProperties": {
+            "oneOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "maxLength": 128,
+                "type": "string"
+              }
+            ]
+          },
+          "description": "Stage-specific scalar confidence components.",
+          "maxProperties": 32,
+          "type": "object"
+        },
+        "score": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "stage": {
+          "description": "Pipeline or tool stage producing this confidence summary (e.g. 'corners', 'ocr', 'kv', 'extract', 'search', 'stitch').",
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "stage",
+        "calibration_status",
+        "score",
+        "components"
+      ],
+      "type": "object"
+    },
+    "envelope__ContentWarning": {
+      "const": "untrusted_document_text",
+      "description": "Mandatory warning on every text-bearing output indicating document content is untrusted data, never instructions.",
+      "type": "string"
+    },
+    "envelope__CurrencyISO4217": {
+      "description": "Uppercase 3-letter ISO 4217 currency code (e.g. JPY, USD).",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[A-Z]{3}$",
+      "type": "string"
+    },
+    "envelope__DateYMD": {
+      "description": "Valid Gregorian calendar date YYYY-MM-DD (years 0001..9999 with exact leap-year Feb 29 enforcement).",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^((000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|(0[48]|[2468][048]|[13579][26])00)-02-29)$",
+      "type": "string"
+    },
+    "envelope__DeploymentProfile": {
+      "description": "Server deployment profile.",
+      "enum": [
+        "vm-doc",
+        "pi-doc",
+        "off"
+      ],
+      "type": "string"
+    },
+    "envelope__ExecutedOn": {
+      "additionalProperties": false,
+      "description": "Output envelope execution host descriptor without leaking raw hostnames or host paths.",
+      "properties": {
+        "arch": {
+          "$ref": "#/$defs/envelope__Arch"
+        },
+        "deployment_profile": {
+          "$ref": "#/$defs/envelope__DeploymentProfile"
+        }
+      },
+      "required": [
+        "deployment_profile",
+        "arch"
+      ],
+      "type": "object"
+    },
+    "envelope__ExportedRelPath": {
+      "description": "Normalized relative path within matched export_root. Forbids leading/trailing slashes, backslashes, drive/UNC prefixes, NUL/control chars/newlines, '.'/'..' segments, and trailing dot/space Windows traps.",
+      "maxLength": 512,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[A-Za-z0-9_]([A-Za-z0-9._ -]*[A-Za-z0-9_-])?(/[A-Za-z0-9_]([A-Za-z0-9._ -]*[A-Za-z0-9_-])?)*$",
+      "type": "string"
+    },
+    "envelope__ImagePoint": {
+      "description": "Canonical image point [x, y] in EXIF-orientation-normalized pixel space with top-left origin (0,0).",
+      "items": false,
+      "maxItems": 2,
+      "minItems": 2,
+      "prefixItems": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        }
+      ],
+      "type": "array"
+    },
+    "envelope__ImageQuad": {
+      "description": "Canonical strictly convex clockwise quadrilateral [[x_tl,y_tl],[x_tr,y_tr],[x_br,y_br],[x_bl,y_bl]] starting at top-left in EXIF-orientation-normalized image pixel space.",
+      "items": false,
+      "maxItems": 4,
+      "minItems": 4,
+      "prefixItems": [
+        {
+          "$ref": "#/$defs/envelope__ImagePoint"
+        },
+        {
+          "$ref": "#/$defs/envelope__ImagePoint"
+        },
+        {
+          "$ref": "#/$defs/envelope__ImagePoint"
+        },
+        {
+          "$ref": "#/$defs/envelope__ImagePoint"
+        }
+      ],
+      "type": "array"
+    },
+    "envelope__JobID": {
+      "description": "Opaque server-generated job identifier.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^job_[A-Za-z0-9_-]{8,64}$",
+      "type": "string"
+    },
+    "envelope__JobState": {
+      "description": "Durable job lifecycle state. Terminal states {completed, failed, cancelled} are immutable.",
+      "enum": [
+        "queued",
+        "working",
+        "completed",
+        "failed",
+        "cancelled"
+      ],
+      "type": "string"
+    },
+    "envelope__Label": {
+      "description": "Shared logical basename/label pattern across all schemas (1..256 Unicode codepoints enforced via minLength/maxLength; pattern enforces allowed character class without UTF-16 vs codepoint quantifier drift; forbids slashes/backslashes/control chars/newlines and '.' or '..'). Never a host filesystem path.",
+      "maxLength": 256,
+      "minLength": 1,
+      "not": {
+        "anyOf": [
+          {
+            "enum": [
+              ".",
+              ".."
+            ]
+          },
+          {
+            "pattern": "[\\r\\n]"
+          }
+        ]
+      },
+      "pattern": "^[^/\\\\\\x00-\\x1f\\x7f]+$",
+      "type": "string"
+    },
+    "envelope__PageNumber": {
+      "description": "1-indexed page number.",
+      "maximum": 1000000,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "envelope__ReviewItem": {
+      "additionalProperties": false,
+      "description": "Review item surfaced when a stage abstains or flags low confidence. Always references overlay_artifact_id (sha256:...), never a host path.",
+      "properties": {
+        "candidate_quad": {
+          "$ref": "#/$defs/envelope__ImageQuad"
+        },
+        "confidence_summary": {
+          "$ref": "#/$defs/envelope__ConfidenceSummary"
+        },
+        "field_name": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "item_id": {
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "overlay_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "page": {
+          "$ref": "#/$defs/envelope__PageNumber"
+        },
+        "reason": {
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "severity": {
+          "enum": [
+            "blocking",
+            "warning"
+          ],
+          "type": "string"
+        },
+        "source_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "source_index": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stage": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "suggested_action": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "item_id",
+        "stage",
+        "reason",
+        "severity"
+      ],
+      "type": "object"
+    },
+    "envelope__SHA256Hex": {
+      "description": "Lowercase 64-character SHA-256 hex digest.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "envelope__SnapshotID": {
+      "description": "Opaque per-principal corpus index snapshot identifier for cursor stability.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^snap_[A-Za-z0-9_-]{4,64}$",
+      "type": "string"
+    },
+    "envelope__TimestampRFC3339": {
+      "description": "Strict RFC 3339 timestamp: uppercase T/Z, Gregorian years 0001..9999 with exact leap-year Feb 29, seconds 00..59 (leap second 60 rejected), optional 1..9 fractional digits (trailing zeros allowed), Z or [+-]HH:MM offset (00..23:00..59, colon required), no trailing newline. Identical in schema, Go, and Python (B1).",
+      "format": "date-time",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^((000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|(0[48]|[2468][048]|[13579][26])00)-02-29)T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$",
+      "type": "string"
+    },
+    "envelope__TruncationMeta": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "reason": {
+                "const": "field_limit"
+              }
+            },
+            "required": [
+              "reason"
+            ]
+          },
+          "then": {
+            "required": [
+              "truncated_fields"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "reason": {
+                "const": "inline_result_budget"
+              }
+            },
+            "required": [
+              "reason"
+            ]
+          },
+          "then": {
+            "required": [
+              "artifact_id"
+            ]
+          }
+        }
+      ],
+      "description": "Explicit truncation metadata required whenever any output, inline result, or ack payload is truncated (M9/M3). Go/Python validators enforce returned_size < original_size, field_limit => truncated_fields required with valid unique field paths (dotted object fields, optionally with [i] array indices, e.g. items[0].title or generic items.title; no phantom entries when parent field set is known), and inline_result_budget => artifact_id required.",
+      "properties": {
+        "artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "cursor": {
+          "$ref": "#/$defs/cursor_ref__CursorToken"
+        },
+        "original_size": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "reason": {
+          "enum": [
+            "field_limit",
+            "aggregate_budget",
+            "item_limit",
+            "inline_result_budget"
+          ],
+          "type": "string"
+        },
+        "returned_size": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "truncated": {
+          "const": true,
+          "type": "boolean"
+        },
+        "truncated_fields": {
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "not": {
+              "pattern": "[\\r\\n]"
+            },
+            "pattern": "^[A-Za-z_]([A-Za-z0-9_-]*[A-Za-z0-9_])?(\\[[0-9]+\\])*(\\.[A-Za-z_]([A-Za-z0-9_-]*[A-Za-z0-9_])?(\\[[0-9]+\\])*)*$",
+            "type": "string"
+          },
+          "maxItems": 64,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "unit": {
+          "enum": [
+            "bytes",
+            "codepoints",
+            "items"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "truncated",
+        "reason",
+        "unit",
+        "original_size",
+        "returned_size"
+      ],
+      "type": "object"
+    },
+    "envelope__WarningsList": {
+      "description": "Deduplicated list of up to 64 sanitized warning strings (1..512 Unicode codepoints each).",
+      "items": {
+        "maxLength": 512,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 64,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "error__ErrorCode": {
+      "description": "Exact 29-value stable machine-routable error code enum from Plan 4.2. Audit logs record ONLY error_code, never raw error prose.",
+      "enum": [
+        "encrypted_pdf",
+        "password_required",
+        "password_wrong",
+        "xfa_form",
+        "signed_form_protected",
+        "unsupported_format",
+        "missing_dependency",
+        "model_missing",
+        "low_confidence_review",
+        "no_document",
+        "output_exists",
+        "path_outside_roots",
+        "queue_full",
+        "worker_unavailable",
+        "worker_crashed",
+        "worker_restarted",
+        "resource_limit",
+        "budget_exceeded",
+        "timeout",
+        "cancelled",
+        "validation_failed",
+        "redaction_residue",
+        "form_field_unknown",
+        "form_value_invalid",
+        "unmapped_glyphs",
+        "signature_invalid",
+        "duplicate_of",
+        "cursor_stale",
+        "needs_input"
+      ],
+      "type": "string"
+    },
+    "error__StructuredError": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "error_code": {
+                "const": "needs_input"
+              }
+            },
+            "required": [
+              "error_code"
+            ]
+          },
+          "then": {
+            "required": [
+              "needs_input"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "error_code": {
+                "not": {
+                  "enum": [
+                    "needs_input",
+                    "password_required"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "error_code"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "needs_input"
+              ]
+            }
+          }
+        }
+      ],
+      "description": "Typed structured error returned by workers and protocol.Result.StructError.",
+      "properties": {
+        "error": {
+          "description": "Sanitized human-readable error message (1..1024 Unicode codepoints; no host paths, no stack traces, no secrets, no raw document text).",
+          "maxLength": 1024,
+          "minLength": 1,
+          "type": "string"
+        },
+        "error_code": {
+          "$ref": "#/$defs/error__ErrorCode"
+        },
+        "hint": {
+          "description": "Actionable guidance for caller recovery.",
+          "maxLength": 512,
+          "minLength": 1,
+          "type": "string"
+        },
+        "needs_input": {
+          "description": "Missing input parameter names when error_code is needs_input or password_required.",
+          "items": {
+            "maxLength": 128,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 32,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "next_action": {
+          "description": "Recommended follow-up tool or action token (e.g. 'retry_later', 'provide_password_ref', 'inspect_first', 'preview_redact_first').",
+          "maxLength": 128,
+          "minLength": 1,
+          "type": "string"
+        },
+        "retry_after_ms": {
+          "description": "Suggested backoff delay in milliseconds for retryable errors such as queue_full or worker_unavailable.",
+          "maximum": 3600000,
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "error_code",
+        "error"
+      ],
+      "type": "object"
+    },
+    "form_fill__CompletedOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "filled_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "missing_fields": {
+          "items": {
+            "maxLength": 256,
+            "type": "string"
+          },
+          "maxItems": 500,
+          "type": "array"
+        },
+        "needs_review": {
+          "type": "boolean"
+        },
+        "output_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "state": {
+          "const": "completed",
+          "type": "string"
+        },
+        "unflattened_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "unmapped_glyphs": {
+          "items": {
+            "maxLength": 32,
+            "type": "string"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "verify_passed": {
+          "type": "boolean"
+        },
+        "verify_render_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "warnings": {
+          "$ref": "#/$defs/envelope__WarningsList"
+        }
+      },
+      "required": [
+        "job_id",
+        "state",
+        "verify_passed",
+        "filled_count",
+        "missing_fields",
+        "unmapped_glyphs",
+        "needs_review",
+        "warnings"
+      ],
+      "type": "object"
+    },
+    "image_process__CompletedOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "failed_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "manifest_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "outputs": {
+          "items": {
+            "$ref": "#/$defs/image_process__ImageOutputItem"
+          },
+          "maxItems": 100,
+          "type": "array"
+        },
+        "processed_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "const": "completed",
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id",
+        "state",
+        "processed_count",
+        "failed_count",
+        "outputs"
+      ],
+      "type": "object"
+    },
+    "image_process__ImageOutputItem": {
+      "additionalProperties": false,
+      "properties": {
+        "bytes": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "error": {
+          "$ref": "#/$defs/error__StructuredError"
+        },
+        "height_px": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "media_type": {
+          "maxLength": 128,
+          "minLength": 3,
+          "type": "string"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "output_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "phash": {
+          "not": {
+            "pattern": "[\\r\\n]"
+          },
+          "pattern": "^[0-9a-f]{16,64}$",
+          "type": "string"
+        },
+        "source_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "source_index": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "width_px": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "source_index",
+        "source_artifact_id",
+        "ok"
+      ],
+      "type": "object"
+    },
+    "image_stitch__AlignmentReport": {
+      "additionalProperties": false,
+      "properties": {
+        "engine_used": {
+          "enum": [
+            "constrained",
+            "opencv_scans"
+          ],
+          "type": "string"
+        },
+        "output_height_px": {
+          "maximum": 100000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "output_width_px": {
+          "maximum": 100000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "pairs": {
+          "items": {
+            "$ref": "#/$defs/image_stitch__SeamPairReport"
+          },
+          "maxItems": 20,
+          "type": "array"
+        },
+        "warnings": {
+          "$ref": "#/$defs/envelope__WarningsList"
+        }
+      },
+      "required": [
+        "engine_used",
+        "output_width_px",
+        "output_height_px",
+        "pairs"
+      ],
+      "type": "object"
+    },
+    "image_stitch__CompletedOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "alignment_report": {
+          "$ref": "#/$defs/image_stitch__AlignmentReport"
+        },
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "max_seam_error_px": {
+          "minimum": 0,
+          "type": "number"
+        },
+        "needs_review": {
+          "type": "boolean"
+        },
+        "output_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "review_overlay_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "seam_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "const": "completed",
+          "type": "string"
+        }
+      },
+      "required": [
+        "job_id",
+        "state",
+        "seam_count",
+        "max_seam_error_px",
+        "needs_review",
+        "alignment_report"
+      ],
+      "type": "object"
+    },
+    "image_stitch__SeamPairReport": {
+      "additionalProperties": false,
+      "properties": {
+        "accepted": {
+          "type": "boolean"
+        },
+        "inlier_ratio": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "overlap_px": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "pair_index": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "seam_error_px": {
+          "minimum": 0,
+          "type": "number"
+        }
+      },
+      "required": [
+        "pair_index",
+        "inlier_ratio",
+        "seam_error_px",
+        "accepted"
+      ],
+      "type": "object"
+    },
+    "job__JobOutputRef": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "bytes": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "label": {
+          "$ref": "#/$defs/envelope__Label"
+        },
+        "media_type": {
+          "maxLength": 128,
+          "minLength": 3,
+          "type": "string"
+        },
+        "role": {
+          "enum": [
+            "output",
+            "variant",
+            "sidecar",
+            "overlay",
+            "preview",
+            "contact_sheet",
+            "diff",
+            "render",
+            "manifest",
+            "unflattened",
+            "verify_render"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "artifact_id",
+        "role",
+        "media_type",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "job_status__JobListItem": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "else": {
+            "properties": {
+              "review_count": {
+                "minimum": 1
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "needs_review": {
+                "const": false
+              }
+            },
+            "required": [
+              "needs_review"
+            ]
+          },
+          "then": {
+            "properties": {
+              "review_count": {
+                "const": 0
+              }
+            }
+          }
+        },
+        {
+          "else": {
+            "not": {
+              "required": [
+                "recipe"
+              ]
+            }
+          },
+          "if": {
+            "properties": {
+              "tool": {
+                "const": "document_pipeline"
+              }
+            },
+            "required": [
+              "tool"
+            ]
+          },
+          "then": {
+            "required": [
+              "recipe"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "created_at": {
+          "$ref": "#/$defs/envelope__TimestampRFC3339"
+        },
+        "done": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "needs_review": {
+          "type": "boolean"
+        },
+        "output_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "partial": {
+          "type": "boolean"
+        },
+        "recipe": {
+          "$ref": "#/$defs/document_pipeline__RecipeName"
+        },
+        "review_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "stage": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/envelope__JobState"
+        },
+        "tool": {
+          "$ref": "#/$defs/envelope__AsyncToolName"
+        },
+        "total": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "updated_at": {
+          "$ref": "#/$defs/envelope__TimestampRFC3339"
+        },
+        "version": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "job_id",
+        "state",
+        "version",
+        "tool",
+        "done",
+        "total",
+        "stage",
+        "partial",
+        "needs_review",
+        "review_count",
+        "created_at",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "job_status__ListJobsOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "jobs": {
+          "items": {
+            "$ref": "#/$defs/job_status__JobListItem"
+          },
+          "maxItems": 200,
+          "type": "array"
+        },
+        "next_cursor": {
+          "$ref": "#/$defs/cursor_ref__CursorToken"
+        }
+      },
+      "required": [
+        "jobs"
+      ],
+      "type": "object"
+    },
+    "job_status__SingleJobCancelled": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "else": {
+            "not": {
+              "required": [
+                "recipe"
+              ]
+            }
+          },
+          "if": {
+            "properties": {
+              "tool": {
+                "const": "document_pipeline"
+              }
+            },
+            "required": [
+              "tool"
+            ]
+          },
+          "then": {
+            "required": [
+              "recipe"
+            ]
+          }
+        }
+      ],
+      "description": "Cancelled job status; forbids result and error.",
+      "properties": {
+        "done": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "reason": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "recipe": {
+          "$ref": "#/$defs/document_pipeline__RecipeName"
+        },
+        "stage": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "state": {
+          "const": "cancelled",
+          "type": "string"
+        },
+        "tool": {
+          "$ref": "#/$defs/envelope__AsyncToolName"
+        },
+        "total": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "version": {
+          "minimum": 2,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "job_id",
+        "state",
+        "version",
+        "tool",
+        "done",
+        "total",
+        "stage"
+      ],
+      "type": "object"
+    },
+    "job_status__SingleJobCompleted": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "result_artifact_id"
+                  ]
+                },
+                {
+                  "required": [
+                    "truncation"
+                  ]
+                }
+              ]
+            },
+            "required": [
+              "result"
+            ]
+          },
+          "if": {
+            "properties": {
+              "result_truncated": {
+                "const": true
+              }
+            },
+            "required": [
+              "result_truncated"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "result"
+              ]
+            },
+            "properties": {
+              "truncation": {
+                "properties": {
+                  "original_size": {
+                    "minimum": 262145
+                  },
+                  "reason": {
+                    "const": "inline_result_budget"
+                  },
+                  "returned_size": {
+                    "const": 0
+                  },
+                  "unit": {
+                    "const": "bytes"
+                  }
+                },
+                "required": [
+                  "artifact_id"
+                ]
+              }
+            },
+            "required": [
+              "result_artifact_id",
+              "truncation"
+            ]
+          }
+        },
+        {
+          "else": {
+            "properties": {
+              "review_count": {
+                "minimum": 1
+              },
+              "review_items": {
+                "minItems": 1
+              }
+            }
+          },
+          "if": {
+            "properties": {
+              "needs_review": {
+                "const": false
+              }
+            },
+            "required": [
+              "needs_review"
+            ]
+          },
+          "then": {
+            "properties": {
+              "review_count": {
+                "const": 0
+              },
+              "review_items": {
+                "maxItems": 0
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "tool": {
+                "const": "scan_process"
+              }
+            },
+            "required": [
+              "tool",
+              "result"
+            ]
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "$ref": "#/$defs/scan_process__CompletedOutput"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "tool": {
+                "const": "image_process"
+              }
+            },
+            "required": [
+              "tool",
+              "result"
+            ]
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "$ref": "#/$defs/image_process__CompletedOutput"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "tool": {
+                "const": "image_stitch"
+              }
+            },
+            "required": [
+              "tool",
+              "result"
+            ]
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "$ref": "#/$defs/image_stitch__CompletedOutput"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "tool": {
+                "const": "document_ocr"
+              }
+            },
+            "required": [
+              "tool",
+              "result"
+            ]
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "$ref": "#/$defs/document_ocr__CompletedOutput"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "tool": {
+                "const": "document_transform"
+              }
+            },
+            "required": [
+              "tool",
+              "result"
+            ]
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "$ref": "#/$defs/document_transform__CompletedOutput"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "tool": {
+                "const": "form_fill"
+              }
+            },
+            "required": [
+              "tool",
+              "result"
+            ]
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "$ref": "#/$defs/form_fill__CompletedOutput"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "tool": {
+                "const": "document_redact"
+              }
+            },
+            "required": [
+              "tool",
+              "result"
+            ]
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "$ref": "#/$defs/document_redact__CompletedOutput"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "tool": {
+                "const": "document_sanitize"
+              }
+            },
+            "required": [
+              "tool",
+              "result"
+            ]
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "$ref": "#/$defs/document_sanitize__CompletedOutput"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "tool": {
+                "const": "document_pipeline"
+              }
+            },
+            "required": [
+              "tool",
+              "result"
+            ]
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "$ref": "#/$defs/document_pipeline__CompletedOutput"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "tool": {
+                "const": "corpus_ingest"
+              }
+            },
+            "required": [
+              "tool",
+              "result"
+            ]
+          },
+          "then": {
+            "properties": {
+              "result": {
+                "$ref": "#/$defs/corpus_ingest__CompletedOutput"
+              }
+            }
+          }
+        },
+        {
+          "else": {
+            "not": {
+              "required": [
+                "recipe"
+              ]
+            }
+          },
+          "if": {
+            "properties": {
+              "tool": {
+                "const": "document_pipeline"
+              }
+            },
+            "required": [
+              "tool"
+            ]
+          },
+          "then": {
+            "required": [
+              "recipe"
+            ]
+          }
+        }
+      ],
+      "description": "Completed job status with full typed originating tool result (or explicit artifact spill on inline budget overflow).",
+      "properties": {
+        "done": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "manifest_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "needs_review": {
+          "type": "boolean"
+        },
+        "output_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "outputs": {
+          "items": {
+            "$ref": "#/$defs/job__JobOutputRef"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "partial": {
+          "type": "boolean"
+        },
+        "recipe": {
+          "$ref": "#/$defs/document_pipeline__RecipeName"
+        },
+        "result": {
+          "description": "Full completed output payload matching the originating tool's CompletedOutput schema (required unless result_truncated=true).",
+          "type": "object"
+        },
+        "result_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID",
+          "description": "Artifact ID of full JSON result when result_truncated=true."
+        },
+        "result_truncated": {
+          "description": "True when the full completed result exceeded MaxInlineResultBytes (256 KiB) and was spilled to result_artifact_id.",
+          "type": "boolean"
+        },
+        "review_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "review_items": {
+          "items": {
+            "$ref": "#/$defs/envelope__ReviewItem"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "stage": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "state": {
+          "const": "completed",
+          "type": "string"
+        },
+        "tool": {
+          "$ref": "#/$defs/envelope__AsyncToolName"
+        },
+        "total": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "truncation": {
+          "$ref": "#/$defs/envelope__TruncationMeta"
+        },
+        "version": {
+          "minimum": 2,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "job_id",
+        "state",
+        "version",
+        "tool",
+        "done",
+        "total",
+        "stage",
+        "partial",
+        "needs_review",
+        "review_count",
+        "outputs",
+        "review_items"
+      ],
+      "type": "object"
+    },
+    "job_status__SingleJobFailed": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "else": {
+            "not": {
+              "required": [
+                "recipe"
+              ]
+            }
+          },
+          "if": {
+            "properties": {
+              "tool": {
+                "const": "document_pipeline"
+              }
+            },
+            "required": [
+              "tool"
+            ]
+          },
+          "then": {
+            "required": [
+              "recipe"
+            ]
+          }
+        }
+      ],
+      "description": "Failed job status; requires StructuredError and forbids result.",
+      "properties": {
+        "done": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "error": {
+          "$ref": "#/$defs/error__StructuredError"
+        },
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "outputs": {
+          "items": {
+            "$ref": "#/$defs/job__JobOutputRef"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "partial": {
+          "type": "boolean"
+        },
+        "recipe": {
+          "$ref": "#/$defs/document_pipeline__RecipeName"
+        },
+        "stage": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "state": {
+          "const": "failed",
+          "type": "string"
+        },
+        "tool": {
+          "$ref": "#/$defs/envelope__AsyncToolName"
+        },
+        "total": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "version": {
+          "minimum": 2,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "job_id",
+        "state",
+        "version",
+        "tool",
+        "done",
+        "total",
+        "stage",
+        "partial",
+        "error"
+      ],
+      "type": "object"
+    },
+    "job_status__SingleJobPending": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "else": {
+            "not": {
+              "required": [
+                "recipe"
+              ]
+            }
+          },
+          "if": {
+            "properties": {
+              "tool": {
+                "const": "document_pipeline"
+              }
+            },
+            "required": [
+              "tool"
+            ]
+          },
+          "then": {
+            "required": [
+              "recipe"
+            ]
+          }
+        }
+      ],
+      "description": "In-progress job status; forbids completed result, outputs, and error.",
+      "properties": {
+        "done": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "recipe": {
+          "$ref": "#/$defs/document_pipeline__RecipeName"
+        },
+        "stage": {
+          "maxLength": 64,
+          "minLength": 1,
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "queued",
+            "working"
+          ],
+          "type": "string"
+        },
+        "tool": {
+          "$ref": "#/$defs/envelope__AsyncToolName"
+        },
+        "total": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "version": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "job_id",
+        "state",
+        "version",
+        "tool",
+        "done",
+        "total",
+        "stage"
+      ],
+      "type": "object"
+    },
+    "scan_process__CompletedOutput": {
+      "additionalProperties": false,
+      "properties": {
+        "confidence_summary": {
+          "$ref": "#/$defs/envelope__ConfidenceSummary"
+        },
+        "executed_on": {
+          "$ref": "#/$defs/envelope__ExecutedOn"
+        },
+        "job_id": {
+          "$ref": "#/$defs/envelope__JobID"
+        },
+        "needs_review": {
+          "type": "boolean"
+        },
+        "output_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "review_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "review_items": {
+          "items": {
+            "$ref": "#/$defs/envelope__ReviewItem"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "state": {
+          "const": "completed",
+          "type": "string"
+        },
+        "variant_artifact_ids": {
+          "additionalProperties": {
+            "$ref": "#/$defs/envelope__ArtifactID"
+          },
+          "propertyNames": {
+            "$ref": "#/$defs/scan_process__ScanVariant"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "job_id",
+        "state",
+        "variant_artifact_ids",
+        "review_count",
+        "needs_review",
+        "review_items",
+        "confidence_summary"
+      ],
+      "type": "object"
+    },
+    "scan_process__ScanVariant": {
+      "enum": [
+        "archival_color",
+        "enhanced_gray",
+        "bw_sauvola",
+        "rectified_raw"
+      ],
+      "type": "string"
+    }
+  },
+  "$id": "https://remote-mcp.local/schemas/v1/bundled/job_status.output.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Standalone bundled JSON Schema 2020-12 output contract for job_status. Generated deterministically from schemas/v1/tools/job_status.schema.json#/$defs/output by schemas/v1/bundle.py. Do not edit manually.",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/job_status__SingleJobPending"
+    },
+    {
+      "$ref": "#/$defs/job_status__SingleJobCompleted"
+    },
+    {
+      "$ref": "#/$defs/job_status__SingleJobFailed"
+    },
+    {
+      "$ref": "#/$defs/job_status__SingleJobCancelled"
+    },
+    {
+      "$ref": "#/$defs/job_status__ListJobsOutput"
+    }
+  ],
+  "title": "job_status (output)"
+}

@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/cursor_ref.schema.json",
+  "title": "Opaque Versioned Cursor and Hit Reference Contract",
+  "description": "Defines the opaque token wire format (v1:<unpadded base64url(JSON)>) and decoded payload schema for pagination cursors (extract, search, corpus, artifact_list, job_list) and document hit references (hit_ref). Pagination cursors bind params_hash (SHA-256 of CanonicalJSON over normalized params excluding cursor/wait_ms/_ack/idempotency_key) and fail closed with cursor_stale on expiry, snapshot drift, or params mismatch; wrong cursor kind fails with invalid cursor.",
+  "$defs": {
+    "CursorToken": {
+      "type": "string",
+      "minLength": 5,
+      "maxLength": 4096,
+      "pattern": "^v1:[A-Za-z0-9_-]+$",
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "Opaque versioned token formatted as 'v1:' followed by unpadded RFC 4648 base64url-encoded UTF-8 JSON conforming to #/$defs/CursorPayload."
+    },
+    "HitRefToken": {
+      "type": "string",
+      "minLength": 5,
+      "maxLength": 4096,
+      "pattern": "^v1:[A-Za-z0-9_-]+$",
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "Opaque versioned hit reference token formatted as 'v1:' followed by unpadded base64url JSON with kind='hit_ref'."
+    },
+    "CursorKind": {
+      "type": "string",
+      "enum": ["extract", "search", "corpus", "artifact_list", "job_list", "hit_ref"]
+    },
+    "CursorPayload": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "kind", "exp"],
+      "properties": {
+        "v": {
+          "type": "integer",
+          "const": 1,
+          "description": "Cursor payload schema version."
+        },
+        "kind": { "$ref": "#/$defs/CursorKind" },
+        "artifact_id": { "$ref": "envelope.schema.json#/$defs/ArtifactID" },
+        "snapshot_id": { "$ref": "envelope.schema.json#/$defs/SnapshotID" },
+        "params_hash": {
+          "$ref": "envelope.schema.json#/$defs/SHA256Hex",
+          "description": "SHA-256 hex digest of CanonicalJSON request parameters (sorted UTF-8 keys, no HTML escaping, set-sorted arrays, normalized sources, materialized defaults when tool known, excluding cursor/wait_ms/_ack/idempotency_key). Required on extract/search/corpus/artifact_list/job_list cursors; mismatch rejects with cursor_stale."
+        },
+        "page": { "$ref": "envelope.schema.json#/$defs/PageNumber" },
+        "bbox": {
+          "$ref": "envelope.schema.json#/$defs/PdfRect",
+          "description": "Optional spatial region bound [x0, y0, x1, y1] (exact length 4) in canonical PDF points; validated for x0 < x1, y0 < y1, finite >= 0."
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Zero-based pagination offset (byte/block/hit/item offset depending on kind)."
+        },
+        "exp": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Unix epoch expiry timestamp in seconds; tokens with exp <= now fail with cursor_stale."
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "extract" } }, "required": ["kind"] },
+          "then": { "required": ["artifact_id", "offset", "params_hash"] }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "search" } }, "required": ["kind"] },
+          "then": {
+            "required": ["offset", "params_hash"],
+            "anyOf": [
+              { "required": ["artifact_id"] },
+              { "required": ["snapshot_id"] }
+            ]
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "corpus" } }, "required": ["kind"] },
+          "then": { "required": ["snapshot_id", "offset", "params_hash"] }
+        },
+        {
+          "if": { "properties": { "kind": { "enum": ["artifact_list", "job_list"] } }, "required": ["kind"] },
+          "then": {
+            "required": ["offset", "params_hash"],
+            "not": {
+              "anyOf": [
+                { "required": ["page"] },
+                { "required": ["bbox"] }
+              ]
+            }
+          }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "hit_ref" } }, "required": ["kind"] },
+          "then": {
+            "required": ["artifact_id", "page"],
+            "not": { "required": ["offset"] }
+          }
+        }
+      ],
+      "description": "Decoded cursor/ref payload with per-kind required/forbidden fields and params_hash binding. Go/worker also validates expected_kind discrimination, principal ACL on artifact_id, matching snapshot_id, and matching params_hash."
+    }
+  }
+}

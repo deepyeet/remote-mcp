@@ -1,0 +1,1874 @@
+{
+ "seed": 20261227,
+ "docs": [
+  {
+   "id": "ruled_0",
+   "class": "ruled_table",
+   "file": "ruled_0.pdf",
+   "title": "Quarterly Inventory Report 1",
+   "blocks": [
+    "Quarterly Inventory Report 1",
+    "This report summarises stock levels for warehouse 1.",
+    "All amounts are in dollars and exclude tax."
+   ],
+   "tables": [
+    [
+     [
+      "Item",
+      "Qty",
+      "Unit Price",
+      "Amount"
+     ],
+     [
+      "Filter",
+      "16",
+      "173.01",
+      "2,768.16"
+     ],
+     [
+      "Gadget",
+      "28",
+      "57.65",
+      "1,614.20"
+     ],
+     [
+      "Housing",
+      "8",
+      "146.45",
+      "1,171.60"
+     ],
+     [
+      "Panel",
+      "21",
+      "89.79",
+      "1,885.59"
+     ],
+     [
+      "Switch",
+      "16",
+      "136.53",
+      "2,184.48"
+     ]
+    ]
+   ],
+   "tokens": [
+    "Quarterly",
+    "Inventory",
+    "Report",
+    "1",
+    "This",
+    "report",
+    "summarises",
+    "stock",
+    "levels",
+    "for",
+    "warehouse",
+    "1.",
+    "All",
+    "amounts",
+    "are",
+    "in",
+    "dollars",
+    "and",
+    "exclude",
+    "tax.",
+    "Item",
+    "Qty",
+    "Unit",
+    "Price",
+    "Amount",
+    "Filter",
+    "16",
+    "173.01",
+    "2,768.16",
+    "Gadget",
+    "28",
+    "57.65",
+    "1,614.20",
+    "Housing",
+    "8",
+    "146.45",
+    "1,171.60",
+    "Panel",
+    "21",
+    "89.79",
+    "1,885.59",
+    "Switch",
+    "16",
+    "136.53",
+    "2,184.48"
+   ]
+  },
+  {
+   "id": "borderless_0",
+   "class": "borderless_table",
+   "file": "borderless_0.pdf",
+   "title": "Regional Sales Summary 1",
+   "blocks": [
+    "Regional Sales Summary 1",
+    "Sales by region for the current quarter are shown below.",
+    "Revenue figures are preliminary and unaudited."
+   ],
+   "tables": [
+    [
+     [
+      "Region",
+      "Orders",
+      "Revenue"
+     ],
+     [
+      "North",
+      "155",
+      "24,189.67"
+     ],
+     [
+      "South",
+      "242",
+      "37,746.49"
+     ],
+     [
+      "East",
+      "828",
+      "41,244.77"
+     ],
+     [
+      "West",
+      "212",
+      "6,828.32"
+     ],
+     [
+      "Central",
+      "561",
+      "9,618.48"
+     ],
+     [
+      "Coastal",
+      "880",
+      "32,193.73"
+     ]
+    ]
+   ],
+   "tokens": [
+    "Regional",
+    "Sales",
+    "Summary",
+    "1",
+    "Sales",
+    "by",
+    "region",
+    "for",
+    "the",
+    "current",
+    "quarter",
+    "are",
+    "shown",
+    "below.",
+    "Revenue",
+    "figures",
+    "are",
+    "preliminary",
+    "and",
+    "unaudited.",
+    "Region",
+    "Orders",
+    "Revenue",
+    "North",
+    "155",
+    "24,189.67",
+    "South",
+    "242",
+    "37,746.49",
+    "East",
+    "828",
+    "41,244.77",
+    "West",
+    "212",
+    "6,828.32",
+    "Central",
+    "561",
+    "9,618.48",
+    "Coastal",
+    "880",
+    "32,193.73"
+   ]
+  },
+  {
+   "id": "span_0",
+   "class": "span_table",
+   "file": "span_0.pdf",
+   "title": "Production Schedule 1",
+   "blocks": [
+    "Production Schedule 1",
+    "Planned output by line and shift for next week.",
+    "Totals include planned maintenance downtime."
+   ],
+   "tables": [
+    [
+     [
+      "Line",
+      "Shift Output",
+      "",
+      "Total"
+     ],
+     [
+      "",
+      "Day",
+      "Night",
+      ""
+     ],
+     [
+      "Alpha",
+      "120",
+      "80",
+      "200"
+     ],
+     [
+      "",
+      "110",
+      "90",
+      "200"
+     ],
+     [
+      "Beta",
+      "95",
+      "65",
+      "160"
+     ],
+     [
+      "",
+      "100",
+      "70",
+      "170"
+     ]
+    ]
+   ],
+   "tokens": [
+    "Production",
+    "Schedule",
+    "1",
+    "Planned",
+    "output",
+    "by",
+    "line",
+    "and",
+    "shift",
+    "for",
+    "next",
+    "week.",
+    "Totals",
+    "include",
+    "planned",
+    "maintenance",
+    "downtime.",
+    "Line",
+    "Shift",
+    "Output",
+    "Total",
+    "Day",
+    "Night",
+    "Alpha",
+    "120",
+    "80",
+    "200",
+    "110",
+    "90",
+    "200",
+    "Beta",
+    "95",
+    "65",
+    "160",
+    "100",
+    "70",
+    "170"
+   ]
+  },
+  {
+   "id": "columns_0",
+   "class": "two_column",
+   "file": "columns_0.pdf",
+   "title": "Maintenance Bulletin 1",
+   "blocks": [
+    "Maintenance Bulletin 1",
+    "Section one describes inspection step 1 in detail.",
+    "Technicians must record torque values after each check.",
+    "Replacement seals are stored in cabinet four.",
+    "Section two covers lubrication intervals for bearings.",
+    "Use only the approved synthetic grease for this unit.",
+    "Report abnormal vibration to the shift supervisor."
+   ],
+   "tables": [
+    [
+     [
+      "Check",
+      "Interval"
+     ],
+     [
+      "Torque",
+      "Weekly"
+     ],
+     [
+      "Grease",
+      "Monthly"
+     ]
+    ]
+   ],
+   "tokens": [
+    "Maintenance",
+    "Bulletin",
+    "1",
+    "Section",
+    "one",
+    "describes",
+    "inspection",
+    "step",
+    "1",
+    "in",
+    "detail.",
+    "Technicians",
+    "must",
+    "record",
+    "torque",
+    "values",
+    "after",
+    "each",
+    "check.",
+    "Replacement",
+    "seals",
+    "are",
+    "stored",
+    "in",
+    "cabinet",
+    "four.",
+    "Section",
+    "two",
+    "covers",
+    "lubrication",
+    "intervals",
+    "for",
+    "bearings.",
+    "Use",
+    "only",
+    "the",
+    "approved",
+    "synthetic",
+    "grease",
+    "for",
+    "this",
+    "unit.",
+    "Report",
+    "abnormal",
+    "vibration",
+    "to",
+    "the",
+    "shift",
+    "supervisor.",
+    "Check",
+    "Interval",
+    "Torque",
+    "Weekly",
+    "Grease",
+    "Monthly"
+   ]
+  },
+  {
+   "id": "invoice_0",
+   "class": "invoice",
+   "file": "invoice_0.pdf",
+   "title": "Invoice INV-2026-100",
+   "blocks": [
+    "Invoice INV-2026-100",
+    "Customer: Example Trading Company 1",
+    "Date: 2026-12-10",
+    "Terms: Net 30 days",
+    "Subtotal: 7,439.55",
+    "Tax: 743.95",
+    "Total Due: 8,183.50"
+   ],
+   "tables": [
+    [
+     [
+      "Description",
+      "Qty",
+      "Unit Price",
+      "Amount"
+     ],
+     [
+      "Filter",
+      "16",
+      "173.01",
+      "2,768.16"
+     ],
+     [
+      "Gadget",
+      "28",
+      "57.65",
+      "1,614.20"
+     ],
+     [
+      "Housing",
+      "8",
+      "146.45",
+      "1,171.60"
+     ],
+     [
+      "Panel",
+      "21",
+      "89.79",
+      "1,885.59"
+     ]
+    ]
+   ],
+   "tokens": [
+    "Invoice",
+    "INV-2026-100",
+    "Customer:",
+    "Example",
+    "Trading",
+    "Company",
+    "1",
+    "Date:",
+    "2026-12-10",
+    "Terms:",
+    "Net",
+    "30",
+    "days",
+    "Subtotal:",
+    "7,439.55",
+    "Tax:",
+    "743.95",
+    "Total",
+    "Due:",
+    "8,183.50",
+    "Description",
+    "Qty",
+    "Unit",
+    "Price",
+    "Amount",
+    "Filter",
+    "16",
+    "173.01",
+    "2,768.16",
+    "Gadget",
+    "28",
+    "57.65",
+    "1,614.20",
+    "Housing",
+    "8",
+    "146.45",
+    "1,171.60",
+    "Panel",
+    "21",
+    "89.79",
+    "1,885.59"
+   ]
+  },
+  {
+   "id": "scanned_0",
+   "class": "scanned_table",
+   "file": "scanned_0.pdf",
+   "title": "Delivery Note 1",
+   "blocks": [
+    "Delivery Note 1",
+    "Goods received at the loading dock are listed below.",
+    "Please sign and return one copy to the office."
+   ],
+   "tables": [
+    [
+     [
+      "Item",
+      "Qty",
+      "Weight"
+     ],
+     [
+      "Filter",
+      "16",
+      "4 kg"
+     ],
+     [
+      "Gadget",
+      "28",
+      "32 kg"
+     ],
+     [
+      "Housing",
+      "8",
+      "36 kg"
+     ],
+     [
+      "Panel",
+      "21",
+      "73 kg"
+     ],
+     [
+      "Switch",
+      "16",
+      "55 kg"
+     ]
+    ]
+   ],
+   "tokens": [
+    "Delivery",
+    "Note",
+    "1",
+    "Goods",
+    "received",
+    "at",
+    "the",
+    "loading",
+    "dock",
+    "are",
+    "listed",
+    "below.",
+    "Please",
+    "sign",
+    "and",
+    "return",
+    "one",
+    "copy",
+    "to",
+    "the",
+    "office.",
+    "Item",
+    "Qty",
+    "Weight",
+    "Filter",
+    "16",
+    "4",
+    "kg",
+    "Gadget",
+    "28",
+    "32",
+    "kg",
+    "Housing",
+    "8",
+    "36",
+    "kg",
+    "Panel",
+    "21",
+    "73",
+    "kg",
+    "Switch",
+    "16",
+    "55",
+    "kg"
+   ]
+  },
+  {
+   "id": "cjk_0",
+   "class": "cjk_table",
+   "file": "cjk_0.pdf",
+   "title": "在庫レポート 1",
+   "blocks": [
+    "在庫レポート 1",
+    "今月の在庫状況を以下に示します。",
+    "金額は税抜きです。"
+   ],
+   "tables": [
+    [
+     [
+      "品目",
+      "数量",
+      "単価",
+      "金額"
+     ],
+     [
+      "ねじ",
+      "120",
+      "15",
+      "1800"
+     ],
+     [
+      "ボルト",
+      "80",
+      "25",
+      "2000"
+     ],
+     [
+      "ワッシャー",
+      "200",
+      "5",
+      "1000"
+     ],
+     [
+      "ナット",
+      "150",
+      "8",
+      "1200"
+     ]
+    ]
+   ],
+   "tokens": [
+    "在庫レポート",
+    "1",
+    "今月の在庫状況を以下に示します。",
+    "金額は税抜きです。",
+    "品目",
+    "数量",
+    "単価",
+    "金額",
+    "ねじ",
+    "120",
+    "15",
+    "1800",
+    "ボルト",
+    "80",
+    "25",
+    "2000",
+    "ワッシャー",
+    "200",
+    "5",
+    "1000",
+    "ナット",
+    "150",
+    "8",
+    "1200"
+   ]
+  },
+  {
+   "id": "ruled_1",
+   "class": "ruled_table",
+   "file": "ruled_1.pdf",
+   "title": "Quarterly Inventory Report 2",
+   "blocks": [
+    "Quarterly Inventory Report 2",
+    "This report summarises stock levels for warehouse 2.",
+    "All amounts are in dollars and exclude tax."
+   ],
+   "tables": [
+    [
+     [
+      "Item",
+      "Qty",
+      "Unit Price",
+      "Amount"
+     ],
+     [
+      "Gasket",
+      "35",
+      "133.72",
+      "4,680.20"
+     ],
+     [
+      "Bracket",
+      "23",
+      "201.48",
+      "4,634.04"
+     ],
+     [
+      "Cable",
+      "7",
+      "115.11",
+      "805.77"
+     ],
+     [
+      "Panel",
+      "4",
+      "111.30",
+      "445.20"
+     ],
+     [
+      "Filter",
+      "13",
+      "14.40",
+      "187.20"
+     ]
+    ]
+   ],
+   "tokens": [
+    "Quarterly",
+    "Inventory",
+    "Report",
+    "2",
+    "This",
+    "report",
+    "summarises",
+    "stock",
+    "levels",
+    "for",
+    "warehouse",
+    "2.",
+    "All",
+    "amounts",
+    "are",
+    "in",
+    "dollars",
+    "and",
+    "exclude",
+    "tax.",
+    "Item",
+    "Qty",
+    "Unit",
+    "Price",
+    "Amount",
+    "Gasket",
+    "35",
+    "133.72",
+    "4,680.20",
+    "Bracket",
+    "23",
+    "201.48",
+    "4,634.04",
+    "Cable",
+    "7",
+    "115.11",
+    "805.77",
+    "Panel",
+    "4",
+    "111.30",
+    "445.20",
+    "Filter",
+    "13",
+    "14.40",
+    "187.20"
+   ]
+  },
+  {
+   "id": "borderless_1",
+   "class": "borderless_table",
+   "file": "borderless_1.pdf",
+   "title": "Regional Sales Summary 2",
+   "blocks": [
+    "Regional Sales Summary 2",
+    "Sales by region for the current quarter are shown below.",
+    "Revenue figures are preliminary and unaudited."
+   ],
+   "tables": [
+    [
+     [
+      "Region",
+      "Orders",
+      "Revenue"
+     ],
+     [
+      "North",
+      "303",
+      "36,639.39"
+     ],
+     [
+      "South",
+      "194",
+      "88,065.73"
+     ],
+     [
+      "East",
+      "514",
+      "71,290.80"
+     ],
+     [
+      "West",
+      "699",
+      "86,296.67"
+     ],
+     [
+      "Central",
+      "213",
+      "26,443.90"
+     ],
+     [
+      "Coastal",
+      "97",
+      "14,737.63"
+     ]
+    ]
+   ],
+   "tokens": [
+    "Regional",
+    "Sales",
+    "Summary",
+    "2",
+    "Sales",
+    "by",
+    "region",
+    "for",
+    "the",
+    "current",
+    "quarter",
+    "are",
+    "shown",
+    "below.",
+    "Revenue",
+    "figures",
+    "are",
+    "preliminary",
+    "and",
+    "unaudited.",
+    "Region",
+    "Orders",
+    "Revenue",
+    "North",
+    "303",
+    "36,639.39",
+    "South",
+    "194",
+    "88,065.73",
+    "East",
+    "514",
+    "71,290.80",
+    "West",
+    "699",
+    "86,296.67",
+    "Central",
+    "213",
+    "26,443.90",
+    "Coastal",
+    "97",
+    "14,737.63"
+   ]
+  },
+  {
+   "id": "span_1",
+   "class": "span_table",
+   "file": "span_1.pdf",
+   "title": "Production Schedule 2",
+   "blocks": [
+    "Production Schedule 2",
+    "Planned output by line and shift for next week.",
+    "Totals include planned maintenance downtime."
+   ],
+   "tables": [
+    [
+     [
+      "Line",
+      "Shift Output",
+      "",
+      "Total"
+     ],
+     [
+      "",
+      "Day",
+      "Night",
+      ""
+     ],
+     [
+      "Alpha",
+      "120",
+      "80",
+      "200"
+     ],
+     [
+      "",
+      "110",
+      "90",
+      "200"
+     ],
+     [
+      "Beta",
+      "95",
+      "65",
+      "160"
+     ],
+     [
+      "",
+      "100",
+      "70",
+      "170"
+     ]
+    ]
+   ],
+   "tokens": [
+    "Production",
+    "Schedule",
+    "2",
+    "Planned",
+    "output",
+    "by",
+    "line",
+    "and",
+    "shift",
+    "for",
+    "next",
+    "week.",
+    "Totals",
+    "include",
+    "planned",
+    "maintenance",
+    "downtime.",
+    "Line",
+    "Shift",
+    "Output",
+    "Total",
+    "Day",
+    "Night",
+    "Alpha",
+    "120",
+    "80",
+    "200",
+    "110",
+    "90",
+    "200",
+    "Beta",
+    "95",
+    "65",
+    "160",
+    "100",
+    "70",
+    "170"
+   ]
+  },
+  {
+   "id": "columns_1",
+   "class": "two_column",
+   "file": "columns_1.pdf",
+   "title": "Maintenance Bulletin 2",
+   "blocks": [
+    "Maintenance Bulletin 2",
+    "Section one describes inspection step 2 in detail.",
+    "Technicians must record torque values after each check.",
+    "Replacement seals are stored in cabinet four.",
+    "Section two covers lubrication intervals for bearings.",
+    "Use only the approved synthetic grease for this unit.",
+    "Report abnormal vibration to the shift supervisor."
+   ],
+   "tables": [
+    [
+     [
+      "Check",
+      "Interval"
+     ],
+     [
+      "Torque",
+      "Weekly"
+     ],
+     [
+      "Grease",
+      "Monthly"
+     ]
+    ]
+   ],
+   "tokens": [
+    "Maintenance",
+    "Bulletin",
+    "2",
+    "Section",
+    "one",
+    "describes",
+    "inspection",
+    "step",
+    "2",
+    "in",
+    "detail.",
+    "Technicians",
+    "must",
+    "record",
+    "torque",
+    "values",
+    "after",
+    "each",
+    "check.",
+    "Replacement",
+    "seals",
+    "are",
+    "stored",
+    "in",
+    "cabinet",
+    "four.",
+    "Section",
+    "two",
+    "covers",
+    "lubrication",
+    "intervals",
+    "for",
+    "bearings.",
+    "Use",
+    "only",
+    "the",
+    "approved",
+    "synthetic",
+    "grease",
+    "for",
+    "this",
+    "unit.",
+    "Report",
+    "abnormal",
+    "vibration",
+    "to",
+    "the",
+    "shift",
+    "supervisor.",
+    "Check",
+    "Interval",
+    "Torque",
+    "Weekly",
+    "Grease",
+    "Monthly"
+   ]
+  },
+  {
+   "id": "invoice_1",
+   "class": "invoice",
+   "file": "invoice_1.pdf",
+   "title": "Invoice INV-2026-101",
+   "blocks": [
+    "Invoice INV-2026-101",
+    "Customer: Example Trading Company 2",
+    "Date: 2026-12-11",
+    "Terms: Net 30 days",
+    "Subtotal: 10,565.21",
+    "Tax: 1,056.52",
+    "Total Due: 11,621.73"
+   ],
+   "tables": [
+    [
+     [
+      "Description",
+      "Qty",
+      "Unit Price",
+      "Amount"
+     ],
+     [
+      "Gasket",
+      "35",
+      "133.72",
+      "4,680.20"
+     ],
+     [
+      "Bracket",
+      "23",
+      "201.48",
+      "4,634.04"
+     ],
+     [
+      "Cable",
+      "7",
+      "115.11",
+      "805.77"
+     ],
+     [
+      "Panel",
+      "4",
+      "111.30",
+      "445.20"
+     ]
+    ]
+   ],
+   "tokens": [
+    "Invoice",
+    "INV-2026-101",
+    "Customer:",
+    "Example",
+    "Trading",
+    "Company",
+    "2",
+    "Date:",
+    "2026-12-11",
+    "Terms:",
+    "Net",
+    "30",
+    "days",
+    "Subtotal:",
+    "10,565.21",
+    "Tax:",
+    "1,056.52",
+    "Total",
+    "Due:",
+    "11,621.73",
+    "Description",
+    "Qty",
+    "Unit",
+    "Price",
+    "Amount",
+    "Gasket",
+    "35",
+    "133.72",
+    "4,680.20",
+    "Bracket",
+    "23",
+    "201.48",
+    "4,634.04",
+    "Cable",
+    "7",
+    "115.11",
+    "805.77",
+    "Panel",
+    "4",
+    "111.30",
+    "445.20"
+   ]
+  },
+  {
+   "id": "scanned_1",
+   "class": "scanned_table",
+   "file": "scanned_1.pdf",
+   "title": "Delivery Note 2",
+   "blocks": [
+    "Delivery Note 2",
+    "Goods received at the loading dock are listed below.",
+    "Please sign and return one copy to the office."
+   ],
+   "tables": [
+    [
+     [
+      "Item",
+      "Qty",
+      "Weight"
+     ],
+     [
+      "Gasket",
+      "35",
+      "28 kg"
+     ],
+     [
+      "Bracket",
+      "23",
+      "14 kg"
+     ],
+     [
+      "Cable",
+      "7",
+      "74 kg"
+     ],
+     [
+      "Panel",
+      "4",
+      "6 kg"
+     ],
+     [
+      "Filter",
+      "13",
+      "58 kg"
+     ]
+    ]
+   ],
+   "tokens": [
+    "Delivery",
+    "Note",
+    "2",
+    "Goods",
+    "received",
+    "at",
+    "the",
+    "loading",
+    "dock",
+    "are",
+    "listed",
+    "below.",
+    "Please",
+    "sign",
+    "and",
+    "return",
+    "one",
+    "copy",
+    "to",
+    "the",
+    "office.",
+    "Item",
+    "Qty",
+    "Weight",
+    "Gasket",
+    "35",
+    "28",
+    "kg",
+    "Bracket",
+    "23",
+    "14",
+    "kg",
+    "Cable",
+    "7",
+    "74",
+    "kg",
+    "Panel",
+    "4",
+    "6",
+    "kg",
+    "Filter",
+    "13",
+    "58",
+    "kg"
+   ]
+  },
+  {
+   "id": "cjk_1",
+   "class": "cjk_table",
+   "file": "cjk_1.pdf",
+   "title": "在庫レポート 2",
+   "blocks": [
+    "在庫レポート 2",
+    "今月の在庫状況を以下に示します。",
+    "金額は税抜きです。"
+   ],
+   "tables": [
+    [
+     [
+      "品目",
+      "数量",
+      "単価",
+      "金額"
+     ],
+     [
+      "ねじ",
+      "120",
+      "15",
+      "1800"
+     ],
+     [
+      "ボルト",
+      "80",
+      "25",
+      "2000"
+     ],
+     [
+      "ワッシャー",
+      "200",
+      "5",
+      "1000"
+     ],
+     [
+      "ナット",
+      "150",
+      "8",
+      "1200"
+     ]
+    ]
+   ],
+   "tokens": [
+    "在庫レポート",
+    "2",
+    "今月の在庫状況を以下に示します。",
+    "金額は税抜きです。",
+    "品目",
+    "数量",
+    "単価",
+    "金額",
+    "ねじ",
+    "120",
+    "15",
+    "1800",
+    "ボルト",
+    "80",
+    "25",
+    "2000",
+    "ワッシャー",
+    "200",
+    "5",
+    "1000",
+    "ナット",
+    "150",
+    "8",
+    "1200"
+   ]
+  },
+  {
+   "id": "ruled_2",
+   "class": "ruled_table",
+   "file": "ruled_2.pdf",
+   "title": "Quarterly Inventory Report 3",
+   "blocks": [
+    "Quarterly Inventory Report 3",
+    "This report summarises stock levels for warehouse 3.",
+    "All amounts are in dollars and exclude tax."
+   ],
+   "tables": [
+    [
+     [
+      "Item",
+      "Qty",
+      "Unit Price",
+      "Amount"
+     ],
+     [
+      "Gadget",
+      "26",
+      "143.37",
+      "3,727.62"
+     ],
+     [
+      "Bracket",
+      "21",
+      "74.49",
+      "1,564.29"
+     ],
+     [
+      "Cable",
+      "27",
+      "191.96",
+      "5,182.92"
+     ],
+     [
+      "Motor",
+      "10",
+      "106.99",
+      "1,069.90"
+     ],
+     [
+      "Sensor",
+      "8",
+      "65.29",
+      "522.32"
+     ]
+    ]
+   ],
+   "tokens": [
+    "Quarterly",
+    "Inventory",
+    "Report",
+    "3",
+    "This",
+    "report",
+    "summarises",
+    "stock",
+    "levels",
+    "for",
+    "warehouse",
+    "3.",
+    "All",
+    "amounts",
+    "are",
+    "in",
+    "dollars",
+    "and",
+    "exclude",
+    "tax.",
+    "Item",
+    "Qty",
+    "Unit",
+    "Price",
+    "Amount",
+    "Gadget",
+    "26",
+    "143.37",
+    "3,727.62",
+    "Bracket",
+    "21",
+    "74.49",
+    "1,564.29",
+    "Cable",
+    "27",
+    "191.96",
+    "5,182.92",
+    "Motor",
+    "10",
+    "106.99",
+    "1,069.90",
+    "Sensor",
+    "8",
+    "65.29",
+    "522.32"
+   ]
+  },
+  {
+   "id": "borderless_2",
+   "class": "borderless_table",
+   "file": "borderless_2.pdf",
+   "title": "Regional Sales Summary 3",
+   "blocks": [
+    "Regional Sales Summary 3",
+    "Sales by region for the current quarter are shown below.",
+    "Revenue figures are preliminary and unaudited."
+   ],
+   "tables": [
+    [
+     [
+      "Region",
+      "Orders",
+      "Revenue"
+     ],
+     [
+      "North",
+      "772",
+      "9,567.91"
+     ],
+     [
+      "South",
+      "275",
+      "69,231.93"
+     ],
+     [
+      "East",
+      "125",
+      "40,454.85"
+     ],
+     [
+      "West",
+      "99",
+      "76,943.22"
+     ],
+     [
+      "Central",
+      "412",
+      "82,226.72"
+     ],
+     [
+      "Coastal",
+      "93",
+      "50,152.56"
+     ]
+    ]
+   ],
+   "tokens": [
+    "Regional",
+    "Sales",
+    "Summary",
+    "3",
+    "Sales",
+    "by",
+    "region",
+    "for",
+    "the",
+    "current",
+    "quarter",
+    "are",
+    "shown",
+    "below.",
+    "Revenue",
+    "figures",
+    "are",
+    "preliminary",
+    "and",
+    "unaudited.",
+    "Region",
+    "Orders",
+    "Revenue",
+    "North",
+    "772",
+    "9,567.91",
+    "South",
+    "275",
+    "69,231.93",
+    "East",
+    "125",
+    "40,454.85",
+    "West",
+    "99",
+    "76,943.22",
+    "Central",
+    "412",
+    "82,226.72",
+    "Coastal",
+    "93",
+    "50,152.56"
+   ]
+  },
+  {
+   "id": "span_2",
+   "class": "span_table",
+   "file": "span_2.pdf",
+   "title": "Production Schedule 3",
+   "blocks": [
+    "Production Schedule 3",
+    "Planned output by line and shift for next week.",
+    "Totals include planned maintenance downtime."
+   ],
+   "tables": [
+    [
+     [
+      "Line",
+      "Shift Output",
+      "",
+      "Total"
+     ],
+     [
+      "",
+      "Day",
+      "Night",
+      ""
+     ],
+     [
+      "Alpha",
+      "120",
+      "80",
+      "200"
+     ],
+     [
+      "",
+      "110",
+      "90",
+      "200"
+     ],
+     [
+      "Beta",
+      "95",
+      "65",
+      "160"
+     ],
+     [
+      "",
+      "100",
+      "70",
+      "170"
+     ]
+    ]
+   ],
+   "tokens": [
+    "Production",
+    "Schedule",
+    "3",
+    "Planned",
+    "output",
+    "by",
+    "line",
+    "and",
+    "shift",
+    "for",
+    "next",
+    "week.",
+    "Totals",
+    "include",
+    "planned",
+    "maintenance",
+    "downtime.",
+    "Line",
+    "Shift",
+    "Output",
+    "Total",
+    "Day",
+    "Night",
+    "Alpha",
+    "120",
+    "80",
+    "200",
+    "110",
+    "90",
+    "200",
+    "Beta",
+    "95",
+    "65",
+    "160",
+    "100",
+    "70",
+    "170"
+   ]
+  },
+  {
+   "id": "columns_2",
+   "class": "two_column",
+   "file": "columns_2.pdf",
+   "title": "Maintenance Bulletin 3",
+   "blocks": [
+    "Maintenance Bulletin 3",
+    "Section one describes inspection step 3 in detail.",
+    "Technicians must record torque values after each check.",
+    "Replacement seals are stored in cabinet four.",
+    "Section two covers lubrication intervals for bearings.",
+    "Use only the approved synthetic grease for this unit.",
+    "Report abnormal vibration to the shift supervisor."
+   ],
+   "tables": [
+    [
+     [
+      "Check",
+      "Interval"
+     ],
+     [
+      "Torque",
+      "Weekly"
+     ],
+     [
+      "Grease",
+      "Monthly"
+     ]
+    ]
+   ],
+   "tokens": [
+    "Maintenance",
+    "Bulletin",
+    "3",
+    "Section",
+    "one",
+    "describes",
+    "inspection",
+    "step",
+    "3",
+    "in",
+    "detail.",
+    "Technicians",
+    "must",
+    "record",
+    "torque",
+    "values",
+    "after",
+    "each",
+    "check.",
+    "Replacement",
+    "seals",
+    "are",
+    "stored",
+    "in",
+    "cabinet",
+    "four.",
+    "Section",
+    "two",
+    "covers",
+    "lubrication",
+    "intervals",
+    "for",
+    "bearings.",
+    "Use",
+    "only",
+    "the",
+    "approved",
+    "synthetic",
+    "grease",
+    "for",
+    "this",
+    "unit.",
+    "Report",
+    "abnormal",
+    "vibration",
+    "to",
+    "the",
+    "shift",
+    "supervisor.",
+    "Check",
+    "Interval",
+    "Torque",
+    "Weekly",
+    "Grease",
+    "Monthly"
+   ]
+  },
+  {
+   "id": "invoice_2",
+   "class": "invoice",
+   "file": "invoice_2.pdf",
+   "title": "Invoice INV-2026-102",
+   "blocks": [
+    "Invoice INV-2026-102",
+    "Customer: Example Trading Company 3",
+    "Date: 2026-12-12",
+    "Terms: Net 30 days",
+    "Subtotal: 11,544.73",
+    "Tax: 1,154.47",
+    "Total Due: 12,699.20"
+   ],
+   "tables": [
+    [
+     [
+      "Description",
+      "Qty",
+      "Unit Price",
+      "Amount"
+     ],
+     [
+      "Gadget",
+      "26",
+      "143.37",
+      "3,727.62"
+     ],
+     [
+      "Bracket",
+      "21",
+      "74.49",
+      "1,564.29"
+     ],
+     [
+      "Cable",
+      "27",
+      "191.96",
+      "5,182.92"
+     ],
+     [
+      "Motor",
+      "10",
+      "106.99",
+      "1,069.90"
+     ]
+    ]
+   ],
+   "tokens": [
+    "Invoice",
+    "INV-2026-102",
+    "Customer:",
+    "Example",
+    "Trading",
+    "Company",
+    "3",
+    "Date:",
+    "2026-12-12",
+    "Terms:",
+    "Net",
+    "30",
+    "days",
+    "Subtotal:",
+    "11,544.73",
+    "Tax:",
+    "1,154.47",
+    "Total",
+    "Due:",
+    "12,699.20",
+    "Description",
+    "Qty",
+    "Unit",
+    "Price",
+    "Amount",
+    "Gadget",
+    "26",
+    "143.37",
+    "3,727.62",
+    "Bracket",
+    "21",
+    "74.49",
+    "1,564.29",
+    "Cable",
+    "27",
+    "191.96",
+    "5,182.92",
+    "Motor",
+    "10",
+    "106.99",
+    "1,069.90"
+   ]
+  },
+  {
+   "id": "scanned_2",
+   "class": "scanned_table",
+   "file": "scanned_2.pdf",
+   "title": "Delivery Note 3",
+   "blocks": [
+    "Delivery Note 3",
+    "Goods received at the loading dock are listed below.",
+    "Please sign and return one copy to the office."
+   ],
+   "tables": [
+    [
+     [
+      "Item",
+      "Qty",
+      "Weight"
+     ],
+     [
+      "Gadget",
+      "26",
+      "50 kg"
+     ],
+     [
+      "Bracket",
+      "21",
+      "25 kg"
+     ],
+     [
+      "Cable",
+      "27",
+      "55 kg"
+     ],
+     [
+      "Motor",
+      "10",
+      "19 kg"
+     ],
+     [
+      "Sensor",
+      "8",
+      "37 kg"
+     ]
+    ]
+   ],
+   "tokens": [
+    "Delivery",
+    "Note",
+    "3",
+    "Goods",
+    "received",
+    "at",
+    "the",
+    "loading",
+    "dock",
+    "are",
+    "listed",
+    "below.",
+    "Please",
+    "sign",
+    "and",
+    "return",
+    "one",
+    "copy",
+    "to",
+    "the",
+    "office.",
+    "Item",
+    "Qty",
+    "Weight",
+    "Gadget",
+    "26",
+    "50",
+    "kg",
+    "Bracket",
+    "21",
+    "25",
+    "kg",
+    "Cable",
+    "27",
+    "55",
+    "kg",
+    "Motor",
+    "10",
+    "19",
+    "kg",
+    "Sensor",
+    "8",
+    "37",
+    "kg"
+   ]
+  },
+  {
+   "id": "cjk_2",
+   "class": "cjk_table",
+   "file": "cjk_2.pdf",
+   "title": "在庫レポート 3",
+   "blocks": [
+    "在庫レポート 3",
+    "今月の在庫状況を以下に示します。",
+    "金額は税抜きです。"
+   ],
+   "tables": [
+    [
+     [
+      "品目",
+      "数量",
+      "単価",
+      "金額"
+     ],
+     [
+      "ねじ",
+      "120",
+      "15",
+      "1800"
+     ],
+     [
+      "ボルト",
+      "80",
+      "25",
+      "2000"
+     ],
+     [
+      "ワッシャー",
+      "200",
+      "5",
+      "1000"
+     ],
+     [
+      "ナット",
+      "150",
+      "8",
+      "1200"
+     ]
+    ]
+   ],
+   "tokens": [
+    "在庫レポート",
+    "3",
+    "今月の在庫状況を以下に示します。",
+    "金額は税抜きです。",
+    "品目",
+    "数量",
+    "単価",
+    "金額",
+    "ねじ",
+    "120",
+    "15",
+    "1800",
+    "ボルト",
+    "80",
+    "25",
+    "2000",
+    "ワッシャー",
+    "200",
+    "5",
+    "1000",
+    "ナット",
+    "150",
+    "8",
+    "1200"
+   ]
+  }
+ ]
+}

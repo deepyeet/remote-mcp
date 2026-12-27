@@ -1,0 +1,29 @@
+{
+  "$defs": {
+    "envelope__AckFlag": {
+      "description": "Opt-in slim acknowledgement flag consumed by mcpserver before tool execution; returns scalar summary instead of full payload.",
+      "type": "boolean"
+    }
+  },
+  "$id": "https://remote-mcp.local/schemas/v1/bundled/document_capabilities.input.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Standalone bundled JSON Schema 2020-12 input contract for document_capabilities. Generated deterministically from schemas/v1/tools/document_capabilities.schema.json#/$defs/input by schemas/v1/bundle.py. Do not edit manually.",
+  "properties": {
+    "_ack": {
+      "$ref": "#/$defs/envelope__AckFlag"
+    },
+    "include_licenses": {
+      "default": false,
+      "description": "Include engine and model license identifiers.",
+      "type": "boolean"
+    },
+    "include_models": {
+      "default": true,
+      "description": "Include verified model digests and status.",
+      "type": "boolean"
+    }
+  },
+  "title": "document_capabilities (input)",
+  "type": "object"
+}

@@ -1,0 +1,38 @@
+{
+  "$defs": {
+    "envelope__AckFlag": {
+      "description": "Opt-in slim acknowledgement flag consumed by mcpserver before tool execution; returns scalar summary instead of full payload.",
+      "type": "boolean"
+    },
+    "envelope__JobID": {
+      "description": "Opaque server-generated job identifier.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^job_[A-Za-z0-9_-]{8,64}$",
+      "type": "string"
+    }
+  },
+  "$id": "https://remote-mcp.local/schemas/v1/bundled/job_cancel.input.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Standalone bundled JSON Schema 2020-12 input contract for job_cancel. Generated deterministically from schemas/v1/tools/job_cancel.schema.json#/$defs/input by schemas/v1/bundle.py. Do not edit manually.",
+  "properties": {
+    "_ack": {
+      "$ref": "#/$defs/envelope__AckFlag"
+    },
+    "job_id": {
+      "$ref": "#/$defs/envelope__JobID"
+    },
+    "reason": {
+      "maxLength": 256,
+      "minLength": 1,
+      "type": "string"
+    }
+  },
+  "required": [
+    "job_id"
+  ],
+  "title": "job_cancel (input)",
+  "type": "object"
+}

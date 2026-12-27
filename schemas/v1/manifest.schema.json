@@ -1,0 +1,115 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/manifest.schema.json",
+  "title": "Immutable Job Provenance Manifest",
+  "description": "Immutable job provenance manifest stored at artifacts/manifests/<job_id>.json (0400). Records inputs, outputs, engine/model versions and digests, per-step execution trace, timestamps, and warnings. Strictly forbids host paths, secrets, and raw unmasked card numbers. Reuses envelope.schema.json#/$defs/Label (M7).",
+  "$defs": {
+    "ManifestArtifactRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["artifact_id", "sha256", "bytes", "media_type"],
+      "properties": {
+        "artifact_id": { "$ref": "envelope.schema.json#/$defs/ArtifactID" },
+        "sha256": { "$ref": "envelope.schema.json#/$defs/SHA256Hex" },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "media_type": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "role": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "label": { "$ref": "envelope.schema.json#/$defs/Label" }
+      }
+    },
+    "EngineProvenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "version"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "version": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "backend": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "model_name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "model_sha256": { "$ref": "envelope.schema.json#/$defs/SHA256Hex" }
+      }
+    },
+    "StepRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["step_id", "name", "status", "started_at", "finished_at", "duration_ms"],
+      "properties": {
+        "step_id": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "status": { "type": "string", "enum": ["completed", "skipped", "partial", "failed"] },
+        "started_at": { "$ref": "envelope.schema.json#/$defs/TimestampRFC3339" },
+        "finished_at": { "$ref": "envelope.schema.json#/$defs/TimestampRFC3339" },
+        "duration_ms": { "type": "integer", "minimum": 0 },
+        "peak_rss_bytes": { "type": "integer", "minimum": 0 },
+        "input_artifact_ids": {
+          "type": "array",
+          "items": { "$ref": "envelope.schema.json#/$defs/ArtifactID" },
+          "maxItems": 256
+        },
+        "output_artifact_ids": {
+          "type": "array",
+          "items": { "$ref": "envelope.schema.json#/$defs/ArtifactID" },
+          "maxItems": 256
+        },
+        "confidence_summary": { "$ref": "envelope.schema.json#/$defs/ConfidenceSummary" },
+        "error_code": { "$ref": "error.schema.json#/$defs/ErrorCode" },
+        "warnings": { "$ref": "envelope.schema.json#/$defs/WarningsList" }
+      }
+    },
+    "JobManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "job_id",
+        "tool",
+        "executed_on",
+        "inputs",
+        "outputs",
+        "engines",
+        "steps",
+        "created_at",
+        "completed_at",
+        "warnings"
+      ],
+      "properties": {
+        "schema_version": { "type": "integer", "const": 1 },
+        "job_id": { "$ref": "envelope.schema.json#/$defs/JobID" },
+        "tool": { "$ref": "envelope.schema.json#/$defs/AsyncToolName" },
+        "recipe": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "resumed_from_job_id": { "$ref": "envelope.schema.json#/$defs/JobID" },
+        "worker_image_digest": { "$ref": "envelope.schema.json#/$defs/ArtifactID" },
+        "executed_on": { "$ref": "envelope.schema.json#/$defs/ExecutedOn" },
+        "inputs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ManifestArtifactRef" },
+          "maxItems": 256
+        },
+        "outputs": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ManifestArtifactRef" },
+          "maxItems": 256
+        },
+        "engines": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/EngineProvenance" },
+          "maxItems": 64
+        },
+        "steps": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/StepRecord" },
+          "maxItems": 128
+        },
+        "review_items": {
+          "type": "array",
+          "items": { "$ref": "envelope.schema.json#/$defs/ReviewItem" },
+          "maxItems": 256
+        },
+        "created_at": { "$ref": "envelope.schema.json#/$defs/TimestampRFC3339" },
+        "completed_at": { "$ref": "envelope.schema.json#/$defs/TimestampRFC3339" },
+        "warnings": { "$ref": "envelope.schema.json#/$defs/WarningsList" }
+      },
+      "description": "Immutable job provenance manifest."
+    }
+  }
+}

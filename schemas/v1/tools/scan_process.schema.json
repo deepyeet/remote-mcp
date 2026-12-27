@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/tools/scan_process.schema.json",
+  "title": "scan_process Tool Schema",
+  "description": "Tool contract for scan_process (async, v1.0 [book profile v1.1], full, R=F D=F I=F O=F). Retry-safe ONLY when idempotency_key is supplied. quad_overrides uses strictly convex clockwise TL-start [[x,y]x4] in EXIF-normalized image pixel space. Output is state-discriminated (B5). Consumers MUST extract InputSchema from #/$defs/input and OutputSchema from #/$defs/output (or use bundled standalone schemas).",
+  "$defs": {
+    "ScanProfile": {
+      "type": "string",
+      "enum": ["receipt", "photo", "form", "manual", "book"]
+    },
+    "ScanVariant": {
+      "type": "string",
+      "enum": ["archival_color", "enhanced_gray", "bw_sauvola", "rectified_raw"]
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sources", "profile"],
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/SourceRef" },
+          "minItems": 1,
+          "maxItems": 100
+        },
+        "profile": { "$ref": "#/$defs/ScanProfile" },
+        "variants": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ScanVariant" },
+          "minItems": 1,
+          "maxItems": 4,
+          "uniqueItems": true,
+          "default": ["archival_color"]
+        },
+        "dewarp": {
+          "type": "string",
+          "enum": ["auto", "off", "force"],
+          "default": "auto"
+        },
+        "assemble_pdf": {
+          "type": "boolean",
+          "default": true
+        },
+        "quad_overrides": { "$ref": "../envelope.schema.json#/$defs/QuadOverrides" },
+        "idempotency_key": { "$ref": "../envelope.schema.json#/$defs/IdempotencyKey" },
+        "wait_ms": { "$ref": "../envelope.schema.json#/$defs/WaitMs" },
+        "_ack": { "$ref": "../envelope.schema.json#/$defs/AckFlag" }
+      }
+    },
+    "CompletedOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job_id",
+        "state",
+        "variant_artifact_ids",
+        "review_count",
+        "needs_review",
+        "review_items",
+        "confidence_summary"
+      ],
+      "properties": {
+        "job_id": { "$ref": "../envelope.schema.json#/$defs/JobID" },
+        "state": { "type": "string", "const": "completed" },
+        "output_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "variant_artifact_ids": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/ScanVariant" },
+          "additionalProperties": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" }
+        },
+        "review_count": { "type": "integer", "minimum": 0 },
+        "needs_review": { "type": "boolean" },
+        "review_items": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/ReviewItem" },
+          "maxItems": 256
+        },
+        "confidence_summary": { "$ref": "../envelope.schema.json#/$defs/ConfidenceSummary" },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      }
+    },
+    "output": {
+      "oneOf": [
+        { "$ref": "../envelope.schema.json#/$defs/AsyncPendingOutput" },
+        { "$ref": "#/$defs/CompletedOutput" },
+        { "$ref": "../envelope.schema.json#/$defs/AsyncFailedOutput" },
+        { "$ref": "../envelope.schema.json#/$defs/AsyncCancelledOutput" }
+      ]
+    }
+  }
+}

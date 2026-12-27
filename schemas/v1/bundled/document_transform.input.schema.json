@@ -1,0 +1,1126 @@
+{
+  "$defs": {
+    "document_transform__BookmarkItem": {
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "default": 0,
+          "maximum": 10,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "page": {
+          "$ref": "#/$defs/envelope__PageNumber"
+        },
+        "title": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "page"
+      ],
+      "type": "object"
+    },
+    "document_transform__OpAnnotations": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "add_note"
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          "then": {
+            "required": [
+              "note"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "strip",
+            "flatten",
+            "add_note"
+          ],
+          "type": "string"
+        },
+        "note": {
+          "additionalProperties": false,
+          "properties": {
+            "page": {
+              "$ref": "#/$defs/envelope__PageNumber"
+            },
+            "rect": {
+              "$ref": "#/$defs/envelope__PdfRect"
+            },
+            "text": {
+              "maxLength": 2048,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          "required": [
+            "page",
+            "rect",
+            "text"
+          ],
+          "type": "object"
+        },
+        "op": {
+          "const": "annotations",
+          "type": "string"
+        },
+        "pages": {
+          "$ref": "#/$defs/envelope__PageRange"
+        }
+      },
+      "required": [
+        "op",
+        "action"
+      ],
+      "type": "object"
+    },
+    "document_transform__OpAttachments": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "add"
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          "then": {
+            "required": [
+              "attachment_artifact_id",
+              "name"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "strip",
+            "add"
+          ],
+          "type": "string"
+        },
+        "attachment_artifact_id": {
+          "$ref": "#/$defs/envelope__ArtifactID"
+        },
+        "name": {
+          "$ref": "#/$defs/envelope__Label"
+        },
+        "op": {
+          "const": "attachments",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "action"
+      ],
+      "type": "object"
+    },
+    "document_transform__OpBates": {
+      "additionalProperties": false,
+      "properties": {
+        "digits": {
+          "default": 6,
+          "maximum": 12,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "font_size_pt": {
+          "default": 10,
+          "maximum": 36,
+          "minimum": 6,
+          "type": "number"
+        },
+        "op": {
+          "const": "bates",
+          "type": "string"
+        },
+        "pages": {
+          "$ref": "#/$defs/envelope__PageRange"
+        },
+        "position": {
+          "default": "bottom_right",
+          "enum": [
+            "top_left",
+            "top_center",
+            "top_right",
+            "bottom_left",
+            "bottom_center",
+            "bottom_right"
+          ],
+          "type": "string"
+        },
+        "prefix": {
+          "default": "",
+          "maxLength": 32,
+          "type": "string"
+        },
+        "start_number": {
+          "default": 1,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "suffix": {
+          "default": "",
+          "maxLength": 32,
+          "type": "string"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "document_transform__OpBooklet": {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "default": "left",
+          "enum": [
+            "left",
+            "right"
+          ],
+          "type": "string"
+        },
+        "op": {
+          "const": "booklet",
+          "type": "string"
+        },
+        "paper_size": {
+          "default": "auto",
+          "enum": [
+            "A4",
+            "Letter",
+            "auto"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "document_transform__OpBookmarks": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "enum": [
+                  "set",
+                  "append"
+                ]
+              }
+            },
+            "required": [
+              "action"
+            ]
+          },
+          "then": {
+            "required": [
+              "items"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "action": {
+          "enum": [
+            "set",
+            "append",
+            "clear"
+          ],
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/document_transform__BookmarkItem"
+          },
+          "maxItems": 1000,
+          "minItems": 1,
+          "type": "array"
+        },
+        "op": {
+          "const": "bookmarks",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "action"
+      ],
+      "type": "object"
+    },
+    "document_transform__OpCheckRepair": {
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "check_repair",
+          "type": "string"
+        },
+        "repair": {
+          "default": true,
+          "type": "boolean"
+        },
+        "strict": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "document_transform__OpConvert": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_ghostscript_fallback": {
+          "default": false,
+          "type": "boolean"
+        },
+        "dpi": {
+          "default": 150,
+          "maximum": 300,
+          "minimum": 72,
+          "type": "integer"
+        },
+        "op": {
+          "const": "convert",
+          "type": "string"
+        },
+        "target": {
+          "enum": [
+            "pdfa-2b",
+            "pdf",
+            "images_png",
+            "images_jpeg"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "target"
+      ],
+      "type": "object"
+    },
+    "document_transform__OpCrop": {
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "crop",
+          "type": "string"
+        },
+        "pages": {
+          "$ref": "#/$defs/envelope__PageRange"
+        },
+        "rect": {
+          "$ref": "#/$defs/envelope__PdfRect"
+        }
+      },
+      "required": [
+        "op",
+        "rect"
+      ],
+      "type": "object"
+    },
+    "document_transform__OpDecrypt": {
+      "additionalProperties": false,
+      "description": "Decrypts PDF using opaque password_ref resolved via host password_refs_file and delivered over anonymous os.pipe(). Inline password fields are strictly forbidden.",
+      "properties": {
+        "op": {
+          "const": "decrypt",
+          "type": "string"
+        },
+        "password_ref": {
+          "$ref": "#/$defs/envelope__PasswordRef"
+        }
+      },
+      "required": [
+        "op",
+        "password_ref"
+      ],
+      "type": "object"
+    },
+    "document_transform__OpEditMetadata": {
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "set"
+          ]
+        },
+        {
+          "required": [
+            "clear"
+          ]
+        }
+      ],
+      "properties": {
+        "clear": {
+          "items": {
+            "enum": [
+              "title",
+              "author",
+              "subject",
+              "keywords",
+              "creator",
+              "producer",
+              "xmp"
+            ],
+            "type": "string"
+          },
+          "maxItems": 7,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "op": {
+          "const": "edit_metadata",
+          "type": "string"
+        },
+        "set": {
+          "additionalProperties": false,
+          "properties": {
+            "author": {
+              "maxLength": 512,
+              "type": "string"
+            },
+            "creator": {
+              "maxLength": 256,
+              "type": "string"
+            },
+            "keywords": {
+              "maxLength": 1024,
+              "type": "string"
+            },
+            "subject": {
+              "maxLength": 512,
+              "type": "string"
+            },
+            "title": {
+              "maxLength": 512,
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "document_transform__OpEncrypt": {
+      "additionalProperties": false,
+      "description": "Encrypts PDF using opaque password_ref resolved via host password_refs_file and delivered over anonymous os.pipe(). Inline password fields are strictly forbidden.",
+      "properties": {
+        "algorithm": {
+          "default": "aes256",
+          "enum": [
+            "aes256",
+            "aes128"
+          ],
+          "type": "string"
+        },
+        "allow_copy": {
+          "default": false,
+          "type": "boolean"
+        },
+        "allow_print": {
+          "default": true,
+          "type": "boolean"
+        },
+        "op": {
+          "const": "encrypt",
+          "type": "string"
+        },
+        "owner_password_ref": {
+          "$ref": "#/$defs/envelope__PasswordRef"
+        },
+        "password_ref": {
+          "$ref": "#/$defs/envelope__PasswordRef"
+        }
+      },
+      "required": [
+        "op",
+        "password_ref"
+      ],
+      "type": "object"
+    },
+    "document_transform__OpLabels": {
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "labels",
+          "type": "string"
+        },
+        "ranges": {
+          "items": {
+            "$ref": "#/$defs/document_transform__PageLabelRange"
+          },
+          "maxItems": 200,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "op",
+        "ranges"
+      ],
+      "type": "object"
+    },
+    "document_transform__OpLinearize": {
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "linearize",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "document_transform__OpMerge": {
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "merge",
+          "type": "string"
+        },
+        "preserve_bookmarks": {
+          "default": true,
+          "type": "boolean"
+        },
+        "source_indices": {
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "maxItems": 100,
+          "minItems": 2,
+          "type": "array"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "document_transform__OpNUp": {
+      "additionalProperties": false,
+      "properties": {
+        "margin_pt": {
+          "default": 18,
+          "maximum": 144,
+          "minimum": 0,
+          "type": "number"
+        },
+        "op": {
+          "const": "n_up",
+          "type": "string"
+        },
+        "orientation": {
+          "default": "auto",
+          "enum": [
+            "portrait",
+            "landscape",
+            "auto"
+          ],
+          "type": "string"
+        },
+        "paper_size": {
+          "default": "auto",
+          "enum": [
+            "A4",
+            "Letter",
+            "auto"
+          ],
+          "type": "string"
+        },
+        "per_sheet": {
+          "enum": [
+            2,
+            4,
+            6,
+            9,
+            16
+          ],
+          "type": "integer"
+        }
+      },
+      "required": [
+        "op",
+        "per_sheet"
+      ],
+      "type": "object"
+    },
+    "document_transform__OpOptimize": {
+      "additionalProperties": false,
+      "properties": {
+        "jpeg_quality": {
+          "maximum": 95,
+          "minimum": 40,
+          "type": "integer"
+        },
+        "op": {
+          "const": "optimize",
+          "type": "string"
+        },
+        "profile": {
+          "default": "lossless",
+          "enum": [
+            "lossless",
+            "balanced",
+            "compact"
+          ],
+          "type": "string"
+        },
+        "recompress_streams": {
+          "default": true,
+          "type": "boolean"
+        },
+        "target_dpi": {
+          "maximum": 300,
+          "minimum": 72,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "document_transform__OpReorder": {
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "reorder",
+          "type": "string"
+        },
+        "order": {
+          "items": {
+            "$ref": "#/$defs/envelope__PageNumber"
+          },
+          "maxItems": 2000,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "op",
+        "order"
+      ],
+      "type": "object"
+    },
+    "document_transform__OpResize": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "paper_size": {
+                "const": "custom"
+              }
+            },
+            "required": [
+              "paper_size"
+            ]
+          },
+          "then": {
+            "required": [
+              "width_pt",
+              "height_pt"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "height_pt": {
+          "maximum": 14400,
+          "minimum": 72,
+          "type": "number"
+        },
+        "op": {
+          "const": "resize",
+          "type": "string"
+        },
+        "pages": {
+          "$ref": "#/$defs/envelope__PageRange"
+        },
+        "paper_size": {
+          "enum": [
+            "A4",
+            "A3",
+            "A5",
+            "Letter",
+            "Legal",
+            "custom"
+          ],
+          "type": "string"
+        },
+        "scale_mode": {
+          "default": "fit",
+          "enum": [
+            "fit",
+            "fill",
+            "center"
+          ],
+          "type": "string"
+        },
+        "width_pt": {
+          "maximum": 14400,
+          "minimum": 72,
+          "type": "number"
+        }
+      },
+      "required": [
+        "op",
+        "paper_size"
+      ],
+      "type": "object"
+    },
+    "document_transform__OpRotate": {
+      "additionalProperties": false,
+      "properties": {
+        "angle": {
+          "enum": [
+            90,
+            180,
+            270,
+            -90
+          ],
+          "type": "integer"
+        },
+        "op": {
+          "const": "rotate",
+          "type": "string"
+        },
+        "pages": {
+          "$ref": "#/$defs/envelope__PageRange"
+        }
+      },
+      "required": [
+        "op",
+        "angle"
+      ],
+      "type": "object"
+    },
+    "document_transform__OpSplit": {
+      "additionalProperties": false,
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "by_ranges"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "required": [
+              "ranges"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "mode": {
+                "const": "every_n_pages"
+              }
+            },
+            "required": [
+              "mode"
+            ]
+          },
+          "then": {
+            "required": [
+              "every_n"
+            ]
+          }
+        }
+      ],
+      "properties": {
+        "every_n": {
+          "maximum": 1000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "mode": {
+          "enum": [
+            "by_pages",
+            "by_ranges",
+            "every_n_pages",
+            "by_bookmarks"
+          ],
+          "type": "string"
+        },
+        "op": {
+          "const": "split",
+          "type": "string"
+        },
+        "ranges": {
+          "items": {
+            "$ref": "#/$defs/envelope__PageRange"
+          },
+          "maxItems": 200,
+          "minItems": 1,
+          "type": "array"
+        }
+      },
+      "required": [
+        "op",
+        "mode"
+      ],
+      "type": "object"
+    },
+    "document_transform__OpWatermark": {
+      "additionalProperties": false,
+      "properties": {
+        "angle_deg": {
+          "default": 45,
+          "maximum": 180,
+          "minimum": -180,
+          "type": "number"
+        },
+        "font_size_pt": {
+          "default": 48,
+          "maximum": 200,
+          "minimum": 6,
+          "type": "number"
+        },
+        "op": {
+          "const": "watermark",
+          "type": "string"
+        },
+        "opacity": {
+          "default": 0.25,
+          "maximum": 1.0,
+          "minimum": 0.05,
+          "type": "number"
+        },
+        "pages": {
+          "$ref": "#/$defs/envelope__PageRange"
+        },
+        "position": {
+          "default": "diagonal",
+          "enum": [
+            "center",
+            "top",
+            "bottom",
+            "diagonal"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "text"
+      ],
+      "type": "object"
+    },
+    "document_transform__PageLabelRange": {
+      "additionalProperties": false,
+      "properties": {
+        "prefix": {
+          "maxLength": 32,
+          "type": "string"
+        },
+        "start_number": {
+          "default": 1,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "start_page": {
+          "$ref": "#/$defs/envelope__PageNumber"
+        },
+        "style": {
+          "enum": [
+            "decimal",
+            "roman_upper",
+            "roman_lower",
+            "alpha_upper",
+            "alpha_lower",
+            "none"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "start_page",
+        "style"
+      ],
+      "type": "object"
+    },
+    "document_transform__TransformOp": {
+      "description": "Discriminated PDF transform operation union (21 ops).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/document_transform__OpMerge"
+        },
+        {
+          "$ref": "#/$defs/document_transform__OpSplit"
+        },
+        {
+          "$ref": "#/$defs/document_transform__OpReorder"
+        },
+        {
+          "$ref": "#/$defs/document_transform__OpRotate"
+        },
+        {
+          "$ref": "#/$defs/document_transform__OpCrop"
+        },
+        {
+          "$ref": "#/$defs/document_transform__OpResize"
+        },
+        {
+          "$ref": "#/$defs/document_transform__OpBookmarks"
+        },
+        {
+          "$ref": "#/$defs/document_transform__OpLabels"
+        },
+        {
+          "$ref": "#/$defs/document_transform__OpAnnotations"
+        },
+        {
+          "$ref": "#/$defs/document_transform__OpAttachments"
+        },
+        {
+          "$ref": "#/$defs/document_transform__OpWatermark"
+        },
+        {
+          "$ref": "#/$defs/document_transform__OpBates"
+        },
+        {
+          "$ref": "#/$defs/document_transform__OpNUp"
+        },
+        {
+          "$ref": "#/$defs/document_transform__OpBooklet"
+        },
+        {
+          "$ref": "#/$defs/document_transform__OpEncrypt"
+        },
+        {
+          "$ref": "#/$defs/document_transform__OpDecrypt"
+        },
+        {
+          "$ref": "#/$defs/document_transform__OpOptimize"
+        },
+        {
+          "$ref": "#/$defs/document_transform__OpLinearize"
+        },
+        {
+          "$ref": "#/$defs/document_transform__OpConvert"
+        },
+        {
+          "$ref": "#/$defs/document_transform__OpEditMetadata"
+        },
+        {
+          "$ref": "#/$defs/document_transform__OpCheckRepair"
+        }
+      ]
+    },
+    "envelope__AckFlag": {
+      "description": "Opt-in slim acknowledgement flag consumed by mcpserver before tool execution; returns scalar summary instead of full payload.",
+      "type": "boolean"
+    },
+    "envelope__ArtifactID": {
+      "description": "Content-addressed immutable artifact identifier (SHA-256 hex digest). Never a host filesystem path.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "envelope__ExportPath": {
+      "description": "Caller-requested destination path for explicit export, strictly confined to configured export_roots via Go openat2 with O_CREAT|O_EXCL.",
+      "maxLength": 4096,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[^\\x00\\r\\n]+$",
+      "type": "string"
+    },
+    "envelope__IdempotencyKey": {
+      "description": "Caller-supplied idempotency key scoped to (principal, tool, idempotency_key) for 24h.",
+      "maxLength": 128,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "type": "string"
+    },
+    "envelope__Label": {
+      "description": "Shared logical basename/label pattern across all schemas (1..256 Unicode codepoints enforced via minLength/maxLength; pattern enforces allowed character class without UTF-16 vs codepoint quantifier drift; forbids slashes/backslashes/control chars/newlines and '.' or '..'). Never a host filesystem path.",
+      "maxLength": 256,
+      "minLength": 1,
+      "not": {
+        "anyOf": [
+          {
+            "enum": [
+              ".",
+              ".."
+            ]
+          },
+          {
+            "pattern": "[\\r\\n]"
+          }
+        ]
+      },
+      "pattern": "^[^/\\\\\\x00-\\x1f\\x7f]+$",
+      "type": "string"
+    },
+    "envelope__PageNumber": {
+      "description": "1-indexed page number.",
+      "maximum": 1000000,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "envelope__PageRange": {
+      "description": "1-indexed page selection grammar (e.g. '1', '1-3,5,10-'). Enforces 1-indexed positive integers (rejecting page 0 and trailing newlines); semantic range ordering (start <= end) and page_count bounds are enforced in Go/Python validators.",
+      "maxLength": 256,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[1-9][0-9]*(-([1-9][0-9]*)?)?(,[1-9][0-9]*(-([1-9][0-9]*)?)?)*$",
+      "type": "string"
+    },
+    "envelope__PasswordRef": {
+      "description": "Opaque lookup key into host password_refs_file (0600). Inline passwords are strictly forbidden.",
+      "maxLength": 128,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "type": "string"
+    },
+    "envelope__PdfRect": {
+      "description": "Canonical PDF rectangle [x0, y0, x1, y1] (exact length 4) in visible post-/Rotate CropBox top-left origin PDF points (1/72 in). Semantic validator enforces finite >= 0, non-bool, x0 < x1, y0 < y1, and optional page bounds.",
+      "items": false,
+      "maxItems": 4,
+      "minItems": 4,
+      "prefixItems": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        }
+      ],
+      "type": "array"
+    },
+    "envelope__SourceRef": {
+      "description": "Input document source: either an ArtifactID (sha256:<64hex>) or a server-side path confined to configured allowed_roots via Go openat2. Go normalizes all host paths to ArtifactID before worker UDS dispatch.",
+      "maxLength": 4096,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[^\\x00\\r\\n]+$",
+      "type": "string"
+    },
+    "envelope__WaitMs": {
+      "default": 0,
+      "description": "Optional milliseconds to wait for async job progress/completion before returning handle (0..20000; 0 recommended with single-flight client daemon).",
+      "maximum": 20000,
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "$id": "https://remote-mcp.local/schemas/v1/bundled/document_transform.input.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Standalone bundled JSON Schema 2020-12 input contract for document_transform. Generated deterministically from schemas/v1/tools/document_transform.schema.json#/$defs/input by schemas/v1/bundle.py. Do not edit manually.",
+  "properties": {
+    "_ack": {
+      "$ref": "#/$defs/envelope__AckFlag"
+    },
+    "dry_run": {
+      "default": false,
+      "type": "boolean"
+    },
+    "export_path": {
+      "$ref": "#/$defs/envelope__ExportPath"
+    },
+    "idempotency_key": {
+      "$ref": "#/$defs/envelope__IdempotencyKey"
+    },
+    "ops": {
+      "items": {
+        "$ref": "#/$defs/document_transform__TransformOp"
+      },
+      "maxItems": 32,
+      "minItems": 1,
+      "type": "array"
+    },
+    "password_ref": {
+      "$ref": "#/$defs/envelope__PasswordRef"
+    },
+    "sources": {
+      "items": {
+        "$ref": "#/$defs/envelope__SourceRef"
+      },
+      "maxItems": 100,
+      "minItems": 1,
+      "type": "array"
+    },
+    "wait_ms": {
+      "$ref": "#/$defs/envelope__WaitMs"
+    }
+  },
+  "required": [
+    "sources",
+    "ops"
+  ],
+  "title": "document_transform (input)",
+  "type": "object"
+}

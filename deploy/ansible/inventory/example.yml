@@ -1,0 +1,54 @@
+# Example pi-doc deployment contract (consumed by Ansible pi-doc
+# preflight/deploy plays; adapt caps/paths to your host. This file
+# is the repo-side source of truth
+# for caps/paths so they cannot drift from benchmarks/pi_soak_gate.py).
+# Document access stays OFF until the soak gate passes AND maintainer signs
+# off; pi-node-2 is a separate instance and remains off permanently.
+pi_doc:
+  deployment_profile: pi-doc
+  document_access_default: "off"
+  pi_node_2_document_access: "off"
+  arch: linux/arm64
+  image:
+    # Built on a build host via deploy/doc-worker/build-pi-arm64.sh,
+    # transferred as a SHA-256-verified tarball, docker-loaded on Pi.
+    # Private local image: never pushed to any registry.
+    repository: remote-mcp-doc-worker
+    tarball_sha256: ""  # filled from build output at deploy time
+    include_ghostscript: 0
+  docstore_dir: /mnt/data/agent/docstore  # zero SD-card writes
+  docker_root_dir: /mnt/data/agent/docker
+  worker_caps:
+    memory_max: 2048M
+    cpu_quota: "250%"
+    tasks_max: 128
+    tmpfs_tmp: 128M
+    heavy_slots: 1
+    light_slots: 1
+    ort_intra_op_threads: 2
+    vips_concurrency: 1
+  preconditions:
+    # Fail-closed: MemoryMax/OOM proof requires the memory controller.
+    # If the Pi cmdline has cgroup_disable=memory, the owner/root must
+    # remove it and reboot before deploy proceeds.
+    require_cgroup_controllers: [memory, cpu, pids]
+    require_rootless_docker: true
+    soak_gate: benchmarks/pi_soak_gate.py
+    # Gate contract; the Ansible preflight
+    # play must implement the same checks, not weaker ones:
+    # - OOM probe allocates only after container memory.max is
+    #   verified == 2048M; containment proven by memory.events
+    #   oom_kill delta where available.
+    # - Bare/partial gate invocation (missing --run-soak,
+    #   --ocr-smoke, or --image) is BLOCKED, never a pass.
+    # - pi-node AND pi-node-2 document-off are explicit checks read
+    #   from each instance config (path from its --config cmdline
+    #   flag); unreadable/undeterminable pi-node-2 config is BLOCKED.
+    #   pi-node-2 additionally requires deployment_profile off/absent.
+    # - Data-disk backing is mount/device proof, not string prefix:
+    #   realpath under /mnt/data, same st_dev as the mount, and
+    #   that st_dev differs from / (symlink escape / unmounted dir
+    #   on SD fails). Applies to docstore_dir and docker_root_dir.
+    require_data_mount_device_proof: true
+    require_pi_node_2_document_off_check: true
+    oom_probe_requires_verified_memory_max: true

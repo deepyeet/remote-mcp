@@ -1,0 +1,284 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/error.schema.json",
+  "title": "Structured Errors and Convert / ConvertAck Wire Shapes",
+  "description": "Freezes the 29-value StructuredError error_code enum, StructuredError payload, and the MCP Convert / ConvertAck wire shapes (Plan 4.2 / B-03 / M3) for U1.1 and deploy/client.py. String lengths and ack scalar truncations use Unicode codepoints (UTF-8 safe, never splitting multi-byte sequences).",
+  "$defs": {
+    "ErrorCode": {
+      "type": "string",
+      "enum": [
+        "encrypted_pdf",
+        "password_required",
+        "password_wrong",
+        "xfa_form",
+        "signed_form_protected",
+        "unsupported_format",
+        "missing_dependency",
+        "model_missing",
+        "low_confidence_review",
+        "no_document",
+        "output_exists",
+        "path_outside_roots",
+        "queue_full",
+        "worker_unavailable",
+        "worker_crashed",
+        "worker_restarted",
+        "resource_limit",
+        "budget_exceeded",
+        "timeout",
+        "cancelled",
+        "validation_failed",
+        "redaction_residue",
+        "form_field_unknown",
+        "form_value_invalid",
+        "unmapped_glyphs",
+        "signature_invalid",
+        "duplicate_of",
+        "cursor_stale",
+        "needs_input"
+      ],
+      "description": "Exact 29-value stable machine-routable error code enum from Plan 4.2. Audit logs record ONLY error_code, never raw error prose."
+    },
+    "StructuredError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["error_code", "error"],
+      "properties": {
+        "error_code": { "$ref": "#/$defs/ErrorCode" },
+        "error": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024,
+          "description": "Sanitized human-readable error message (1..1024 Unicode codepoints; no host paths, no stack traces, no secrets, no raw document text)."
+        },
+        "hint": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "Actionable guidance for caller recovery."
+        },
+        "next_action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Recommended follow-up tool or action token (e.g. 'retry_later', 'provide_password_ref', 'inspect_first', 'preview_redact_first')."
+        },
+        "retry_after_ms": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 3600000,
+          "description": "Suggested backoff delay in milliseconds for retryable errors such as queue_full or worker_unavailable."
+        },
+        "needs_input": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true,
+          "description": "Missing input parameter names when error_code is needs_input or password_required."
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "error_code": { "const": "needs_input" } }, "required": ["error_code"] },
+          "then": { "required": ["needs_input"] }
+        },
+        {
+          "if": {
+            "properties": { "error_code": { "not": { "enum": ["needs_input", "password_required"] } } },
+            "required": ["error_code"]
+          },
+          "then": { "not": { "required": ["needs_input"] } }
+        }
+      ],
+      "description": "Typed structured error returned by workers and protocol.Result.StructError."
+    },
+    "ConvertErrorStructured": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "error_code", "error"],
+      "properties": {
+        "ok": { "type": "boolean", "const": false },
+        "error_code": { "$ref": "#/$defs/ErrorCode" },
+        "error": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "hint": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "next_action": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "retry_after_ms": { "type": "integer", "minimum": 0, "maximum": 3600000 },
+        "needs_input": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "error_code": { "const": "needs_input" } }, "required": ["error_code"] },
+          "then": { "required": ["needs_input"] }
+        },
+        {
+          "if": {
+            "properties": { "error_code": { "not": { "enum": ["needs_input", "password_required"] } } },
+            "required": ["error_code"]
+          },
+          "then": { "not": { "required": ["needs_input"] } }
+        }
+      ],
+      "description": "Exact JSON object serialized into BOTH StructuredContent and TextContent by Convert() when Result.StructError != nil (IsError=true)."
+    },
+    "AckScalar": {
+      "oneOf": [
+        { "type": "string", "maxLength": 201 },
+        { "type": "number" },
+        { "type": "boolean" },
+        { "type": "null" }
+      ],
+      "description": "Scalar field projected into ConvertAck.fields. Strings are UTF-8 safely truncated to at most 200 Unicode codepoints plus U+2026 ellipsis (max 201 codepoints)."
+    },
+    "AckFieldMap": {
+      "type": "object",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
+        "not": { "pattern": "[\\r\\n]" }
+      },
+      "additionalProperties": { "$ref": "#/$defs/AckScalar" },
+      "maxProperties": 64,
+      "description": "Top-level scalar fields projected into ConvertAck."
+    },
+    "NestedKeyPath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)*$",
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "Dotted key path naming a nested object or array key omitted from ConvertAck.fields (M3)."
+    },
+    "ConvertAckSuccess": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "bytes"],
+      "properties": {
+        "ok": { "type": "boolean", "const": true },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "fields": { "$ref": "#/$defs/AckFieldMap" },
+        "nestedKeys": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/NestedKeyPath" },
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "image_count": { "type": "integer", "minimum": 1, "maximum": 4 },
+        "resource_link_count": { "type": "integer", "minimum": 1, "maximum": 256 },
+        "truncation": { "$ref": "envelope.schema.json#/$defs/TruncationMeta" }
+      },
+      "description": "ConvertAck projection for successful tool calls (IsError=false)."
+    },
+    "ConvertAckError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "bytes", "error"],
+      "properties": {
+        "ok": { "type": "boolean", "const": false },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "error": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "error_code": { "$ref": "#/$defs/ErrorCode" },
+        "hint": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "next_action": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "retry_after_ms": { "type": "integer", "minimum": 0, "maximum": 3600000 },
+        "needs_input": {
+          "type": "array",
+          "items": { "type": "string", "minLength": 1, "maxLength": 128 },
+          "minItems": 1,
+          "maxItems": 32,
+          "uniqueItems": true
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512,
+          "description": "Human-readable prompt surfaced on needs_input / password_required ack errors (M3)."
+        },
+        "fields": { "$ref": "#/$defs/AckFieldMap" },
+        "nestedKeys": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/NestedKeyPath" },
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "image_count": { "type": "integer", "minimum": 1, "maximum": 4 },
+        "resource_link_count": { "type": "integer", "minimum": 1, "maximum": 256 },
+        "truncation": { "$ref": "envelope.schema.json#/$defs/TruncationMeta" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "error_code": { "const": "needs_input" } }, "required": ["error_code"] },
+          "then": { "required": ["needs_input", "prompt"] }
+        },
+        {
+          "if": {
+            "not": {
+              "properties": { "error_code": { "enum": ["needs_input", "password_required"] } },
+              "required": ["error_code"]
+            }
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                { "required": ["needs_input"] },
+                { "required": ["prompt"] }
+              ]
+            }
+          }
+        }
+      ],
+      "description": "ConvertAck projection when Result.Error != '' or Result.StructError != nil (IsError=true). Guarantees _ack:true NEVER reports ok:true on error and enforces needs_input+prompt pairing."
+    },
+    "ConvertAckPayload": {
+      "oneOf": [
+        { "$ref": "#/$defs/ConvertAckSuccess" },
+        { "$ref": "#/$defs/ConvertAckError" }
+      ],
+      "description": "Discriminated ConvertAck JSON payload."
+    },
+    "ResourceLink": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["uri", "name"],
+      "properties": {
+        "uri": {
+          "type": "string",
+          "pattern": "^(artifact://sha256/[0-9a-f]{64}|manifest://job_[A-Za-z0-9_-]{8,64})$",
+          "not": { "pattern": "[\\r\\n]" },
+          "description": "Logical artifact or manifest URI; never a host filesystem path."
+        },
+        "name": { "$ref": "envelope.schema.json#/$defs/Label" },
+        "mime_type": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "size_bytes": { "type": "integer", "minimum": 0 }
+      },
+      "description": "MCP ResourceLink wire metadata projected by Convert()."
+    },
+    "ConvertWireEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["is_error", "text_content"],
+      "properties": {
+        "is_error": { "type": "boolean" },
+        "structured_content": { "type": "object" },
+        "text_content": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 1
+        },
+        "image_count": { "type": "integer", "minimum": 0, "maximum": 4 },
+        "resource_links": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/ResourceLink" },
+          "maxItems": 256
+        }
+      },
+      "description": "Golden wire representation of mcp.CallToolResult produced by Convert() or ConvertAck() for cross-unit contract testing (U1.1 / U1.4)."
+    }
+  }
+}

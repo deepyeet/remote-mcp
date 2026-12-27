@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/artifact.schema.json",
+  "title": "Artifact, Principal Grant, and Deletion Tombstone Records",
+  "description": "Durable state record payloads for content-addressed artifacts (state/artifacts/), per-principal ACL grants (state/grants/<p_hash>/), and deletion tombstones (state/tombstones/<p_hash>/). Strictly forbids host paths and raw principal PII. Reuses envelope.schema.json#/$defs/Label (M7).",
+  "$defs": {
+    "ArtifactRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["artifact_id", "bytes", "media_type", "refcount", "created_at"],
+      "properties": {
+        "artifact_id": { "$ref": "envelope.schema.json#/$defs/ArtifactID" },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "media_type": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "refcount": { "type": "integer", "minimum": 0 },
+        "created_at": { "$ref": "envelope.schema.json#/$defs/TimestampRFC3339" },
+        "page_count": { "type": "integer", "minimum": 1 },
+        "width_px": { "type": "integer", "minimum": 1 },
+        "height_px": { "type": "integer", "minimum": 1 }
+      },
+      "description": "Blob-level metadata stored under state/artifacts/<2hex>/<sha256>.json inside StateRecordEnvelope(record_type='artifact')."
+    },
+    "StoredPreviewBinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tool", "preview_artifact_id", "preview_binding_hash", "targets"],
+      "properties": {
+        "tool": { "type": "string", "enum": ["document_redact", "document_pipeline"] },
+        "preview_artifact_id": { "$ref": "envelope.schema.json#/$defs/ArtifactID" },
+        "preview_binding_hash": { "$ref": "envelope.schema.json#/$defs/SHA256Hex" },
+        "source_artifact_id": { "$ref": "envelope.schema.json#/$defs/ArtifactID" },
+        "inputs": {
+          "type": "array",
+          "items": { "$ref": "envelope.schema.json#/$defs/ArtifactID" },
+          "minItems": 1,
+          "maxItems": 200
+        },
+        "scope": { "type": "string", "enum": ["affected_pages", "all_pages"] },
+        "dpi": { "type": "integer", "minimum": 72, "maximum": 600 },
+        "re_ocr": { "type": "boolean" },
+        "targets": {
+          "type": "array",
+          "items": { "type": "object" },
+          "minItems": 1,
+          "maxItems": 200
+        },
+        "overrides": { "type": "object" }
+      },
+      "oneOf": [
+        {
+          "properties": { "tool": { "const": "document_redact" } },
+          "required": ["source_artifact_id", "scope", "dpi", "re_ocr"],
+          "not": { "anyOf": [{ "required": ["inputs"] }, { "required": ["overrides"] }] }
+        },
+        {
+          "properties": { "tool": { "const": "document_pipeline" } },
+          "required": ["inputs"],
+          "not": { "anyOf": [{ "required": ["source_artifact_id"] }, { "required": ["scope"] }, { "required": ["dpi"] }, { "required": ["re_ocr"] }] }
+        }
+      ],
+      "description": "Server-stored preview binding record attached to an ephemeral_sensitive preview artifact grant, looked up by preview_artifact_id during apply/publish_clean verification."
+    },
+    "ArtifactGrantRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["artifact_id", "principal_hash", "bytes", "media_type", "retention", "created_at"],
+      "properties": {
+        "artifact_id": { "$ref": "envelope.schema.json#/$defs/ArtifactID" },
+        "principal_hash": { "$ref": "envelope.schema.json#/$defs/PrincipalHash" },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "media_type": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "retention": { "$ref": "envelope.schema.json#/$defs/RetentionClass" },
+        "pinned": { "type": "boolean", "default": false },
+        "created_at": { "$ref": "envelope.schema.json#/$defs/TimestampRFC3339" },
+        "expires_at": { "$ref": "envelope.schema.json#/$defs/TimestampRFC3339" },
+        "lineage_parents": {
+          "type": "array",
+          "items": { "$ref": "envelope.schema.json#/$defs/ArtifactID" },
+          "maxItems": 256
+        },
+        "source_job_id": { "$ref": "envelope.schema.json#/$defs/JobID" },
+        "label": { "$ref": "envelope.schema.json#/$defs/Label" },
+        "preview_binding_hash": { "$ref": "envelope.schema.json#/$defs/SHA256Hex" },
+        "preview_binding": { "$ref": "#/$defs/StoredPreviewBinding" }
+      },
+      "description": "Per-principal ACL and lifecycle record stored under state/grants/<p_hash>/<sha256>.json inside StateRecordEnvelope(record_type='artifact_grant'). For ephemeral_sensitive preview artifacts, stores preview_binding_hash and preview_binding for server-side lookup by preview_artifact_id."
+    },
+    "ArtifactTombstoneRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["artifact_id", "principal_hash", "deleted_at", "blob_unlinked"],
+      "properties": {
+        "artifact_id": { "$ref": "envelope.schema.json#/$defs/ArtifactID" },
+        "principal_hash": { "$ref": "envelope.schema.json#/$defs/PrincipalHash" },
+        "deleted_at": { "$ref": "envelope.schema.json#/$defs/TimestampRFC3339" },
+        "blob_unlinked": { "type": "boolean" },
+        "reason": {
+          "type": "string",
+          "enum": ["explicit_delete", "ttl_reap", "preview_consumed", "quota_gc"]
+        }
+      },
+      "description": "Content-free deletion audit/lineage tombstone stored under state/tombstones/<p_hash>/<sha256>.json inside StateRecordEnvelope(record_type='artifact_tombstone')."
+    },
+    "ArtifactSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["artifact_id", "bytes", "media_type", "retention", "created_at"],
+      "properties": {
+        "artifact_id": { "$ref": "envelope.schema.json#/$defs/ArtifactID" },
+        "bytes": { "type": "integer", "minimum": 0 },
+        "media_type": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "retention": { "$ref": "envelope.schema.json#/$defs/RetentionClass" },
+        "pinned": { "type": "boolean" },
+        "created_at": { "$ref": "envelope.schema.json#/$defs/TimestampRFC3339" },
+        "expires_at": { "$ref": "envelope.schema.json#/$defs/TimestampRFC3339" },
+        "lineage_parents": {
+          "type": "array",
+          "items": { "$ref": "envelope.schema.json#/$defs/ArtifactID" },
+          "maxItems": 256
+        },
+        "source_job_id": { "$ref": "envelope.schema.json#/$defs/JobID" },
+        "label": { "$ref": "envelope.schema.json#/$defs/Label" }
+      },
+      "description": "Caller-facing artifact summary returned by artifact_manage (omits internal principal_hash)."
+    }
+  }
+}

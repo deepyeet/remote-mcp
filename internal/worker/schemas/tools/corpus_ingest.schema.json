@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/tools/corpus_ingest.schema.json",
+  "title": "corpus_ingest Tool Schema",
+  "description": "Tool contract for corpus_ingest (async, v1.1, full, R=F D=F I=F O=F). Retry-safe ONLY when idempotency_key is supplied. Ingests strictly via Go-owned principal artifacts or Go openat2-validated allowed_roots into per-principal FTS5 SQLite index (trigram tokenizer, snapshot-bound cursors). Consumers MUST extract InputSchema from #/$defs/input and OutputSchema from #/$defs/output.",
+  "$defs": {
+    "UnindexedReason": {
+      "type": "string",
+      "enum": [
+        "encrypted",
+        "unsupported_format",
+        "scanned_no_ocr",
+        "corrupt",
+        "budget_exhausted",
+        "duplicate",
+        "size_limit"
+      ]
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sources"],
+      "properties": {
+        "sources": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/SourceRef" },
+          "minItems": 1,
+          "maxItems": 500
+        },
+        "ocr_as_needed": {
+          "type": "boolean",
+          "default": false
+        },
+        "time_budget_ms": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 1800000,
+          "default": 120000
+        },
+        "cursor": { "$ref": "../cursor_ref.schema.json#/$defs/CursorToken" },
+        "idempotency_key": { "$ref": "../envelope.schema.json#/$defs/IdempotencyKey" },
+        "wait_ms": { "$ref": "../envelope.schema.json#/$defs/WaitMs" },
+        "_ack": { "$ref": "../envelope.schema.json#/$defs/AckFlag" }
+      }
+    },
+    "CompletedOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job_id",
+        "state",
+        "snapshot_id",
+        "indexed_count",
+        "skipped_count",
+        "error_count",
+        "corpus_coverage_pct",
+        "unindexed_reasons"
+      ],
+      "properties": {
+        "job_id": { "$ref": "../envelope.schema.json#/$defs/JobID" },
+        "state": { "type": "string", "const": "completed" },
+        "snapshot_id": { "$ref": "../envelope.schema.json#/$defs/SnapshotID" },
+        "indexed_count": { "type": "integer", "minimum": 0 },
+        "skipped_count": { "type": "integer", "minimum": 0 },
+        "error_count": { "type": "integer", "minimum": 0 },
+        "corpus_coverage_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+        "unindexed_reasons": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/UnindexedReason" },
+          "additionalProperties": { "type": "integer", "minimum": 0 }
+        },
+        "next_cursor": { "$ref": "../cursor_ref.schema.json#/$defs/CursorToken" },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      }
+    },
+    "output": {
+      "oneOf": [
+        { "$ref": "../envelope.schema.json#/$defs/AsyncPendingOutput" },
+        { "$ref": "#/$defs/CompletedOutput" },
+        { "$ref": "../envelope.schema.json#/$defs/AsyncFailedOutput" },
+        { "$ref": "../envelope.schema.json#/$defs/AsyncCancelledOutput" }
+      ]
+    }
+  }
+}

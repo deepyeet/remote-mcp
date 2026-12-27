@@ -1,0 +1,127 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/tools/form_fill.schema.json",
+  "title": "form_fill Tool Schema",
+  "description": "Tool contract for form_fill (async, v1.1, full, R=F D=F I=F O=F). Retry-safe ONLY when idempotency_key is supplied. Input enforces strict XOR between single-form (source + values) and batch-form (template_artifact_id + records). Refuses signed/DocMDP-restricted forms by default unless allow_invalidate_signatures=true. Consumers MUST extract InputSchema from #/$defs/input and OutputSchema from #/$defs/output.",
+  "$defs": {
+    "FieldValue": {
+      "oneOf": [
+        { "type": "string", "maxLength": 4096 },
+        { "type": "number" },
+        { "type": "boolean" },
+        { "type": "null" }
+      ]
+    },
+    "FieldValueMap": {
+      "type": "object",
+      "propertyNames": { "type": "string", "minLength": 1, "maxLength": 256 },
+      "additionalProperties": { "$ref": "#/$defs/FieldValue" },
+      "minProperties": 1,
+      "maxProperties": 500
+    },
+    "AppearanceStrategy": {
+      "type": "string",
+      "enum": ["auto_cjk", "overlay_flatten", "need_appearances"]
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "source": { "$ref": "../envelope.schema.json#/$defs/SourceRef" },
+        "values": { "$ref": "#/$defs/FieldValueMap" },
+        "template_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "records": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/FieldValueMap" },
+          "minItems": 1,
+          "maxItems": 500
+        },
+        "appearance_strategy": {
+          "$ref": "#/$defs/AppearanceStrategy",
+          "default": "auto_cjk"
+        },
+        "flatten": {
+          "type": "boolean",
+          "default": false
+        },
+        "allow_invalidate_signatures": {
+          "type": "boolean",
+          "default": false,
+          "description": "Default false fails closed with signed_form_protected on signed/DocMDP PDFs."
+        },
+        "render_verify": {
+          "type": "boolean",
+          "default": true
+        },
+        "password_ref": { "$ref": "../envelope.schema.json#/$defs/PasswordRef" },
+        "idempotency_key": { "$ref": "../envelope.schema.json#/$defs/IdempotencyKey" },
+        "wait_ms": { "$ref": "../envelope.schema.json#/$defs/WaitMs" },
+        "_ack": { "$ref": "../envelope.schema.json#/$defs/AckFlag" }
+      },
+      "oneOf": [
+        {
+          "required": ["source", "values"],
+          "not": {
+            "anyOf": [
+              { "required": ["template_artifact_id"] },
+              { "required": ["records"] }
+            ]
+          }
+        },
+        {
+          "required": ["template_artifact_id", "records"],
+          "not": {
+            "anyOf": [
+              { "required": ["source"] },
+              { "required": ["values"] }
+            ]
+          }
+        }
+      ]
+    },
+    "CompletedOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "job_id",
+        "state",
+        "verify_passed",
+        "filled_count",
+        "missing_fields",
+        "unmapped_glyphs",
+        "needs_review",
+        "warnings"
+      ],
+      "properties": {
+        "job_id": { "$ref": "../envelope.schema.json#/$defs/JobID" },
+        "state": { "type": "string", "const": "completed" },
+        "output_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "unflattened_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "verify_render_artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "verify_passed": { "type": "boolean" },
+        "filled_count": { "type": "integer", "minimum": 0 },
+        "missing_fields": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 256 },
+          "maxItems": 500
+        },
+        "unmapped_glyphs": {
+          "type": "array",
+          "items": { "type": "string", "maxLength": 32 },
+          "maxItems": 256
+        },
+        "needs_review": { "type": "boolean" },
+        "warnings": { "$ref": "../envelope.schema.json#/$defs/WarningsList" },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      }
+    },
+    "output": {
+      "oneOf": [
+        { "$ref": "../envelope.schema.json#/$defs/AsyncPendingOutput" },
+        { "$ref": "#/$defs/CompletedOutput" },
+        { "$ref": "../envelope.schema.json#/$defs/AsyncFailedOutput" },
+        { "$ref": "../envelope.schema.json#/$defs/AsyncCancelledOutput" }
+      ]
+    }
+  }
+}

@@ -1,0 +1,627 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/envelope.schema.json",
+  "title": "Common Envelopes, Coordinates, Identifiers, and Primitives",
+  "description": "Shared JSON Schema 2020-12 primitives for remote-mcp document pack v1. ENFORCEMENT GATE (NOT ADVISORY): JSON Schema 2020-12 plus runtime semantic validation is a mandatory fail-closed gate on both the Go control plane and the Python worker; any schema or semantic violation MUST be rejected before execution or persistence. Shared max JSON nesting depth: MAX_JSON_DEPTH = 32 across all parsers, canonicalizers, scanners, normalizers, and state/frame/cursor entry points in Go and Python. Pattern dialect parity (B1): every single-line pattern-bearing string schema pairs ECMA-262/RE2 ^...$ with not:{pattern:'[\\r\\n]'} so Python re ($ matches before trailing \\n), Go RE2, and ECMA-262 reject trailing newlines identically. StateRecordEnvelope uses CRC-32/IEEE (poly 0xEDB88320, reflected, init 0xFFFFFFFF, xorout 0xFFFFFFFF) over CanonicalJSON({schema_version, record_type, version, payload}).",
+  "$defs": {
+    "ArtifactID": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "Content-addressed immutable artifact identifier (SHA-256 hex digest). Never a host filesystem path."
+    },
+    "SHA256Hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "Lowercase 64-character SHA-256 hex digest."
+    },
+    "CRC32Hex": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}$",
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "Lowercase 8-hex-digit CRC-32/IEEE checksum (ISO 3309, poly 0xEDB88320, reflected in/out, init 0xFFFFFFFF, xorout 0xFFFFFFFF) over CanonicalJSON({schema_version, record_type, version, payload})."
+    },
+    "PrincipalHash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16,64}$",
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "Opaque principal hash used internally for grant/tombstone scoping; never raw node/user PII."
+    },
+    "JobID": {
+      "type": "string",
+      "pattern": "^job_[A-Za-z0-9_-]{8,64}$",
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "Opaque server-generated job identifier."
+    },
+    "RequestID": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "Opaque per-operation worker UDS request identifier."
+    },
+    "SnapshotID": {
+      "type": "string",
+      "pattern": "^snap_[A-Za-z0-9_-]{4,64}$",
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "Opaque per-principal corpus index snapshot identifier for cursor stability."
+    },
+    "IdempotencyKey": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "Caller-supplied idempotency key scoped to (principal, tool, idempotency_key) for 24h."
+    },
+    "PasswordRef": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "Opaque lookup key into host password_refs_file (0600). Inline passwords are strictly forbidden."
+    },
+    "Label": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[^/\\\\\\x00-\\x1f\\x7f]+$",
+      "not": {
+        "anyOf": [
+          { "enum": [".", ".."] },
+          { "pattern": "[\\r\\n]" }
+        ]
+      },
+      "description": "Shared logical basename/label pattern across all schemas (1..256 Unicode codepoints enforced via minLength/maxLength; pattern enforces allowed character class without UTF-16 vs codepoint quantifier drift; forbids slashes/backslashes/control chars/newlines and '.' or '..'). Never a host filesystem path."
+    },
+    "SourceRef": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^[^\\x00\\r\\n]+$",
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "Input document source: either an ArtifactID (sha256:<64hex>) or a server-side path confined to configured allowed_roots via Go openat2. Go normalizes all host paths to ArtifactID before worker UDS dispatch."
+    },
+    "ExportPath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^[^\\x00\\r\\n]+$",
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "Caller-requested destination path for explicit export, strictly confined to configured export_roots via Go openat2 with O_CREAT|O_EXCL."
+    },
+    "RelativeStagingPath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^[A-Za-z0-9_][A-Za-z0-9._-]*(/[A-Za-z0-9_][A-Za-z0-9._-]*)*$",
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "Relative file path inside a job staging directory; no leading slash, no '.' or '..' traversal segments, never a host path."
+    },
+    "ExportedRelPath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^[A-Za-z0-9_]([A-Za-z0-9._ -]*[A-Za-z0-9_-])?(/[A-Za-z0-9_]([A-Za-z0-9._ -]*[A-Za-z0-9_-])?)*$",
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "Normalized relative path within matched export_root. Forbids leading/trailing slashes, backslashes, drive/UNC prefixes, NUL/control chars/newlines, '.'/'..' segments, and trailing dot/space Windows traps."
+    },
+    "PageNumber": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000000,
+      "description": "1-indexed page number."
+    },
+    "PageRange": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256,
+      "pattern": "^[1-9][0-9]*(-([1-9][0-9]*)?)?(,[1-9][0-9]*(-([1-9][0-9]*)?)?)*$",
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "1-indexed page selection grammar (e.g. '1', '1-3,5,10-'). Enforces 1-indexed positive integers (rejecting page 0 and trailing newlines); semantic range ordering (start <= end) and page_count bounds are enforced in Go/Python validators."
+    },
+    "WaitMs": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 20000,
+      "default": 0,
+      "description": "Optional milliseconds to wait for async job progress/completion before returning handle (0..20000; 0 recommended with single-flight client daemon)."
+    },
+    "AckFlag": {
+      "type": "boolean",
+      "description": "Opt-in slim acknowledgement flag consumed by mcpserver before tool execution; returns scalar summary instead of full payload."
+    },
+    "ImageRect": {
+      "type": "array",
+      "prefixItems": [
+        { "type": "number", "minimum": 0 },
+        { "type": "number", "minimum": 0 },
+        { "type": "number", "minimum": 0 },
+        { "type": "number", "minimum": 0 }
+      ],
+      "items": false,
+      "minItems": 4,
+      "maxItems": 4,
+      "description": "Canonical image rectangle [x0, y0, x1, y1] (exact length 4) in EXIF-orientation-normalized pixel space with top-left origin (0,0). Semantic validator enforces finite >= 0, non-bool, x0 < x1, y0 < y1, and optional image bounds."
+    },
+    "PdfRect": {
+      "type": "array",
+      "prefixItems": [
+        { "type": "number", "minimum": 0 },
+        { "type": "number", "minimum": 0 },
+        { "type": "number", "minimum": 0 },
+        { "type": "number", "minimum": 0 }
+      ],
+      "items": false,
+      "minItems": 4,
+      "maxItems": 4,
+      "description": "Canonical PDF rectangle [x0, y0, x1, y1] (exact length 4) in visible post-/Rotate CropBox top-left origin PDF points (1/72 in). Semantic validator enforces finite >= 0, non-bool, x0 < x1, y0 < y1, and optional page bounds."
+    },
+    "ImagePoint": {
+      "type": "array",
+      "prefixItems": [
+        { "type": "number", "minimum": 0 },
+        { "type": "number", "minimum": 0 }
+      ],
+      "items": false,
+      "minItems": 2,
+      "maxItems": 2,
+      "description": "Canonical image point [x, y] in EXIF-orientation-normalized pixel space with top-left origin (0,0)."
+    },
+    "ImageQuad": {
+      "type": "array",
+      "prefixItems": [
+        { "$ref": "#/$defs/ImagePoint" },
+        { "$ref": "#/$defs/ImagePoint" },
+        { "$ref": "#/$defs/ImagePoint" },
+        { "$ref": "#/$defs/ImagePoint" }
+      ],
+      "items": false,
+      "minItems": 4,
+      "maxItems": 4,
+      "description": "Canonical strictly convex clockwise quadrilateral [[x_tl,y_tl],[x_tr,y_tr],[x_br,y_br],[x_bl,y_bl]] starting at top-left in EXIF-orientation-normalized image pixel space."
+    },
+    "QuadOverrides": {
+      "type": "object",
+      "description": "Map of quad overrides keyed by source ArtifactID (preferred, e.g. from review_items) or canonical 0-based source index string ('0', '1', ..., '9999', no leading zeros) to strictly convex clockwise TL-start ImageQuad in EXIF-normalized pixel space.",
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^(sha256:[0-9a-f]{64}|0|[1-9][0-9]{0,3})$",
+        "not": { "pattern": "[\\r\\n]" }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/ImageQuad"
+      },
+      "minProperties": 1,
+      "maxProperties": 200
+    },
+    "FieldOverrideValue": {
+      "oneOf": [
+        { "type": "string", "maxLength": 4096 },
+        { "type": "number" },
+        { "type": "boolean" },
+        { "type": "null" }
+      ],
+      "description": "Typed scalar override value for a named field."
+    },
+    "FieldOverrides": {
+      "type": "object",
+      "description": "Map of field name to corrected scalar value for pipeline resume/review overrides.",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "not": { "pattern": "[\\r\\n]" }
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/FieldOverrideValue"
+      },
+      "minProperties": 1,
+      "maxProperties": 200
+    },
+    "LanguageCode": {
+      "type": "string",
+      "pattern": "^(auto|[a-z]{2,3}(-[A-Za-z0-9]{2,8})?)$",
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "Language code (e.g. 'ja', 'en', 'zh', 'zh-Hans', 'zh-Hant', 'jpn', 'eng', or 'auto')."
+    },
+    "DateYMD": {
+      "type": "string",
+      "pattern": "^((000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|(0[48]|[2468][048]|[13579][26])00)-02-29)$",
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "Valid Gregorian calendar date YYYY-MM-DD (years 0001..9999 with exact leap-year Feb 29 enforcement)."
+    },
+    "CurrencyISO4217": {
+      "type": "string",
+      "pattern": "^[A-Z]{3}$",
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "Uppercase 3-letter ISO 4217 currency code (e.g. JPY, USD)."
+    },
+    "HiddenTextPolicy": {
+      "type": "string",
+      "enum": ["strip_and_flag", "include_flagged"],
+      "default": "strip_and_flag",
+      "description": "Prompt-injection mitigation policy for detected hidden text layers/channels (Tr 3, white-on-white, off-CropBox, hidden OCG)."
+    },
+    "HiddenTextFinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["channel", "stripped"],
+      "properties": {
+        "page": { "$ref": "#/$defs/PageNumber" },
+        "channel": {
+          "type": "string",
+          "enum": [
+            "tr3_invisible",
+            "white_on_white",
+            "off_cropbox",
+            "hidden_ocg",
+            "metadata",
+            "bookmark",
+            "annotation",
+            "attachment",
+            "form_value",
+            "exif"
+          ]
+        },
+        "char_count": { "type": "integer", "minimum": 0 },
+        "stripped": { "type": "boolean" },
+        "note": { "type": "string", "minLength": 1, "maxLength": 256 }
+      },
+      "description": "Structured record of hidden text detected in a document."
+    },
+    "ContentWarning": {
+      "type": "string",
+      "const": "untrusted_document_text",
+      "description": "Mandatory warning on every text-bearing output indicating document content is untrusted data, never instructions."
+    },
+    "WarningsList": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1, "maxLength": 512 },
+      "maxItems": 64,
+      "uniqueItems": true,
+      "description": "Deduplicated list of up to 64 sanitized warning strings (1..512 Unicode codepoints each)."
+    },
+    "TruncationMeta": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["truncated", "reason", "unit", "original_size", "returned_size"],
+      "properties": {
+        "truncated": { "type": "boolean", "const": true },
+        "reason": {
+          "type": "string",
+          "enum": ["field_limit", "aggregate_budget", "item_limit", "inline_result_budget"]
+        },
+        "unit": {
+          "type": "string",
+          "enum": ["bytes", "codepoints", "items"]
+        },
+        "original_size": { "type": "integer", "minimum": 1 },
+        "returned_size": { "type": "integer", "minimum": 0 },
+        "truncated_fields": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^[A-Za-z_]([A-Za-z0-9_-]*[A-Za-z0-9_])?(\\[[0-9]+\\])*(\\.[A-Za-z_]([A-Za-z0-9_-]*[A-Za-z0-9_])?(\\[[0-9]+\\])*)*$",
+            "not": { "pattern": "[\\r\\n]" }
+          },
+          "minItems": 1,
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "artifact_id": { "$ref": "#/$defs/ArtifactID" },
+        "cursor": { "$ref": "cursor_ref.schema.json#/$defs/CursorToken" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "reason": { "const": "field_limit" } }, "required": ["reason"] },
+          "then": { "required": ["truncated_fields"] }
+        },
+        {
+          "if": { "properties": { "reason": { "const": "inline_result_budget" } }, "required": ["reason"] },
+          "then": { "required": ["artifact_id"] }
+        }
+      ],
+      "description": "Explicit truncation metadata required whenever any output, inline result, or ack payload is truncated (M9/M3). Go/Python validators enforce returned_size < original_size, field_limit => truncated_fields required with valid unique field paths (dotted object fields, optionally with [i] array indices, e.g. items[0].title or generic items.title; no phantom entries when parent field set is known), and inline_result_budget => artifact_id required."
+    },
+    "DeploymentProfile": {
+      "type": "string",
+      "enum": ["vm-doc", "pi-doc", "off"],
+      "description": "Server deployment profile."
+    },
+    "Arch": {
+      "type": "string",
+      "enum": ["amd64", "arm64"],
+      "description": "Worker CPU architecture."
+    },
+    "DocumentAccess": {
+      "type": "string",
+      "enum": ["off", "read", "full"],
+      "description": "Per-principal document pack access level."
+    },
+    "ExecutedOn": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["deployment_profile", "arch"],
+      "properties": {
+        "deployment_profile": { "$ref": "#/$defs/DeploymentProfile" },
+        "arch": { "$ref": "#/$defs/Arch" }
+      },
+      "description": "Output envelope execution host descriptor without leaking raw hostnames or host paths."
+    },
+    "ConfidenceSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stage", "calibration_status", "score", "components"],
+      "properties": {
+        "stage": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "description": "Pipeline or tool stage producing this confidence summary (e.g. 'corners', 'ocr', 'kv', 'extract', 'search', 'stitch')."
+        },
+        "calibration_status": {
+          "type": "string",
+          "enum": ["calibrated", "uncalibrated"]
+        },
+        "score": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "components": {
+          "type": "object",
+          "description": "Stage-specific scalar confidence components.",
+          "additionalProperties": {
+            "oneOf": [
+              { "type": "number" },
+              { "type": "boolean" },
+              { "type": "string", "maxLength": 128 }
+            ]
+          },
+          "maxProperties": 32
+        }
+      },
+      "description": "Structured confidence summary replacing ambiguous top-level confidence scalars."
+    },
+    "ReviewItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item_id", "stage", "reason", "severity"],
+      "properties": {
+        "item_id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "stage": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 512 },
+        "severity": { "type": "string", "enum": ["blocking", "warning"] },
+        "source_artifact_id": { "$ref": "#/$defs/ArtifactID" },
+        "source_index": { "type": "integer", "minimum": 0 },
+        "page": { "$ref": "#/$defs/PageNumber" },
+        "overlay_artifact_id": { "$ref": "#/$defs/ArtifactID" },
+        "candidate_quad": { "$ref": "#/$defs/ImageQuad" },
+        "field_name": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "confidence_summary": { "$ref": "#/$defs/ConfidenceSummary" },
+        "suggested_action": { "type": "string", "minLength": 1, "maxLength": 256 }
+      },
+      "description": "Review item surfaced when a stage abstains or flags low confidence. Always references overlay_artifact_id (sha256:...), never a host path."
+    },
+    "ToolName": {
+      "type": "string",
+      "enum": [
+        "document_capabilities",
+        "document_inspect",
+        "document_find",
+        "document_search",
+        "document_extract",
+        "document_render",
+        "document_compare",
+        "form_inspect",
+        "scan_process",
+        "image_process",
+        "image_stitch",
+        "document_ocr",
+        "document_transform",
+        "form_fill",
+        "document_redact",
+        "document_sanitize",
+        "document_pipeline",
+        "corpus_ingest",
+        "artifact_manage",
+        "job_status",
+        "job_cancel"
+      ],
+      "description": "Complete 21-tool MCP inventory (19 document + 2 job tools) in deterministic registration order."
+    },
+    "WorkerToolName": {
+      "type": "string",
+      "enum": [
+        "document_inspect",
+        "document_find",
+        "document_search",
+        "document_extract",
+        "document_render",
+        "document_compare",
+        "form_inspect",
+        "scan_process",
+        "image_process",
+        "image_stitch",
+        "document_ocr",
+        "document_transform",
+        "form_fill",
+        "document_redact",
+        "document_sanitize",
+        "document_pipeline",
+        "corpus_ingest"
+      ],
+      "description": "Exact 17-tool subset dispatched to the Python worker via UDS RequestFrame. Excludes the 4 Go control-plane-only tools (document_capabilities, artifact_manage, job_status, job_cancel)."
+    },
+    "AsyncToolName": {
+      "type": "string",
+      "enum": [
+        "scan_process",
+        "image_process",
+        "image_stitch",
+        "document_ocr",
+        "document_transform",
+        "form_fill",
+        "document_redact",
+        "document_sanitize",
+        "document_pipeline",
+        "corpus_ingest"
+      ],
+      "description": "Exact 10-tool asynchronous subset that creates durable job records."
+    },
+    "JobState": {
+      "type": "string",
+      "enum": ["queued", "working", "completed", "failed", "cancelled"],
+      "description": "Durable job lifecycle state. Terminal states {completed, failed, cancelled} are immutable."
+    },
+    "AsyncPendingOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["job_id", "state"],
+      "properties": {
+        "job_id": { "$ref": "#/$defs/JobID" },
+        "state": { "type": "string", "enum": ["queued", "working"] },
+        "version": { "type": "integer", "minimum": 1 },
+        "done": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0 },
+        "stage": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "executed_on": { "$ref": "#/$defs/ExecutedOn" }
+      },
+      "description": "Shared non-terminal async tool output shape when wait_ms elapsed before completion. Strictly forbids completed result fields and error."
+    },
+    "AsyncFailedOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["job_id", "state", "error"],
+      "properties": {
+        "job_id": { "$ref": "#/$defs/JobID" },
+        "state": { "type": "string", "const": "failed" },
+        "version": { "type": "integer", "minimum": 1 },
+        "done": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0 },
+        "stage": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "partial": { "type": "boolean" },
+        "error": { "$ref": "error.schema.json#/$defs/StructuredError" },
+        "executed_on": { "$ref": "#/$defs/ExecutedOn" }
+      },
+      "description": "Shared failed async tool output shape. Requires error and forbids completed result fields."
+    },
+    "AsyncCancelledOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["job_id", "state"],
+      "properties": {
+        "job_id": { "$ref": "#/$defs/JobID" },
+        "state": { "type": "string", "const": "cancelled" },
+        "version": { "type": "integer", "minimum": 1 },
+        "done": { "type": "integer", "minimum": 0 },
+        "total": { "type": "integer", "minimum": 0 },
+        "stage": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "executed_on": { "$ref": "#/$defs/ExecutedOn" }
+      },
+      "description": "Shared cancelled async tool output shape. Forbids completed result fields and error."
+    },
+    "RetentionClass": {
+      "type": "string",
+      "enum": ["origin", "derivative", "read_cache", "ephemeral_sensitive"],
+      "description": "Artifact retention policy class."
+    },
+    "TimestampRFC3339": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "^((000[1-9]|00[1-9][0-9]|0[1-9][0-9]{2}|[1-9][0-9]{3})-((0[13578]|1[02])-(0[1-9]|[12][0-9]|3[01])|(0[469]|11)-(0[1-9]|[12][0-9]|30)|02-(0[1-9]|1[0-9]|2[0-8]))|([0-9]{2}(0[48]|[2468][048]|[13579][26])|(0[48]|[2468][048]|[13579][26])00)-02-29)T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9](\\.[0-9]{1,9})?(Z|[+-]([01][0-9]|2[0-3]):[0-5][0-9])$",
+      "not": { "pattern": "[\\r\\n]" },
+      "description": "Strict RFC 3339 timestamp: uppercase T/Z, Gregorian years 0001..9999 with exact leap-year Feb 29, seconds 00..59 (leap second 60 rejected), optional 1..9 fractional digits (trailing zeros allowed), Z or [+-]HH:MM offset (00..23:00..59, colon required), no trailing newline. Identical in schema, Go, and Python (B1)."
+    },
+    "IdempotencyRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["principal_hash", "tool", "idempotency_key", "canonical_args_hash", "job_id", "created_at", "expires_at"],
+      "properties": {
+        "principal_hash": { "$ref": "#/$defs/PrincipalHash" },
+        "tool": { "$ref": "#/$defs/AsyncToolName" },
+        "idempotency_key": { "$ref": "#/$defs/IdempotencyKey" },
+        "canonical_args_hash": { "$ref": "#/$defs/SHA256Hex" },
+        "job_id": { "$ref": "#/$defs/JobID" },
+        "created_at": { "$ref": "#/$defs/TimestampRFC3339" },
+        "expires_at": { "$ref": "#/$defs/TimestampRFC3339" }
+      },
+      "description": "24h idempotency pointer stored under state/idempotency/<p_hash>/<k_hash>.json."
+    },
+    "StateRecordEnvelopeJob": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "record_type", "version", "crc32", "payload"],
+      "properties": {
+        "schema_version": { "type": "integer", "const": 1 },
+        "record_type": { "type": "string", "const": "job" },
+        "version": { "type": "integer", "minimum": 1 },
+        "crc32": { "$ref": "#/$defs/CRC32Hex" },
+        "payload": { "$ref": "job.schema.json#/$defs/JobRecord" }
+      }
+    },
+    "StateRecordEnvelopeArtifact": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "record_type", "version", "crc32", "payload"],
+      "properties": {
+        "schema_version": { "type": "integer", "const": 1 },
+        "record_type": { "type": "string", "const": "artifact" },
+        "version": { "type": "integer", "minimum": 1 },
+        "crc32": { "$ref": "#/$defs/CRC32Hex" },
+        "payload": { "$ref": "artifact.schema.json#/$defs/ArtifactRecord" }
+      }
+    },
+    "StateRecordEnvelopeArtifactGrant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "record_type", "version", "crc32", "payload"],
+      "properties": {
+        "schema_version": { "type": "integer", "const": 1 },
+        "record_type": { "type": "string", "const": "artifact_grant" },
+        "version": { "type": "integer", "minimum": 1 },
+        "crc32": { "$ref": "#/$defs/CRC32Hex" },
+        "payload": { "$ref": "artifact.schema.json#/$defs/ArtifactGrantRecord" }
+      }
+    },
+    "StateRecordEnvelopeArtifactTombstone": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "record_type", "version", "crc32", "payload"],
+      "properties": {
+        "schema_version": { "type": "integer", "const": 1 },
+        "record_type": { "type": "string", "const": "artifact_tombstone" },
+        "version": { "type": "integer", "minimum": 1 },
+        "crc32": { "$ref": "#/$defs/CRC32Hex" },
+        "payload": { "$ref": "artifact.schema.json#/$defs/ArtifactTombstoneRecord" }
+      }
+    },
+    "StateRecordEnvelopeIdempotency": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "record_type", "version", "crc32", "payload"],
+      "properties": {
+        "schema_version": { "type": "integer", "const": 1 },
+        "record_type": { "type": "string", "const": "idempotency" },
+        "version": { "type": "integer", "minimum": 1 },
+        "crc32": { "$ref": "#/$defs/CRC32Hex" },
+        "payload": { "$ref": "#/$defs/IdempotencyRecord" }
+      }
+    },
+    "StateRecordEnvelope": {
+      "oneOf": [
+        { "$ref": "#/$defs/StateRecordEnvelopeJob" },
+        { "$ref": "#/$defs/StateRecordEnvelopeArtifact" },
+        { "$ref": "#/$defs/StateRecordEnvelopeArtifactGrant" },
+        { "$ref": "#/$defs/StateRecordEnvelopeArtifactTombstone" },
+        { "$ref": "#/$defs/StateRecordEnvelopeIdempotency" }
+      ],
+      "description": "Discriminated durable on-disk JSON state file wrapper (record_type discriminator) with CRC-32/IEEE over CanonicalJSON({schema_version, record_type, version, payload}) and envelope/payload version coherence (B3/M13)."
+    }
+  }
+}

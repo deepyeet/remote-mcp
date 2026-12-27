@@ -1,0 +1,462 @@
+{
+  "$defs": {
+    "envelope__AckFlag": {
+      "description": "Opt-in slim acknowledgement flag consumed by mcpserver before tool execution; returns scalar summary instead of full payload.",
+      "type": "boolean"
+    },
+    "envelope__IdempotencyKey": {
+      "description": "Caller-supplied idempotency key scoped to (principal, tool, idempotency_key) for 24h.",
+      "maxLength": 128,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "type": "string"
+    },
+    "envelope__ImageRect": {
+      "description": "Canonical image rectangle [x0, y0, x1, y1] (exact length 4) in EXIF-orientation-normalized pixel space with top-left origin (0,0). Semantic validator enforces finite >= 0, non-bool, x0 < x1, y0 < y1, and optional image bounds.",
+      "items": false,
+      "maxItems": 4,
+      "minItems": 4,
+      "prefixItems": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        }
+      ],
+      "type": "array"
+    },
+    "envelope__SourceRef": {
+      "description": "Input document source: either an ArtifactID (sha256:<64hex>) or a server-side path confined to configured allowed_roots via Go openat2. Go normalizes all host paths to ArtifactID before worker UDS dispatch.",
+      "maxLength": 4096,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[^\\x00\\r\\n]+$",
+      "type": "string"
+    },
+    "envelope__WaitMs": {
+      "default": 0,
+      "description": "Optional milliseconds to wait for async job progress/completion before returning handle (0..20000; 0 recommended with single-flight client daemon).",
+      "maximum": 20000,
+      "minimum": 0,
+      "type": "integer"
+    },
+    "image_process__HexColor": {
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^#[0-9A-Fa-f]{6}$",
+      "type": "string"
+    },
+    "image_process__ImageOp": {
+      "description": "Discriminated image operation union (10 ops).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/image_process__OpConvert"
+        },
+        {
+          "$ref": "#/$defs/image_process__OpResize"
+        },
+        {
+          "$ref": "#/$defs/image_process__OpCrop"
+        },
+        {
+          "$ref": "#/$defs/image_process__OpRotate"
+        },
+        {
+          "$ref": "#/$defs/image_process__OpThumbnail"
+        },
+        {
+          "$ref": "#/$defs/image_process__OpContactSheet"
+        },
+        {
+          "$ref": "#/$defs/image_process__OpPhash"
+        },
+        {
+          "$ref": "#/$defs/image_process__OpBlurRegion"
+        },
+        {
+          "$ref": "#/$defs/image_process__OpStripMetadata"
+        },
+        {
+          "$ref": "#/$defs/image_process__OpOptimizeForLlm"
+        }
+      ]
+    },
+    "image_process__OpBlurRegion": {
+      "additionalProperties": false,
+      "properties": {
+        "method": {
+          "default": "gaussian",
+          "enum": [
+            "gaussian",
+            "pixelate"
+          ],
+          "type": "string"
+        },
+        "op": {
+          "const": "blur_region",
+          "type": "string"
+        },
+        "radius": {
+          "default": 12,
+          "maximum": 100,
+          "minimum": 1,
+          "type": "number"
+        },
+        "rect": {
+          "$ref": "#/$defs/envelope__ImageRect"
+        }
+      },
+      "required": [
+        "op",
+        "rect"
+      ],
+      "type": "object"
+    },
+    "image_process__OpContactSheet": {
+      "additionalProperties": false,
+      "properties": {
+        "columns": {
+          "default": 4,
+          "maximum": 10,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "include_labels": {
+          "default": true,
+          "type": "boolean"
+        },
+        "op": {
+          "const": "contact_sheet",
+          "type": "string"
+        },
+        "padding_px": {
+          "default": 8,
+          "maximum": 64,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "thumb_max_edge": {
+          "default": 320,
+          "maximum": 1024,
+          "minimum": 64,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "image_process__OpConvert": {
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "enum": [
+            "jpeg",
+            "png",
+            "webp",
+            "tiff",
+            "pdf"
+          ],
+          "type": "string"
+        },
+        "lossless": {
+          "type": "boolean"
+        },
+        "op": {
+          "const": "convert",
+          "type": "string"
+        },
+        "quality": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "strip_alpha": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "op",
+        "format"
+      ],
+      "type": "object"
+    },
+    "image_process__OpCrop": {
+      "additionalProperties": false,
+      "properties": {
+        "op": {
+          "const": "crop",
+          "type": "string"
+        },
+        "rect": {
+          "$ref": "#/$defs/envelope__ImageRect"
+        }
+      },
+      "required": [
+        "op",
+        "rect"
+      ],
+      "type": "object"
+    },
+    "image_process__OpOptimizeForLlm": {
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "default": "jpeg",
+          "enum": [
+            "jpeg",
+            "webp",
+            "png"
+          ],
+          "type": "string"
+        },
+        "max_bytes": {
+          "default": 524288,
+          "maximum": 2516582,
+          "minimum": 16384,
+          "type": "integer"
+        },
+        "max_edge": {
+          "default": 1568,
+          "maximum": 4096,
+          "minimum": 256,
+          "type": "integer"
+        },
+        "op": {
+          "const": "optimize_for_llm",
+          "type": "string"
+        },
+        "quality": {
+          "default": 82,
+          "maximum": 95,
+          "minimum": 40,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "image_process__OpPhash": {
+      "additionalProperties": false,
+      "properties": {
+        "algorithm": {
+          "default": "phash",
+          "enum": [
+            "phash",
+            "dhash",
+            "ahash"
+          ],
+          "type": "string"
+        },
+        "hash_size": {
+          "default": 8,
+          "enum": [
+            8,
+            16
+          ],
+          "type": "integer"
+        },
+        "op": {
+          "const": "phash",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "image_process__OpResize": {
+      "additionalProperties": false,
+      "anyOf": [
+        {
+          "required": [
+            "width"
+          ]
+        },
+        {
+          "required": [
+            "height"
+          ]
+        }
+      ],
+      "properties": {
+        "allow_upscale": {
+          "default": false,
+          "type": "boolean"
+        },
+        "fit": {
+          "default": "inside",
+          "enum": [
+            "contain",
+            "cover",
+            "fill",
+            "inside",
+            "outside"
+          ],
+          "type": "string"
+        },
+        "height": {
+          "maximum": 20000,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "op": {
+          "const": "resize",
+          "type": "string"
+        },
+        "width": {
+          "maximum": 20000,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "image_process__OpRotate": {
+      "additionalProperties": false,
+      "properties": {
+        "angle": {
+          "maximum": 360,
+          "minimum": -360,
+          "type": "number"
+        },
+        "background": {
+          "$ref": "#/$defs/image_process__HexColor"
+        },
+        "expand": {
+          "default": true,
+          "type": "boolean"
+        },
+        "op": {
+          "const": "rotate",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "angle"
+      ],
+      "type": "object"
+    },
+    "image_process__OpStripMetadata": {
+      "additionalProperties": false,
+      "properties": {
+        "keep_icc": {
+          "default": true,
+          "type": "boolean"
+        },
+        "keep_orientation": {
+          "default": false,
+          "type": "boolean"
+        },
+        "op": {
+          "const": "strip_metadata",
+          "type": "string"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "image_process__OpThumbnail": {
+      "additionalProperties": false,
+      "properties": {
+        "format": {
+          "default": "jpeg",
+          "enum": [
+            "jpeg",
+            "png",
+            "webp"
+          ],
+          "type": "string"
+        },
+        "max_edge": {
+          "maximum": 2048,
+          "minimum": 16,
+          "type": "integer"
+        },
+        "op": {
+          "const": "thumbnail",
+          "type": "string"
+        },
+        "quality": {
+          "default": 85,
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "op",
+        "max_edge"
+      ],
+      "type": "object"
+    }
+  },
+  "$id": "https://remote-mcp.local/schemas/v1/bundled/image_process.input.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Standalone bundled JSON Schema 2020-12 input contract for image_process. Generated deterministically from schemas/v1/tools/image_process.schema.json#/$defs/input by schemas/v1/bundle.py. Do not edit manually.",
+  "properties": {
+    "_ack": {
+      "$ref": "#/$defs/envelope__AckFlag"
+    },
+    "idempotency_key": {
+      "$ref": "#/$defs/envelope__IdempotencyKey"
+    },
+    "ops": {
+      "items": {
+        "$ref": "#/$defs/image_process__ImageOp"
+      },
+      "maxItems": 32,
+      "minItems": 1,
+      "type": "array"
+    },
+    "preserve_icc": {
+      "default": true,
+      "type": "boolean"
+    },
+    "sources": {
+      "items": {
+        "$ref": "#/$defs/envelope__SourceRef"
+      },
+      "maxItems": 100,
+      "minItems": 1,
+      "type": "array"
+    },
+    "wait_ms": {
+      "$ref": "#/$defs/envelope__WaitMs"
+    }
+  },
+  "required": [
+    "sources",
+    "ops"
+  ],
+  "title": "image_process (input)",
+  "type": "object"
+}

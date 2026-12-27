@@ -1,0 +1,431 @@
+{
+  "$defs": {
+    "document_redact__PiiCategory": {
+      "enum": [
+        "card_number",
+        "ssn",
+        "phone",
+        "email",
+        "bank_account",
+        "my_number",
+        "passport",
+        "address",
+        "dob",
+        "all"
+      ],
+      "type": "string"
+    },
+    "document_redact__RedactTarget": {
+      "description": "Discriminated redaction target union (5 kinds: text, regex, pii, bbox, field).",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/document_redact__TargetText"
+        },
+        {
+          "$ref": "#/$defs/document_redact__TargetRegex"
+        },
+        {
+          "$ref": "#/$defs/document_redact__TargetPii"
+        },
+        {
+          "$ref": "#/$defs/document_redact__TargetBbox"
+        },
+        {
+          "$ref": "#/$defs/document_redact__TargetField"
+        }
+      ]
+    },
+    "document_redact__TargetBbox": {
+      "additionalProperties": false,
+      "description": "Explicit PDF-point bounding box in visible post-/Rotate CropBox top-left coordinates.",
+      "properties": {
+        "expand_pt": {
+          "default": 3,
+          "maximum": 36,
+          "minimum": 0,
+          "type": "number"
+        },
+        "kind": {
+          "const": "bbox",
+          "type": "string"
+        },
+        "page": {
+          "$ref": "#/$defs/envelope__PageNumber"
+        },
+        "rect": {
+          "$ref": "#/$defs/envelope__PdfRect"
+        }
+      },
+      "required": [
+        "kind",
+        "page",
+        "rect"
+      ],
+      "type": "object"
+    },
+    "document_redact__TargetField": {
+      "additionalProperties": false,
+      "properties": {
+        "expand_pt": {
+          "default": 3,
+          "maximum": 36,
+          "minimum": 0,
+          "type": "number"
+        },
+        "field_names": {
+          "items": {
+            "maxLength": 256,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 200,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "kind": {
+          "const": "field",
+          "type": "string"
+        },
+        "pages": {
+          "$ref": "#/$defs/envelope__PageRange"
+        }
+      },
+      "required": [
+        "kind",
+        "field_names"
+      ],
+      "type": "object"
+    },
+    "document_redact__TargetPii": {
+      "additionalProperties": false,
+      "properties": {
+        "categories": {
+          "items": {
+            "$ref": "#/$defs/document_redact__PiiCategory"
+          },
+          "maxItems": 10,
+          "minItems": 1,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "expand_pt": {
+          "default": 3,
+          "maximum": 36,
+          "minimum": 0,
+          "type": "number"
+        },
+        "kind": {
+          "const": "pii",
+          "type": "string"
+        },
+        "pages": {
+          "$ref": "#/$defs/envelope__PageRange"
+        }
+      },
+      "required": [
+        "kind",
+        "categories"
+      ],
+      "type": "object"
+    },
+    "document_redact__TargetRegex": {
+      "additionalProperties": false,
+      "properties": {
+        "case_sensitive": {
+          "default": true,
+          "type": "boolean"
+        },
+        "expand_pt": {
+          "default": 3,
+          "maximum": 36,
+          "minimum": 0,
+          "type": "number"
+        },
+        "kind": {
+          "const": "regex",
+          "type": "string"
+        },
+        "pages": {
+          "$ref": "#/$defs/envelope__PageRange"
+        },
+        "pattern": {
+          "description": "Linear-time RE2 regex pattern (<= 256 chars).",
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "pattern"
+      ],
+      "type": "object"
+    },
+    "document_redact__TargetText": {
+      "additionalProperties": false,
+      "properties": {
+        "case_sensitive": {
+          "default": false,
+          "type": "boolean"
+        },
+        "expand_pt": {
+          "default": 3,
+          "maximum": 36,
+          "minimum": 0,
+          "type": "number"
+        },
+        "kind": {
+          "const": "text",
+          "type": "string"
+        },
+        "pages": {
+          "$ref": "#/$defs/envelope__PageRange"
+        },
+        "query": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "whole_word": {
+          "default": false,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "query"
+      ],
+      "type": "object"
+    },
+    "envelope__AckFlag": {
+      "description": "Opt-in slim acknowledgement flag consumed by mcpserver before tool execution; returns scalar summary instead of full payload.",
+      "type": "boolean"
+    },
+    "envelope__ArtifactID": {
+      "description": "Content-addressed immutable artifact identifier (SHA-256 hex digest). Never a host filesystem path.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "envelope__IdempotencyKey": {
+      "description": "Caller-supplied idempotency key scoped to (principal, tool, idempotency_key) for 24h.",
+      "maxLength": 128,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "type": "string"
+    },
+    "envelope__PageNumber": {
+      "description": "1-indexed page number.",
+      "maximum": 1000000,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "envelope__PageRange": {
+      "description": "1-indexed page selection grammar (e.g. '1', '1-3,5,10-'). Enforces 1-indexed positive integers (rejecting page 0 and trailing newlines); semantic range ordering (start <= end) and page_count bounds are enforced in Go/Python validators.",
+      "maxLength": 256,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[1-9][0-9]*(-([1-9][0-9]*)?)?(,[1-9][0-9]*(-([1-9][0-9]*)?)?)*$",
+      "type": "string"
+    },
+    "envelope__PasswordRef": {
+      "description": "Opaque lookup key into host password_refs_file (0600). Inline passwords are strictly forbidden.",
+      "maxLength": 128,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "type": "string"
+    },
+    "envelope__PdfRect": {
+      "description": "Canonical PDF rectangle [x0, y0, x1, y1] (exact length 4) in visible post-/Rotate CropBox top-left origin PDF points (1/72 in). Semantic validator enforces finite >= 0, non-bool, x0 < x1, y0 < y1, and optional page bounds.",
+      "items": false,
+      "maxItems": 4,
+      "minItems": 4,
+      "prefixItems": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        }
+      ],
+      "type": "array"
+    },
+    "envelope__SHA256Hex": {
+      "description": "Lowercase 64-character SHA-256 hex digest.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "envelope__SourceRef": {
+      "description": "Input document source: either an ArtifactID (sha256:<64hex>) or a server-side path confined to configured allowed_roots via Go openat2. Go normalizes all host paths to ArtifactID before worker UDS dispatch.",
+      "maxLength": 4096,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[^\\x00\\r\\n]+$",
+      "type": "string"
+    },
+    "envelope__WaitMs": {
+      "default": 0,
+      "description": "Optional milliseconds to wait for async job progress/completion before returning handle (0..20000; 0 recommended with single-flight client daemon).",
+      "maximum": 20000,
+      "minimum": 0,
+      "type": "integer"
+    }
+  },
+  "$id": "https://remote-mcp.local/schemas/v1/bundled/document_redact.input.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "not": {
+          "properties": {
+            "explicit_bboxes_only": {
+              "const": true
+            }
+          },
+          "required": [
+            "explicit_bboxes_only"
+          ]
+        },
+        "properties": {
+          "mode": {
+            "const": "apply"
+          }
+        },
+        "required": [
+          "mode"
+        ]
+      },
+      "then": {
+        "required": [
+          "preview_artifact_id",
+          "preview_binding_hash"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "explicit_bboxes_only": {
+            "const": true
+          }
+        },
+        "required": [
+          "explicit_bboxes_only"
+        ]
+      },
+      "then": {
+        "properties": {
+          "targets": {
+            "items": {
+              "properties": {
+                "kind": {
+                  "const": "bbox"
+                }
+              },
+              "required": [
+                "kind"
+              ]
+            }
+          }
+        }
+      }
+    }
+  ],
+  "description": "Standalone bundled JSON Schema 2020-12 input contract for document_redact. Generated deterministically from schemas/v1/tools/document_redact.schema.json#/$defs/input by schemas/v1/bundle.py. Do not edit manually.",
+  "properties": {
+    "_ack": {
+      "$ref": "#/$defs/envelope__AckFlag"
+    },
+    "dpi": {
+      "default": 300,
+      "maximum": 600,
+      "minimum": 150,
+      "type": "integer"
+    },
+    "explicit_bboxes_only": {
+      "default": false,
+      "description": "When true, permits mode='apply' without preview_artifact_id ONLY if every target has kind='bbox'.",
+      "type": "boolean"
+    },
+    "idempotency_key": {
+      "$ref": "#/$defs/envelope__IdempotencyKey"
+    },
+    "mode": {
+      "enum": [
+        "preview",
+        "apply"
+      ],
+      "type": "string"
+    },
+    "password_ref": {
+      "$ref": "#/$defs/envelope__PasswordRef"
+    },
+    "preview_artifact_id": {
+      "$ref": "#/$defs/envelope__ArtifactID"
+    },
+    "preview_binding_hash": {
+      "$ref": "#/$defs/envelope__SHA256Hex",
+      "description": "REQUIRED on mode='apply' unless explicit_bboxes_only=true. Canonical SHA-256 preview binding digest returned by mode='preview' and stored on the preview ArtifactGrantRecord keyed by preview_artifact_id. Server MUST look up stored binding by preview_artifact_id and verify both hash and exact normalized target match (never trusting client hash alone)."
+    },
+    "re_ocr": {
+      "default": true,
+      "type": "boolean"
+    },
+    "scope": {
+      "default": "affected_pages",
+      "enum": [
+        "affected_pages",
+        "all_pages"
+      ],
+      "type": "string"
+    },
+    "source": {
+      "$ref": "#/$defs/envelope__SourceRef"
+    },
+    "targets": {
+      "items": {
+        "$ref": "#/$defs/document_redact__RedactTarget"
+      },
+      "maxItems": 200,
+      "minItems": 1,
+      "type": "array"
+    },
+    "wait_ms": {
+      "$ref": "#/$defs/envelope__WaitMs"
+    }
+  },
+  "required": [
+    "source",
+    "mode",
+    "targets"
+  ],
+  "title": "document_redact (input)",
+  "type": "object"
+}

@@ -1,0 +1,875 @@
+{
+ "engine": "docling-standard",
+ "config": {
+  "docling": "2.159.2",
+  "pipeline": "standard",
+  "layout": "docling-layout-heron (transformers)",
+  "table": "TableFormer accurate, cell matching on",
+  "ocr": "on, auto (RapidOCR)",
+  "threads": 4,
+  "device": "cpu",
+  "remote_services": false
+ },
+ "cold_seconds": 6.351,
+ "peak_rss_mb": 1741.9,
+ "docs": {
+  "ruled_0": {
+   "tables": [
+    [
+     [
+      "Item",
+      "Qty",
+      "Unit Price",
+      "Amount"
+     ],
+     [
+      "Filter",
+      "16",
+      "173.01",
+      "2,768.16"
+     ],
+     [
+      "Gadget",
+      "28",
+      "57.65",
+      "1,614.20"
+     ],
+     [
+      "Housing",
+      "8",
+      "146.45",
+      "1,171.60"
+     ],
+     [
+      "Panel",
+      "21",
+      "89.79",
+      "1,885.59"
+     ],
+     [
+      "Switch",
+      "16",
+      "136.53",
+      "2,184.48"
+     ]
+    ]
+   ],
+   "text": "## Quarterly Inventory Report 1\n\nThis report summarises stock levels for warehouse 1.\n\n| Item    |   Qty |   Unit Price |   Amount |\n|---------|-------|--------------|----------|\n| Filter  |    16 |       173.01 | 2,768.16 |\n| Gadget  |    28 |        57.65 | 1,614.20 |\n| Housing |     8 |       146.45 | 1,171.60 |\n| Panel   |    21 |        89.79 | 1,885.59 |\n| Switch  |    16 |       136.53 | 2,184.48 |\n\nAll amounts are in dollars and exclude tax.",
+   "heading_found": true,
+   "seconds": 6.351
+  },
+  "borderless_0": {
+   "tables": [
+    [
+     [
+      "Region",
+      "Orders",
+      "Revenue"
+     ],
+     [
+      "North",
+      "155",
+      "24,189.67"
+     ],
+     [
+      "South",
+      "242",
+      "37,746.49"
+     ],
+     [
+      "East",
+      "828",
+      "41,244.77"
+     ],
+     [
+      "West",
+      "212",
+      "6,828.32"
+     ],
+     [
+      "Central",
+      "561",
+      "9,618.48"
+     ],
+     [
+      "Coastal",
+      "880",
+      "32,193.73"
+     ]
+    ]
+   ],
+   "text": "## Regional Sales Summary 1\n\nSales by region for the current quarter are shown below.\n\n| Region   |   Orders |   Revenue |\n|----------|----------|-----------|\n| North    |      155 | 24,189.67 |\n| South    |      242 | 37,746.49 |\n| East     |      828 | 41,244.77 |\n| West     |      212 |  6,828.32 |\n| Central  |      561 |  9,618.48 |\n| Coastal  |      880 | 32,193.73 |\n\nRevenue figures are preliminary and unaudited.",
+   "heading_found": true,
+   "seconds": 2.095
+  },
+  "span_0": {
+   "tables": [
+    [
+     [
+      "Line",
+      "Shift Output",
+      "Shift Output",
+      "Total"
+     ],
+     [
+      "",
+      "Day",
+      "Night",
+      ""
+     ],
+     [
+      "Alpha",
+      "120",
+      "80",
+      "200"
+     ],
+     [
+      "",
+      "110",
+      "90",
+      "200"
+     ],
+     [
+      "Beta",
+      "95",
+      "65",
+      "160"
+     ],
+     [
+      "",
+      "100",
+      "70",
+      "170"
+     ]
+    ]
+   ],
+   "text": "## Production Schedule 1\n\nPlanned output by line and shift for next week.\n\n| Line   |   Shift Output - Day |   Shift Output - Night |   Total |\n|--------|----------------------|------------------------|---------|\n| Alpha  |                  120 |                     80 |     200 |\n|        |                  110 |                     90 |     200 |\n| Beta   |                   95 |                     65 |     160 |\n|        |                  100 |                     70 |     170 |\n\nTotals include planned maintenance downtime.",
+   "heading_found": true,
+   "seconds": 2.768
+  },
+  "columns_0": {
+   "tables": [
+    [
+     [
+      "Section one describes inspection step 1 in detail.",
+      "Section two covers lubrication intervals for bearings."
+     ],
+     [
+      "Technicians must record torque values after each check.",
+      "Use only the approved synthetic grease for this unit."
+     ],
+     [
+      "Replacement seals are stored in cabinet four.",
+      "Report abnormal vibration to the shift supervisor."
+     ]
+    ],
+    [
+     [
+      "Check",
+      "Interval"
+     ],
+     [
+      "Torque",
+      "Weekly"
+     ],
+     [
+      "Grease",
+      "Monthly"
+     ]
+    ]
+   ],
+   "text": "## Maintenance Bulletin 1\n\n| Section one describes inspection step 1 in detail.      | Section two covers lubrication intervals for bearings.   |\n|---------------------------------------------------------|----------------------------------------------------------|\n| Technicians must record torque values after each check. | Use only the approved synthetic grease for this unit.    |\n| Replacement seals are stored in cabinet four.           | Report abnormal vibration to the shift supervisor.       |\n\n| Check   | Interval   |\n|---------|------------|\n| Torque  | Weekly     |\n| Grease  | Monthly    |",
+   "heading_found": true,
+   "seconds": 2.749
+  },
+  "invoice_0": {
+   "tables": [
+    [
+     [
+      "Description",
+      "Qty",
+      "Unit Price",
+      "Amount"
+     ],
+     [
+      "Filter",
+      "16",
+      "173.01",
+      "2,768.16"
+     ],
+     [
+      "Gadget",
+      "28",
+      "57.65",
+      "1,614.20"
+     ],
+     [
+      "Housing",
+      "8",
+      "146.45",
+      "1,171.60"
+     ],
+     [
+      "Panel",
+      "21",
+      "89.79",
+      "1,885.59"
+     ]
+    ]
+   ],
+   "text": "## Invoice INV-2026-100\n\nCustomer: Example Trading Company 1 Date: 2026-12-10 Terms: Net 30 days Subtotal: 7,439.55 Tax: 743.95 Total Due: 8,183.50\n\n| Description   |   Qty |   Unit Price |   Amount |\n|---------------|-------|--------------|----------|\n| Filter        |    16 |       173.01 | 2,768.16 |\n| Gadget        |    28 |        57.65 | 1,614.20 |\n| Housing       |     8 |       146.45 | 1,171.60 |\n| Panel         |    21 |        89.79 | 1,885.59 |",
+   "heading_found": true,
+   "seconds": 1.675
+  },
+  "scanned_0": {
+   "tables": [
+    [
+     [
+      "Item",
+      "Qty",
+      "Weight"
+     ],
+     [
+      "Filter",
+      "16",
+      "4 kg"
+     ],
+     [
+      "Gadget",
+      "28",
+      "32 kg"
+     ],
+     [
+      "Housing",
+      "8",
+      "36 kg"
+     ],
+     [
+      "Panel",
+      "21",
+      "73 kg"
+     ],
+     [
+      "Switch",
+      "16",
+      "55 kg"
+     ]
+    ]
+   ],
+   "text": "## Delivery Note 1\n\nGoods received at the loading dock are listed below.\n\n| Item    |   Qty | Weight   |\n|---------|-------|----------|\n| Filter  |    16 | 4 kg     |\n| Gadget  |    28 | 32 kg    |\n| Housing |     8 | 36 kg    |\n| Panel   |    21 | 73 kg    |\n| Switch  |    16 | 55 kg    |\n\nPlease sign and return one copy to the office.",
+   "heading_found": true,
+   "seconds": 2.295
+  },
+  "cjk_0": {
+   "tables": [
+    [
+     [
+      "品目",
+      "数量",
+      "単価",
+      "金額"
+     ],
+     [
+      "ねじ",
+      "120",
+      "15",
+      "1800"
+     ],
+     [
+      "ボルト",
+      "80",
+      "25",
+      "2000"
+     ],
+     [
+      "ワッシャー",
+      "200",
+      "5",
+      "1000"
+     ],
+     [
+      "ナット",
+      "150",
+      "8",
+      "1200"
+     ]
+    ]
+   ],
+   "text": "## 在庫レポート\n\n今月の在庫状況を以下に示します。\n\n| 品目    |   数量 |   単価 |   金額 |\n|-------|------|------|------|\n| ねじ    |  120 |   15 | 1800 |\n| ボルト   |   80 |   25 | 2000 |\n| ワッシャー |  200 |    5 | 1000 |\n| ナット   |  150 |    8 | 1200 |\n\n金額は税抜きです。",
+   "heading_found": false,
+   "seconds": 2.617
+  },
+  "ruled_1": {
+   "tables": [
+    [
+     [
+      "Item",
+      "Qty",
+      "Unit Price",
+      "Amount"
+     ],
+     [
+      "Gasket",
+      "35",
+      "133.72",
+      "4,680.20"
+     ],
+     [
+      "Bracket",
+      "23",
+      "201.48",
+      "4,634.04"
+     ],
+     [
+      "Cable",
+      "7",
+      "115.11",
+      "805.77"
+     ],
+     [
+      "Panel",
+      "4",
+      "111.30",
+      "445.20"
+     ],
+     [
+      "Filter",
+      "13",
+      "14.40",
+      "187.20"
+     ]
+    ]
+   ],
+   "text": "## Quarterly Inventory Report 2\n\nThis report summarises stock levels for warehouse 2.\n\n| Item    |   Qty |   Unit Price |   Amount |\n|---------|-------|--------------|----------|\n| Gasket  |    35 |       133.72 | 4,680.20 |\n| Bracket |    23 |       201.48 | 4,634.04 |\n| Cable   |     7 |       115.11 |   805.77 |\n| Panel   |     4 |       111.30 |   445.20 |\n| Filter  |    13 |        14.40 |   187.20 |\n\nAll amounts are in dollars and exclude tax.",
+   "heading_found": true,
+   "seconds": 1.891
+  },
+  "borderless_1": {
+   "tables": [
+    [
+     [
+      "Region",
+      "Orders",
+      "Revenue"
+     ],
+     [
+      "North",
+      "303",
+      "36,639.39"
+     ],
+     [
+      "South",
+      "194",
+      "88,065.73"
+     ],
+     [
+      "East",
+      "514",
+      "71,290.80"
+     ],
+     [
+      "West",
+      "699",
+      "86,296.67"
+     ],
+     [
+      "Central",
+      "213",
+      "26,443.90"
+     ],
+     [
+      "Coastal",
+      "97",
+      "14,737.63"
+     ]
+    ]
+   ],
+   "text": "## Regional Sales Summary 2\n\nSales by region for the current quarter are shown below.\n\n| Region   |   Orders |   Revenue |\n|----------|----------|-----------|\n| North    |      303 | 36,639.39 |\n| South    |      194 | 88,065.73 |\n| East     |      514 | 71,290.80 |\n| West     |      699 | 86,296.67 |\n| Central  |      213 | 26,443.90 |\n| Coastal  |       97 | 14,737.63 |\n\nRevenue figures are preliminary and unaudited.",
+   "heading_found": true,
+   "seconds": 1.767
+  },
+  "span_1": {
+   "tables": [
+    [
+     [
+      "Line",
+      "Shift Output",
+      "Shift Output",
+      "Total"
+     ],
+     [
+      "",
+      "Day",
+      "Night",
+      ""
+     ],
+     [
+      "Alpha",
+      "120",
+      "80",
+      "200"
+     ],
+     [
+      "",
+      "110",
+      "90",
+      "200"
+     ],
+     [
+      "Beta",
+      "95",
+      "65",
+      "160"
+     ],
+     [
+      "",
+      "100",
+      "70",
+      "170"
+     ]
+    ]
+   ],
+   "text": "## Production Schedule 2\n\nPlanned output by line and shift for next week.\n\n| Line   |   Shift Output - Day |   Shift Output - Night |   Total |\n|--------|----------------------|------------------------|---------|\n| Alpha  |                  120 |                     80 |     200 |\n|        |                  110 |                     90 |     200 |\n| Beta   |                   95 |                     65 |     160 |\n|        |                  100 |                     70 |     170 |\n\nTotals include planned maintenance downtime.",
+   "heading_found": true,
+   "seconds": 2.223
+  },
+  "columns_1": {
+   "tables": [
+    [
+     [
+      "Section one describes inspection step 2 in detail.",
+      "Section two covers lubrication intervals for bearings."
+     ],
+     [
+      "Technicians must record torque values after each check.",
+      "Use only the approved synthetic grease for this unit."
+     ],
+     [
+      "Replacement seals are stored in cabinet four.",
+      "Report abnormal vibration to the shift supervisor."
+     ]
+    ],
+    [
+     [
+      "Check",
+      "Interval"
+     ],
+     [
+      "Torque",
+      "Weekly"
+     ],
+     [
+      "Grease",
+      "Monthly"
+     ]
+    ]
+   ],
+   "text": "## Maintenance Bulletin 2\n\n| Section one describes inspection step 2 in detail.      | Section two covers lubrication intervals for bearings.   |\n|---------------------------------------------------------|----------------------------------------------------------|\n| Technicians must record torque values after each check. | Use only the approved synthetic grease for this unit.    |\n| Replacement seals are stored in cabinet four.           | Report abnormal vibration to the shift supervisor.       |\n\n| Check   | Interval   |\n|---------|------------|\n| Torque  | Weekly     |\n| Grease  | Monthly    |",
+   "heading_found": true,
+   "seconds": 1.985
+  },
+  "invoice_1": {
+   "tables": [
+    [
+     [
+      "Description",
+      "Qty",
+      "Unit Price",
+      "Amount"
+     ],
+     [
+      "Gasket",
+      "35",
+      "133.72",
+      "4,680.20"
+     ],
+     [
+      "Bracket",
+      "23",
+      "201.48",
+      "4,634.04"
+     ],
+     [
+      "Cable",
+      "7",
+      "115.11",
+      "805.77"
+     ],
+     [
+      "Panel",
+      "4",
+      "111.30",
+      "445.20"
+     ]
+    ]
+   ],
+   "text": "## Invoice INV-2026-101\n\nCustomer: Example Trading Company 2 Date: 2026-12-11 Terms: Net 30 days Subtotal: 10,565.21 Tax: 1,056.52 Total Due: 11,621.73\n\n| Description   |   Qty |   Unit Price |   Amount |\n|---------------|-------|--------------|----------|\n| Gasket        |    35 |       133.72 | 4,680.20 |\n| Bracket       |    23 |       201.48 | 4,634.04 |\n| Cable         |     7 |       115.11 |   805.77 |\n| Panel         |     4 |       111.30 |   445.20 |",
+   "heading_found": true,
+   "seconds": 1.722
+  },
+  "scanned_1": {
+   "tables": [
+    [
+     [
+      "Item",
+      "Qty",
+      "Weight"
+     ],
+     [
+      "Gasket",
+      "35",
+      "28 kg"
+     ],
+     [
+      "Bracket",
+      "23",
+      "14 kg"
+     ],
+     [
+      "Cable",
+      "7",
+      "74 kg"
+     ],
+     [
+      "Panel",
+      "4",
+      "6 kg"
+     ],
+     [
+      "Filter",
+      "13",
+      "58 kg"
+     ]
+    ]
+   ],
+   "text": "## Delivery Note 2\n\nGoods received at the loading dock are listed below.\n\n| Item    |   Qty | Weight   |\n|---------|-------|----------|\n| Gasket  |    35 | 28 kg    |\n| Bracket |    23 | 14 kg    |\n| Cable   |     7 | 74 kg    |\n| Panel   |     4 | 6 kg     |\n| Filter  |    13 | 58 kg    |\n\nPlease sign and return one copy to the office.",
+   "heading_found": true,
+   "seconds": 2.483
+  },
+  "cjk_1": {
+   "tables": [
+    [
+     [
+      "品目",
+      "数量",
+      "単価",
+      "金額"
+     ],
+     [
+      "ねじ",
+      "120",
+      "15",
+      "1800"
+     ],
+     [
+      "ボルト",
+      "80",
+      "25",
+      "2000"
+     ],
+     [
+      "ワッシャー",
+      "200",
+      "5",
+      "1000"
+     ],
+     [
+      "ナット",
+      "150",
+      "8",
+      "1200"
+     ]
+    ]
+   ],
+   "text": "## 在庫レポート\n\n今月の在庫状況を以下に示します。\n\n| 品目    |   数量 |   単価 |   金額 |\n|-------|------|------|------|\n| ねじ    |  120 |   15 | 1800 |\n| ボルト   |   80 |   25 | 2000 |\n| ワッシャー |  200 |    5 | 1000 |\n| ナット   |  150 |    8 | 1200 |\n\n金額は税抜きです。",
+   "heading_found": false,
+   "seconds": 2.601
+  },
+  "ruled_2": {
+   "tables": [
+    [
+     [
+      "Item",
+      "Qty",
+      "Unit Price",
+      "Amount"
+     ],
+     [
+      "Gadget",
+      "26",
+      "143.37",
+      "3,727.62"
+     ],
+     [
+      "Bracket",
+      "21",
+      "74.49",
+      "1,564.29"
+     ],
+     [
+      "Cable",
+      "27",
+      "191.96",
+      "5,182.92"
+     ],
+     [
+      "Motor",
+      "10",
+      "106.99",
+      "1,069.90"
+     ],
+     [
+      "Sensor",
+      "8",
+      "65.29",
+      "522.32"
+     ]
+    ]
+   ],
+   "text": "## Quarterly Inventory Report 3\n\nThis report summarises stock levels for warehouse 3.\n\n| Item    |   Qty |   Unit Price |   Amount |\n|---------|-------|--------------|----------|\n| Gadget  |    26 |       143.37 | 3,727.62 |\n| Bracket |    21 |        74.49 | 1,564.29 |\n| Cable   |    27 |       191.96 | 5,182.92 |\n| Motor   |    10 |       106.99 | 1,069.90 |\n| Sensor  |     8 |        65.29 |   522.32 |\n\nAll amounts are in dollars and exclude tax.",
+   "heading_found": true,
+   "seconds": 2.668
+  },
+  "borderless_2": {
+   "tables": [
+    [
+     [
+      "Region",
+      "Orders",
+      "Revenue"
+     ],
+     [
+      "North",
+      "772",
+      "9,567.91"
+     ],
+     [
+      "South",
+      "275",
+      "69,231.93"
+     ],
+     [
+      "East",
+      "125",
+      "40,454.85"
+     ],
+     [
+      "West",
+      "99",
+      "76,943.22"
+     ],
+     [
+      "Central",
+      "412",
+      "82,226.72"
+     ],
+     [
+      "Coastal",
+      "93",
+      "50,152.56"
+     ]
+    ]
+   ],
+   "text": "## Regional Sales Summary 3\n\nSales by region for the current quarter are shown below.\n\n| Region   |   Orders |   Revenue |\n|----------|----------|-----------|\n| North    |      772 |  9,567.91 |\n| South    |      275 | 69,231.93 |\n| East     |      125 | 40,454.85 |\n| West     |       99 | 76,943.22 |\n| Central  |      412 | 82,226.72 |\n| Coastal  |       93 | 50,152.56 |\n\nRevenue figures are preliminary and unaudited.",
+   "heading_found": true,
+   "seconds": 2.403
+  },
+  "span_2": {
+   "tables": [
+    [
+     [
+      "Line",
+      "Shift Output",
+      "Shift Output",
+      "Total"
+     ],
+     [
+      "",
+      "Day",
+      "Night",
+      ""
+     ],
+     [
+      "Alpha",
+      "120",
+      "80",
+      "200"
+     ],
+     [
+      "",
+      "110",
+      "90",
+      "200"
+     ],
+     [
+      "Beta",
+      "95",
+      "65",
+      "160"
+     ],
+     [
+      "",
+      "100",
+      "70",
+      "170"
+     ]
+    ]
+   ],
+   "text": "## Production Schedule 3\n\nPlanned output by line and shift for next week.\n\n| Line   |   Shift Output - Day |   Shift Output - Night |   Total |\n|--------|----------------------|------------------------|---------|\n| Alpha  |                  120 |                     80 |     200 |\n|        |                  110 |                     90 |     200 |\n| Beta   |                   95 |                     65 |     160 |\n|        |                  100 |                     70 |     170 |\n\nTotals include planned maintenance downtime.",
+   "heading_found": true,
+   "seconds": 3.018
+  },
+  "columns_2": {
+   "tables": [
+    [
+     [
+      "Section one describes inspection step 3 in detail.",
+      "Section two covers lubrication intervals for bearings."
+     ],
+     [
+      "Technicians must record torque values after each check.",
+      "Use only the approved synthetic grease for this unit."
+     ],
+     [
+      "Replacement seals are stored in cabinet four.",
+      "Report abnormal vibration to the shift supervisor."
+     ]
+    ],
+    [
+     [
+      "Check",
+      "Interval"
+     ],
+     [
+      "Torque",
+      "Weekly"
+     ],
+     [
+      "Grease",
+      "Monthly"
+     ]
+    ]
+   ],
+   "text": "## Maintenance Bulletin 3\n\n| Section one describes inspection step 3 in detail.      | Section two covers lubrication intervals for bearings.   |\n|---------------------------------------------------------|----------------------------------------------------------|\n| Technicians must record torque values after each check. | Use only the approved synthetic grease for this unit.    |\n| Replacement seals are stored in cabinet four.           | Report abnormal vibration to the shift supervisor.       |\n\n| Check   | Interval   |\n|---------|------------|\n| Torque  | Weekly     |\n| Grease  | Monthly    |",
+   "heading_found": true,
+   "seconds": 2.527
+  },
+  "invoice_2": {
+   "tables": [
+    [
+     [
+      "Description",
+      "Qty",
+      "Unit Price",
+      "Amount"
+     ],
+     [
+      "Gadget",
+      "26",
+      "143.37",
+      "3,727.62"
+     ],
+     [
+      "Bracket",
+      "21",
+      "74.49",
+      "1,564.29"
+     ],
+     [
+      "Cable",
+      "27",
+      "191.96",
+      "5,182.92"
+     ],
+     [
+      "Motor",
+      "10",
+      "106.99",
+      "1,069.90"
+     ]
+    ]
+   ],
+   "text": "## Invoice INV-2026-102\n\nCustomer: Example Trading Company 3 Date: 2026-12-12 Terms: Net 30 days Subtotal: 11,544.73 Tax: 1,154.47 Total Due: 12,699.20\n\n| Description   |   Qty |   Unit Price |   Amount |\n|---------------|-------|--------------|----------|\n| Gadget        |    26 |       143.37 | 3,727.62 |\n| Bracket       |    21 |        74.49 | 1,564.29 |\n| Cable         |    27 |       191.96 | 5,182.92 |\n| Motor         |    10 |       106.99 | 1,069.90 |",
+   "heading_found": true,
+   "seconds": 1.854
+  },
+  "scanned_2": {
+   "tables": [
+    [
+     [
+      "Item",
+      "Qty",
+      "Weight"
+     ],
+     [
+      "Gadget",
+      "26",
+      "50 kg"
+     ],
+     [
+      "Bracket",
+      "21",
+      "25 kg"
+     ],
+     [
+      "Cable",
+      "27",
+      "55 kg"
+     ],
+     [
+      "Motor",
+      "10",
+      "19 kg"
+     ],
+     [
+      "Sensor",
+      "8",
+      "37 kg"
+     ]
+    ]
+   ],
+   "text": "## Delivery Note 3\n\nGoods received at the loading dock are listed below.\n\n| Item    |   Qty | Weight   |\n|---------|-------|----------|\n| Gadget  |    26 | 50 kg    |\n| Bracket |    21 | 25 kg    |\n| Cable   |    27 | 55 kg    |\n| Motor   |    10 | 19 kg    |\n| Sensor  |     8 | 37 kg    |\n\nPlease sign and return one copy to the office.",
+   "heading_found": true,
+   "seconds": 2.071
+  },
+  "cjk_2": {
+   "tables": [
+    [
+     [
+      "品目",
+      "数量",
+      "単価",
+      "金額"
+     ],
+     [
+      "ねじ",
+      "120",
+      "15",
+      "1800"
+     ],
+     [
+      "ボルト",
+      "80",
+      "25",
+      "2000"
+     ],
+     [
+      "ワッシャー",
+      "200",
+      "5",
+      "1000"
+     ],
+     [
+      "ナット",
+      "150",
+      "8",
+      "1200"
+     ]
+    ]
+   ],
+   "text": "## 在庫レポート\n\n今月の在庫状況を以下に示します。\n\n| 品目    |   数量 |   単価 |   金額 |\n|-------|------|------|------|\n| ねじ    |  120 |   15 | 1800 |\n| ボルト   |   80 |   25 | 2000 |\n| ワッシャー |  200 |    5 | 1000 |\n| ナット   |  150 |    8 | 1200 |\n\n金額は税抜きです。",
+   "heading_found": false,
+   "seconds": 2.178
+  }
+ }
+}

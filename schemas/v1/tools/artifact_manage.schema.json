@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/tools/artifact_manage.schema.json",
+  "title": "artifact_manage Tool Schema",
+  "description": "Tool contract for artifact_manage (sync, full, R=F D=T I=T O=F). Supports list, info, delete (requires artifact_id + confirm_artifact_id; writes content-free tombstone and unlinks blob when refcount reaches 0), and gc_cache. Consumers MUST extract InputSchema from #/$defs/input and OutputSchema from #/$defs/output.",
+  "$defs": {
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["action"],
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": ["list", "info", "delete", "gc_cache"]
+        },
+        "artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "confirm_artifact_id": {
+          "$ref": "../envelope.schema.json#/$defs/ArtifactID",
+          "description": "Required when action='delete'; MUST equal artifact_id (checked by Go handler)."
+        },
+        "retention_filter": { "$ref": "../envelope.schema.json#/$defs/RetentionClass" },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 50
+        },
+        "cursor": { "$ref": "../cursor_ref.schema.json#/$defs/CursorToken" },
+        "_ack": { "$ref": "../envelope.schema.json#/$defs/AckFlag" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "action": { "const": "info" } }, "required": ["action"] },
+          "then": { "required": ["artifact_id"] }
+        },
+        {
+          "if": { "properties": { "action": { "const": "delete" } }, "required": ["action"] },
+          "then": { "required": ["artifact_id", "confirm_artifact_id"] }
+        }
+      ]
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "action",
+        "docstore_used_bytes",
+        "docstore_quota_bytes"
+      ],
+      "properties": {
+        "action": { "type": "string", "enum": ["list", "info", "delete", "gc_cache"] },
+        "artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "artifact": { "$ref": "../artifact.schema.json#/$defs/ArtifactSummary" },
+        "deleted": { "type": "boolean" },
+        "blob_unlinked": { "type": "boolean" },
+        "freed_bytes": { "type": "integer", "minimum": 0 },
+        "docstore_used_bytes": { "type": "integer", "minimum": 0 },
+        "docstore_quota_bytes": { "type": "integer", "minimum": 1 },
+        "artifacts": {
+          "type": "array",
+          "items": { "$ref": "../artifact.schema.json#/$defs/ArtifactSummary" },
+          "maxItems": 200
+        },
+        "next_cursor": { "$ref": "../cursor_ref.schema.json#/$defs/CursorToken" },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      }
+    }
+  }
+}

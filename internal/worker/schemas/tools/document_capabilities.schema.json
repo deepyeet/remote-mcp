@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/tools/document_capabilities.schema.json",
+  "title": "document_capabilities Tool Schema",
+  "description": "Tool contract for document_capabilities (sync, read/full, R=T D=F I=T O=F). Consumers MUST extract InputSchema from #/$defs/input and OutputSchema from #/$defs/output. Never returns host paths or raw hostnames.",
+  "$defs": {
+    "Limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_input_bytes", "max_job_output_bytes", "sync_timeout_ms", "max_wait_ms", "max_render_images", "max_render_total_bytes"],
+      "properties": {
+        "max_input_bytes": { "type": "integer", "minimum": 1 },
+        "max_job_output_bytes": { "type": "integer", "minimum": 1 },
+        "max_docstore_bytes": { "type": "integer", "minimum": 1 },
+        "max_principal_bytes": { "type": "integer", "minimum": 1 },
+        "sync_timeout_ms": { "type": "integer", "minimum": 1000, "maximum": 25000 },
+        "max_wait_ms": { "type": "integer", "minimum": 0, "maximum": 20000 },
+        "max_render_images": { "type": "integer", "const": 4 },
+        "max_render_total_bytes": { "type": "integer", "minimum": 1, "maximum": 2516582 }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "include_models": {
+          "type": "boolean",
+          "default": true,
+          "description": "Include verified model digests and status."
+        },
+        "include_licenses": {
+          "type": "boolean",
+          "default": false,
+          "description": "Include engine and model license identifiers."
+        },
+        "_ack": { "$ref": "../envelope.schema.json#/$defs/AckFlag" }
+      }
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "worker_ok",
+        "deployment_profile",
+        "arch",
+        "document_access",
+        "heavy_slots",
+        "light_slots",
+        "engines",
+        "models",
+        "limits",
+        "warnings"
+      ],
+      "properties": {
+        "worker_ok": { "type": "boolean" },
+        "deployment_profile": { "$ref": "../envelope.schema.json#/$defs/DeploymentProfile" },
+        "arch": { "$ref": "../envelope.schema.json#/$defs/Arch" },
+        "document_access": { "$ref": "../envelope.schema.json#/$defs/DocumentAccess" },
+        "image_digest": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "heavy_slots": { "type": "integer", "minimum": 0, "maximum": 4 },
+        "light_slots": { "type": "integer", "minimum": 0, "maximum": 8 },
+        "engines": {
+          "type": "array",
+          "items": { "$ref": "../worker_frames.schema.json#/$defs/EngineCapability" },
+          "maxItems": 64
+        },
+        "models": {
+          "type": "array",
+          "items": { "$ref": "../worker_frames.schema.json#/$defs/ModelCapability" },
+          "maxItems": 64
+        },
+        "limits": { "$ref": "#/$defs/Limits" },
+        "warnings": { "$ref": "../envelope.schema.json#/$defs/WarningsList" },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      }
+    }
+  }
+}

@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://remote-mcp.local/schemas/v1/tools/document_search.schema.json",
+  "title": "document_search Tool Schema",
+  "description": "Tool contract for document_search (sync, read/full, R=T D=F I=T O=F; document scope in v1.0, corpus scope in v1.1). Enforces source requirement when scope='document'. Consumers MUST extract InputSchema from #/$defs/input and OutputSchema from #/$defs/output.",
+  "$defs": {
+    "SearchResultItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["artifact_id", "page", "bbox", "excerpt", "basis", "confidence_summary", "ref"],
+      "properties": {
+        "artifact_id": { "$ref": "../envelope.schema.json#/$defs/ArtifactID" },
+        "page": { "$ref": "../envelope.schema.json#/$defs/PageNumber" },
+        "bbox": { "$ref": "../envelope.schema.json#/$defs/PdfRect" },
+        "section": { "type": "string", "maxLength": 256 },
+        "excerpt": { "type": "string", "maxLength": 1024 },
+        "basis": { "type": "string", "enum": ["native", "ocr", "hybrid", "metadata"] },
+        "confidence_summary": { "$ref": "../envelope.schema.json#/$defs/ConfidenceSummary" },
+        "ref": { "$ref": "../cursor_ref.schema.json#/$defs/HitRefToken" }
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope", "query"],
+      "properties": {
+        "scope": {
+          "type": "string",
+          "enum": ["document", "corpus"]
+        },
+        "source": {
+          "$ref": "../envelope.schema.json#/$defs/SourceRef",
+          "description": "Required when scope='document'; forbidden when scope='corpus'."
+        },
+        "query": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "hidden_text_policy": { "$ref": "../envelope.schema.json#/$defs/HiddenTextPolicy" },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100,
+          "default": 20
+        },
+        "cursor": { "$ref": "../cursor_ref.schema.json#/$defs/CursorToken" },
+        "password_ref": { "$ref": "../envelope.schema.json#/$defs/PasswordRef" },
+        "_ack": { "$ref": "../envelope.schema.json#/$defs/AckFlag" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "scope": { "const": "document" } }, "required": ["scope"] },
+          "then": { "required": ["source"] }
+        },
+        {
+          "if": { "properties": { "scope": { "const": "corpus" } }, "required": ["scope"] },
+          "then": { "not": { "required": ["source"] } }
+        }
+      ]
+    },
+    "output": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hit_count",
+        "unusable_pages",
+        "hidden_text_findings",
+        "results",
+        "content_warning",
+        "truncated"
+      ],
+      "properties": {
+        "hit_count": { "type": "integer", "minimum": 0 },
+        "corpus_coverage_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+        "unusable_pages": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/PageNumber" },
+          "maxItems": 2000
+        },
+        "hidden_text_findings": {
+          "type": "array",
+          "items": { "$ref": "../envelope.schema.json#/$defs/HiddenTextFinding" },
+          "maxItems": 256
+        },
+        "results": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SearchResultItem" },
+          "maxItems": 100
+        },
+        "content_warning": { "$ref": "../envelope.schema.json#/$defs/ContentWarning" },
+        "truncated": { "type": "boolean" },
+        "truncation": { "$ref": "../envelope.schema.json#/$defs/TruncationMeta" },
+        "next_cursor": { "$ref": "../cursor_ref.schema.json#/$defs/CursorToken" },
+        "executed_on": { "$ref": "../envelope.schema.json#/$defs/ExecutedOn" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "truncated": { "const": true } }, "required": ["truncated"] },
+          "then": { "required": ["truncation"] },
+          "else": { "not": { "required": ["truncation"] } }
+        }
+      ]
+    }
+  }
+}

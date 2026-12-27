@@ -1,0 +1,219 @@
+{
+  "$defs": {
+    "cursor_ref__CursorToken": {
+      "description": "Opaque versioned token formatted as 'v1:' followed by unpadded RFC 4648 base64url-encoded UTF-8 JSON conforming to #/$defs/CursorPayload.",
+      "maxLength": 4096,
+      "minLength": 5,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^v1:[A-Za-z0-9_-]+$",
+      "type": "string"
+    },
+    "cursor_ref__HitRefToken": {
+      "description": "Opaque versioned hit reference token formatted as 'v1:' followed by unpadded base64url JSON with kind='hit_ref'.",
+      "maxLength": 4096,
+      "minLength": 5,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^v1:[A-Za-z0-9_-]+$",
+      "type": "string"
+    },
+    "document_extract__IncludeKind": {
+      "enum": [
+        "text",
+        "layout",
+        "tables",
+        "images",
+        "attachments",
+        "metadata",
+        "links",
+        "annotations"
+      ],
+      "type": "string"
+    },
+    "envelope__AckFlag": {
+      "description": "Opt-in slim acknowledgement flag consumed by mcpserver before tool execution; returns scalar summary instead of full payload.",
+      "type": "boolean"
+    },
+    "envelope__HiddenTextPolicy": {
+      "default": "strip_and_flag",
+      "description": "Prompt-injection mitigation policy for detected hidden text layers/channels (Tr 3, white-on-white, off-CropBox, hidden OCG).",
+      "enum": [
+        "strip_and_flag",
+        "include_flagged"
+      ],
+      "type": "string"
+    },
+    "envelope__PageRange": {
+      "description": "1-indexed page selection grammar (e.g. '1', '1-3,5,10-'). Enforces 1-indexed positive integers (rejecting page 0 and trailing newlines); semantic range ordering (start <= end) and page_count bounds are enforced in Go/Python validators.",
+      "maxLength": 256,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[1-9][0-9]*(-([1-9][0-9]*)?)?(,[1-9][0-9]*(-([1-9][0-9]*)?)?)*$",
+      "type": "string"
+    },
+    "envelope__PasswordRef": {
+      "description": "Opaque lookup key into host password_refs_file (0600). Inline passwords are strictly forbidden.",
+      "maxLength": 128,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[A-Za-z0-9._:-]{1,128}$",
+      "type": "string"
+    },
+    "envelope__PdfRect": {
+      "description": "Canonical PDF rectangle [x0, y0, x1, y1] (exact length 4) in visible post-/Rotate CropBox top-left origin PDF points (1/72 in). Semantic validator enforces finite >= 0, non-bool, x0 < x1, y0 < y1, and optional page bounds.",
+      "items": false,
+      "maxItems": 4,
+      "minItems": 4,
+      "prefixItems": [
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        },
+        {
+          "minimum": 0,
+          "type": "number"
+        }
+      ],
+      "type": "array"
+    },
+    "envelope__SourceRef": {
+      "description": "Input document source: either an ArtifactID (sha256:<64hex>) or a server-side path confined to configured allowed_roots via Go openat2. Go normalizes all host paths to ArtifactID before worker UDS dispatch.",
+      "maxLength": 4096,
+      "minLength": 1,
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^[^\\x00\\r\\n]+$",
+      "type": "string"
+    }
+  },
+  "$id": "https://remote-mcp.local/schemas/v1/bundled/document_extract.input.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "format": {
+            "const": "markdown"
+          }
+        },
+        "required": [
+          "format"
+        ]
+      },
+      "then": {
+        "properties": {
+          "include": {
+            "items": {
+              "enum": [
+                "text",
+                "layout",
+                "tables",
+                "metadata",
+                "links",
+                "annotations"
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "format": {
+            "const": "rows"
+          }
+        },
+        "required": [
+          "format"
+        ]
+      },
+      "then": {
+        "properties": {
+          "include": {
+            "items": {
+              "const": "tables"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "description": "Standalone bundled JSON Schema 2020-12 input contract for document_extract. Generated deterministically from schemas/v1/tools/document_extract.schema.json#/$defs/input by schemas/v1/bundle.py. Do not edit manually.",
+  "properties": {
+    "_ack": {
+      "$ref": "#/$defs/envelope__AckFlag"
+    },
+    "cursor": {
+      "$ref": "#/$defs/cursor_ref__CursorToken"
+    },
+    "format": {
+      "default": "json",
+      "enum": [
+        "json",
+        "markdown",
+        "rows"
+      ],
+      "type": "string"
+    },
+    "hidden_text_policy": {
+      "$ref": "#/$defs/envelope__HiddenTextPolicy"
+    },
+    "include": {
+      "default": [
+        "text"
+      ],
+      "description": "Content kinds to extract. Defaults to ['text'] for format='json'|'markdown', and normalizes to ['tables'] when format='rows' and include is omitted.",
+      "items": {
+        "$ref": "#/$defs/document_extract__IncludeKind"
+      },
+      "maxItems": 8,
+      "minItems": 1,
+      "type": "array",
+      "uniqueItems": true
+    },
+    "max_bytes": {
+      "default": 131072,
+      "maximum": 524288,
+      "minimum": 1024,
+      "type": "integer"
+    },
+    "pages": {
+      "$ref": "#/$defs/envelope__PageRange"
+    },
+    "password_ref": {
+      "$ref": "#/$defs/envelope__PasswordRef"
+    },
+    "ref": {
+      "$ref": "#/$defs/cursor_ref__HitRefToken"
+    },
+    "region": {
+      "$ref": "#/$defs/envelope__PdfRect"
+    },
+    "source": {
+      "$ref": "#/$defs/envelope__SourceRef"
+    }
+  },
+  "required": [
+    "source"
+  ],
+  "title": "document_extract (input)",
+  "type": "object"
+}

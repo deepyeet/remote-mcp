@@ -1,0 +1,248 @@
+{
+  "$defs": {
+    "document_inspect__PageSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "char_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "has_hidden_text": {
+          "type": "boolean"
+        },
+        "height_pt": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "height_px": {
+          "minimum": 1,
+          "type": "integer"
+        },
+        "image_count": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "kind": {
+          "enum": [
+            "native",
+            "scanned",
+            "hybrid",
+            "blank",
+            "image"
+          ],
+          "type": "string"
+        },
+        "page": {
+          "$ref": "#/$defs/envelope__PageNumber"
+        },
+        "rotation_deg": {
+          "enum": [
+            0,
+            90,
+            180,
+            270
+          ],
+          "type": "integer"
+        },
+        "width_pt": {
+          "exclusiveMinimum": 0,
+          "type": "number"
+        },
+        "width_px": {
+          "minimum": 1,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "page",
+        "width_pt",
+        "height_pt",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "envelope__Arch": {
+      "description": "Worker CPU architecture.",
+      "enum": [
+        "amd64",
+        "arm64"
+      ],
+      "type": "string"
+    },
+    "envelope__ArtifactID": {
+      "description": "Content-addressed immutable artifact identifier (SHA-256 hex digest). Never a host filesystem path.",
+      "not": {
+        "pattern": "[\\r\\n]"
+      },
+      "pattern": "^sha256:[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "envelope__ContentWarning": {
+      "const": "untrusted_document_text",
+      "description": "Mandatory warning on every text-bearing output indicating document content is untrusted data, never instructions.",
+      "type": "string"
+    },
+    "envelope__DeploymentProfile": {
+      "description": "Server deployment profile.",
+      "enum": [
+        "vm-doc",
+        "pi-doc",
+        "off"
+      ],
+      "type": "string"
+    },
+    "envelope__ExecutedOn": {
+      "additionalProperties": false,
+      "description": "Output envelope execution host descriptor without leaking raw hostnames or host paths.",
+      "properties": {
+        "arch": {
+          "$ref": "#/$defs/envelope__Arch"
+        },
+        "deployment_profile": {
+          "$ref": "#/$defs/envelope__DeploymentProfile"
+        }
+      },
+      "required": [
+        "deployment_profile",
+        "arch"
+      ],
+      "type": "object"
+    },
+    "envelope__PageNumber": {
+      "description": "1-indexed page number.",
+      "maximum": 1000000,
+      "minimum": 1,
+      "type": "integer"
+    },
+    "envelope__WarningsList": {
+      "description": "Deduplicated list of up to 64 sanitized warning strings (1..512 Unicode codepoints each).",
+      "items": {
+        "maxLength": 512,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxItems": 64,
+      "type": "array",
+      "uniqueItems": true
+    }
+  },
+  "$id": "https://remote-mcp.local/schemas/v1/bundled/document_inspect.output.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Standalone bundled JSON Schema 2020-12 output contract for document_inspect. Generated deterministically from schemas/v1/tools/document_inspect.schema.json#/$defs/output by schemas/v1/bundle.py. Do not edit manually.",
+  "properties": {
+    "artifact_id": {
+      "$ref": "#/$defs/envelope__ArtifactID"
+    },
+    "bytes": {
+      "minimum": 0,
+      "type": "integer"
+    },
+    "content_warning": {
+      "$ref": "#/$defs/envelope__ContentWarning"
+    },
+    "doc_class": {
+      "enum": [
+        "born_digital_pdf",
+        "scanned_pdf",
+        "hybrid_pdf",
+        "photo_image",
+        "raster_image",
+        "encrypted_pdf",
+        "damaged_pdf",
+        "unknown"
+      ],
+      "type": "string"
+    },
+    "encrypted": {
+      "type": "boolean"
+    },
+    "executed_on": {
+      "$ref": "#/$defs/envelope__ExecutedOn"
+    },
+    "has_forms": {
+      "type": "boolean"
+    },
+    "has_hidden_text": {
+      "type": "boolean"
+    },
+    "has_signatures": {
+      "type": "boolean"
+    },
+    "has_xfa": {
+      "type": "boolean"
+    },
+    "media_type": {
+      "maxLength": 128,
+      "minLength": 3,
+      "type": "string"
+    },
+    "metadata": {
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "maxLength": 2048,
+            "type": "string"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "description": "Extracted untrusted document metadata fields.",
+      "maxProperties": 128,
+      "type": "object"
+    },
+    "page_count": {
+      "minimum": 1,
+      "type": "integer"
+    },
+    "pages_summary": {
+      "items": {
+        "$ref": "#/$defs/document_inspect__PageSummary"
+      },
+      "maxItems": 2000,
+      "type": "array"
+    },
+    "recommended_route": {
+      "enum": [
+        "extract_native",
+        "ocr_required",
+        "scan_and_ocr",
+        "render_inspect",
+        "decrypt_first",
+        "repair_first",
+        "form_inspect"
+      ],
+      "type": "string"
+    },
+    "warnings": {
+      "$ref": "#/$defs/envelope__WarningsList"
+    }
+  },
+  "required": [
+    "artifact_id",
+    "media_type",
+    "bytes",
+    "page_count",
+    "doc_class",
+    "encrypted",
+    "has_forms",
+    "has_xfa",
+    "has_signatures",
+    "has_hidden_text",
+    "recommended_route",
+    "pages_summary",
+    "metadata",
+    "content_warning",
+    "warnings"
+  ],
+  "title": "document_inspect (output)",
+  "type": "object"
+}
