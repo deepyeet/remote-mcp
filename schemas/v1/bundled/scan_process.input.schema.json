@@ -128,6 +128,7 @@
     },
     "dewarp_engine": {
       "default": "legacy",
+      "description": "Straightening engine used when dewarp is auto or force. legacy (default): general use. fragment: receipts with a gentle, even bend; usually declines strong bends and dense two-column pages. elastic: receipts with a stronger or uneven bend; declines most pages. Only the chosen engine runs. If it cannot improve a page, that page is returned unstraightened and the scan manifest gives the reason.",
       "enum": [
         "legacy",
         "elastic",

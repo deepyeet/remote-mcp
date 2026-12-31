@@ -78,7 +78,7 @@ var definitions = []definition{
 	{"form_inspect", "read", protocol.AccessRead, readOnly(),
 		"Inspect PDF form structure: AcroForm/XFA/flat fields, signature and DocMDP status, JS calculations (never executed)." + untrustedNote},
 	{"scan_process", "process", protocol.AccessFull, asyncMutating(),
-		"Process scanned pages/photos (receipt, photo, form, manual profiles): detect corners, dewarp, enhance, optionally assemble a PDF, with review items for low-confidence corners." + asyncNote},
+		"Process scanned pages/photos (receipt, photo, form, manual profiles): detect corners, straighten curved pages (dewarp, with a choice of dewarp_engine), enhance, optionally assemble a PDF, with review items for low-confidence corners." + asyncNote},
 	{"image_process", "process", protocol.AccessFull, asyncMutating(),
 		"Apply image operations (resize, rotate, crop, convert, strip metadata, contact sheet, perceptual hash) in EXIF-normalized pixel coordinates." + asyncNote},
 	{"image_stitch", "process", protocol.AccessFull, asyncMutating(),
