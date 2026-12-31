@@ -3158,3 +3158,77 @@ func TestReviewItemCandidateQuads(t *testing.T) {
 		}
 	}
 }
+
+func TestDewarpEngineContract(t *testing.T) {
+	src := "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	hash := func(tool string, args map[string]any) string {
+		t.Helper()
+		h, err := ComputeCanonicalHash(tool, args)
+		if err != nil {
+			t.Fatalf("ComputeCanonicalHash(%s, %v): %v", tool, args, err)
+		}
+		return h
+	}
+	scanOmitted := hash("scan_process", map[string]any{
+		"sources": []any{src}, "profile": "receipt",
+	})
+	scanLegacy := hash("scan_process", map[string]any{
+		"sources": []any{src}, "profile": "receipt",
+		"dewarp_engine": "legacy",
+	})
+	scanElastic := hash("scan_process", map[string]any{
+		"sources": []any{src}, "profile": "receipt",
+		"dewarp_engine": "elastic",
+	})
+	if scanOmitted != scanLegacy {
+		t.Fatalf("scan omitted hash %s != explicit legacy %s",
+			scanOmitted, scanLegacy)
+	}
+	if scanOmitted == scanElastic {
+		t.Fatal("scan elastic hash equals legacy hash")
+	}
+	for _, recipe := range []string{
+		"receipt_archive", "photo_scan", "book_scan",
+	} {
+		omitted := hash("document_pipeline", map[string]any{
+			"recipe": recipe, "inputs": []any{src},
+		})
+		empty := hash("document_pipeline", map[string]any{
+			"recipe": recipe, "inputs": []any{src},
+			"params": map[string]any{},
+		})
+		legacy := hash("document_pipeline", map[string]any{
+			"recipe": recipe, "inputs": []any{src},
+			"params": map[string]any{"dewarp_engine": "legacy"},
+		})
+		elastic := hash("document_pipeline", map[string]any{
+			"recipe": recipe, "inputs": []any{src},
+			"params": map[string]any{"dewarp_engine": "elastic"},
+		})
+		if omitted != empty || omitted != legacy {
+			t.Fatalf("%s omitted/empty/legacy hashes differ: %s %s %s",
+				recipe, omitted, empty, legacy)
+		}
+		if omitted == elastic {
+			t.Fatalf("%s elastic hash equals legacy hash", recipe)
+		}
+		if err := ValidatePipelineArgs(map[string]any{
+			"recipe": recipe, "inputs": []any{src},
+			"params": map[string]any{"dewarp_engine": "fragment"},
+		}); err != nil {
+			t.Fatalf("%s fragment rejected: %v", recipe, err)
+		}
+		if err := ValidatePipelineArgs(map[string]any{
+			"recipe": recipe, "inputs": []any{src},
+			"params": map[string]any{"dewarp_engine": "neural"},
+		}); err == nil {
+			t.Fatalf("%s invalid dewarp_engine accepted", recipe)
+		}
+	}
+	if err := ValidatePipelineArgs(map[string]any{
+		"recipe": "tax_evidence_pack", "inputs": []any{src},
+		"params": map[string]any{"dewarp_engine": "elastic"},
+	}); err == nil {
+		t.Fatal("tax_evidence_pack accepted dewarp_engine")
+	}
+}

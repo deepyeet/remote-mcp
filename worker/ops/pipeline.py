@@ -83,6 +83,8 @@ _PARAM_SPECS: dict[str, dict[str, tuple[str, Any, Any]]] = {
         "output_type": ("enum", "pdfa-2b", {"pdfa-2b", "pdf"}),
         "variants": ("variants", None, None),
         "dewarp": ("enum", "auto", {"auto", "off", "force"}),
+        "dewarp_engine": ("enum", "legacy",
+                          {"legacy", "elastic", "fragment"}),
         "extract_kv": ("bool", True, None),
         "assemble_pdf": ("bool", True, None),
         "contact_sheet": ("bool", True, None),
@@ -91,6 +93,8 @@ _PARAM_SPECS: dict[str, dict[str, tuple[str, Any, Any]]] = {
     "photo_scan": {
         "variants": ("variants", None, None),
         "dewarp": ("enum", "auto", {"auto", "off", "force"}),
+        "dewarp_engine": ("enum", "legacy",
+                          {"legacy", "elastic", "fragment"}),
         "assemble_pdf": ("bool", True, None),
         "enhance_color": ("bool", True, None),
         "contact_sheet": ("bool", True, None),
@@ -128,6 +132,8 @@ _PARAM_SPECS: dict[str, dict[str, tuple[str, Any, Any]]] = {
     "book_scan": {
         "languages": ("languages", None, None),
         "dewarp": ("enum", "auto", {"auto", "off", "force"}),
+        "dewarp_engine": ("enum", "legacy",
+                          {"legacy", "elastic", "fragment"}),
         "split_two_up": ("bool", False, None),
         "detect_blank_pages": ("bool", True, None),
         "variants": ("variants", None, None),

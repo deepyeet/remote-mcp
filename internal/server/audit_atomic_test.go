@@ -104,3 +104,19 @@ func TestSummarizeDocumentArgsMaskCardDigitsBool(t *testing.T) {
 		t.Fatalf("audit summary leaked non-bool value: %s", blob)
 	}
 }
+
+func TestSummarizeDocumentArgsDewarpEngine(t *testing.T) {
+	out := SummarizeDocumentArgsForTool(
+		"scan_process",
+		json.RawMessage(`{"dewarp_engine": "elastic", "dewarp": "auto"}`))
+	if out["dewarp_engine"] != "elastic" {
+		t.Fatalf("valid dewarp_engine not recorded: %v", out)
+	}
+	out = SummarizeDocumentArgsForTool(
+		"scan_process",
+		json.RawMessage(`{"dewarp_engine": "sentinel-value"}`))
+	blob, _ := json.Marshal(out)
+	if strings.Contains(string(blob), "sentinel-value") {
+		t.Fatalf("audit summary leaked invalid dewarp_engine: %s", blob)
+	}
+}

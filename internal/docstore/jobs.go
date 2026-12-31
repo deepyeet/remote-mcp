@@ -80,7 +80,7 @@ func CanonicalArgsHash(tool string, args map[string]any, resolved map[string]str
 // properties for the async tools. Unknown top-level keys are rejected
 // at Submit rather than silently hashed into a job nobody can run.
 var asyncToolInputKeys = map[string]map[string]bool{
-	"scan_process":       keySet("_ack", "assemble_pdf", "dewarp", "idempotency_key", "profile", "quad_overrides", "sources", "variants", "wait_ms"),
+	"scan_process":       keySet("_ack", "assemble_pdf", "dewarp", "dewarp_engine", "idempotency_key", "profile", "quad_overrides", "sources", "variants", "wait_ms"),
 	"image_process":      keySet("_ack", "idempotency_key", "ops", "preserve_icc", "sources", "wait_ms"),
 	"image_stitch":       keySet("_ack", "engine", "idempotency_key", "mode", "ordered", "sources", "wait_ms"),
 	"document_ocr":       keySet("_ack", "engine", "extract_kv", "idempotency_key", "languages", "mask_card_digits", "mode", "output_type", "password_ref", "sidecars", "source", "wait_ms"),

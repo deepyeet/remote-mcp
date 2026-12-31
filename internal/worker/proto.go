@@ -4799,12 +4799,12 @@ func validatePipelineOverrides(ov map[string]any) error {
 
 // pipelineRecipeAllowedParams mirrors schemas/v1/tools/document_pipeline.schema.json (R4-4).
 var pipelineRecipeAllowedParams = map[string]map[string]struct{}{
-	"receipt_archive":   {"languages": {}, "output_type": {}, "variants": {}, "dewarp": {}, "extract_kv": {}, "assemble_pdf": {}, "contact_sheet": {}, "mask_card_digits": {}},
-	"photo_scan":        {"variants": {}, "dewarp": {}, "assemble_pdf": {}, "enhance_color": {}, "contact_sheet": {}},
+	"receipt_archive":   {"languages": {}, "output_type": {}, "variants": {}, "dewarp": {}, "dewarp_engine": {}, "extract_kv": {}, "assemble_pdf": {}, "contact_sheet": {}, "mask_card_digits": {}},
+	"photo_scan":        {"variants": {}, "dewarp": {}, "dewarp_engine": {}, "assemble_pdf": {}, "enhance_color": {}, "contact_sheet": {}},
 	"searchable_pdf":    {"languages": {}, "engine": {}, "ocr_mode": {}, "output_type": {}, "sidecars": {}, "mask_card_digits": {}},
 	"tax_evidence_pack": {"languages": {}, "date_from": {}, "date_to": {}, "label": {}, "detect_duplicates": {}, "include_originals_index": {}, "output_type": {}},
 	"publish_clean":     {"strip": {}, "optimize_profile": {}, "linearize": {}, "redact_targets": {}, "preview_artifact_id": {}, "preview_binding_hash": {}, "explicit_bboxes_only": {}},
-	"book_scan":         {"languages": {}, "dewarp": {}, "split_two_up": {}, "detect_blank_pages": {}, "variants": {}, "output_type": {}},
+	"book_scan":         {"languages": {}, "dewarp": {}, "dewarp_engine": {}, "split_two_up": {}, "detect_blank_pages": {}, "variants": {}, "output_type": {}},
 	"stitch_and_ocr":    {"stitch_mode": {}, "ordered": {}, "stitch_engine": {}, "languages": {}, "extract_kv": {}, "output_type": {}},
 	"form_fill_batch":   {"template_artifact_id": {}, "records": {}, "appearance_strategy": {}, "flatten": {}, "allow_invalidate_signatures": {}, "render_verify": {}},
 	"image_batch":       {"ops": {}, "preserve_icc": {}, "contact_sheet": {}},
@@ -4814,6 +4814,7 @@ var pipelineRecipeAllowedParams = map[string]map[string]struct{}{
 var pipelineParamEnums = map[string]map[string]struct{}{
 	"output_type":      {"pdfa-2b": {}, "pdf": {}},
 	"dewarp":           {"auto": {}, "off": {}, "force": {}},
+	"dewarp_engine":    {"legacy": {}, "elastic": {}, "fragment": {}},
 	"ocr_mode":         {"skip_text": {}, "redo_ocr": {}, "force_ocr": {}},
 	"optimize_profile": {"lossless": {}, "balanced": {}, "compact": {}},
 	"stitch_mode":      {"long_receipt": {}, "document_tile": {}, "panorama": {}},
@@ -6134,7 +6135,7 @@ var toolDefaults = map[string]map[string]any{
 	"document_render":       {"dpi": 150, "contact_sheet": false, "max_images": 4},
 	"document_compare":      {},
 	"form_inspect":          {"detect_flat_labels": false, "verify_signatures": true},
-	"scan_process":          {"variants": []any{"archival_color"}, "dewarp": "auto", "assemble_pdf": true, "wait_ms": 0},
+	"scan_process":          {"variants": []any{"archival_color"}, "dewarp": "auto", "dewarp_engine": "legacy", "assemble_pdf": true, "wait_ms": 0},
 	"image_process":         {"preserve_icc": true, "wait_ms": 0},
 	"image_stitch":          {"ordered": true, "engine": "constrained", "wait_ms": 0},
 	"document_ocr":          {"languages": []any{"auto"}, "engine": "auto", "mode": "skip_text", "output_type": "pdfa-2b", "extract_kv": "none", "mask_card_digits": true, "wait_ms": 0},
@@ -6258,12 +6259,12 @@ var documentTransformOpDefaults = map[string]map[string]any{
 }
 
 var pipelineParamsDefaults = map[string]map[string]any{
-	"receipt_archive":   {"output_type": "pdfa-2b", "dewarp": "auto", "extract_kv": true, "assemble_pdf": true, "contact_sheet": true, "mask_card_digits": true},
-	"photo_scan":        {"dewarp": "auto", "assemble_pdf": true, "enhance_color": true, "contact_sheet": true},
+	"receipt_archive":   {"output_type": "pdfa-2b", "dewarp": "auto", "dewarp_engine": "legacy", "extract_kv": true, "assemble_pdf": true, "contact_sheet": true, "mask_card_digits": true},
+	"photo_scan":        {"dewarp": "auto", "dewarp_engine": "legacy", "assemble_pdf": true, "enhance_color": true, "contact_sheet": true},
 	"searchable_pdf":    {"ocr_mode": "skip_text", "output_type": "pdfa-2b", "mask_card_digits": true},
 	"tax_evidence_pack": {"detect_duplicates": true, "include_originals_index": true, "output_type": "pdfa-2b"},
 	"publish_clean":     {"optimize_profile": "lossless", "linearize": true, "explicit_bboxes_only": false},
-	"book_scan":         {"dewarp": "auto", "split_two_up": false, "detect_blank_pages": true, "output_type": "pdfa-2b"},
+	"book_scan":         {"dewarp": "auto", "dewarp_engine": "legacy", "split_two_up": false, "detect_blank_pages": true, "output_type": "pdfa-2b"},
 	"stitch_and_ocr":    {"stitch_mode": "long_receipt", "ordered": true, "stitch_engine": "constrained", "extract_kv": "receipt", "output_type": "pdfa-2b"},
 	"form_fill_batch":   {"flatten": false, "allow_invalidate_signatures": false, "render_verify": true},
 	"image_batch":       {"preserve_icc": true, "contact_sheet": false},

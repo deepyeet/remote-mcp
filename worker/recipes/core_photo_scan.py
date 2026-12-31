@@ -47,6 +47,7 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                 "profile": "photo",
                 "variants": variants,
                 "dewarp": params["dewarp"],
+                "dewarp_engine": params["dewarp_engine"],
                 "assemble_pdf": True,
             }
             quad = runner.quad_override_for(inp)

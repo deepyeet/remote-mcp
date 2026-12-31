@@ -1470,3 +1470,56 @@ def test_u_ds3_mask_card_digits_defaults_materialize() -> None:
     assert "mask_card_digits" not in (
         proto._PIPELINE_RECIPE_ALLOWED_PARAMS["photo_scan"]
     )
+
+
+def test_dewarp_engine_hashing_and_validation() -> None:
+    src = "sha256:" + "1" * 64
+    omitted = proto.compute_canonical_hash(
+        "scan_process", {"sources": [src], "profile": "receipt"}
+    )
+    legacy = proto.compute_canonical_hash(
+        "scan_process",
+        {"sources": [src], "profile": "receipt",
+         "dewarp_engine": "legacy"},
+    )
+    elastic = proto.compute_canonical_hash(
+        "scan_process",
+        {"sources": [src], "profile": "receipt",
+         "dewarp_engine": "elastic"},
+    )
+    assert omitted == legacy
+    assert omitted != elastic
+    for recipe in ("receipt_archive", "photo_scan", "book_scan"):
+        base = proto.compute_canonical_hash(
+            "document_pipeline", {"recipe": recipe, "inputs": [src]}
+        )
+        empty = proto.compute_canonical_hash(
+            "document_pipeline",
+            {"recipe": recipe, "inputs": [src], "params": {}},
+        )
+        explicit = proto.compute_canonical_hash(
+            "document_pipeline",
+            {"recipe": recipe, "inputs": [src],
+             "params": {"dewarp_engine": "legacy"}},
+        )
+        other = proto.compute_canonical_hash(
+            "document_pipeline",
+            {"recipe": recipe, "inputs": [src],
+             "params": {"dewarp_engine": "elastic"}},
+        )
+        assert base == empty == explicit, recipe
+        assert base != other, recipe
+        proto.validate_pipeline_args({
+            "recipe": recipe, "inputs": [src],
+            "params": {"dewarp_engine": "fragment"},
+        })
+        with pytest.raises(Exception):
+            proto.validate_pipeline_args({
+                "recipe": recipe, "inputs": [src],
+                "params": {"dewarp_engine": "neural"},
+            })
+    with pytest.raises(Exception):
+        proto.validate_pipeline_args({
+            "recipe": "tax_evidence_pack", "inputs": [src],
+            "params": {"dewarp_engine": "elastic"},
+        })

@@ -475,6 +475,111 @@
       "input": { "source": "  receipts/2026///  " },
       "canonical_json": "{\"source\":\"receipts/2026\"}",
       "sha256": "a121d2ab73d4bdafe8f0998e25ef3bf29fa80075fc96e93450127fe550d0268e"
+    },
+    {
+      "name": "dewarp_engine_scan_omitted",
+      "tool": "scan_process",
+      "input": {"sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"], "profile": "receipt"},
+      "canonical_json": "{\"assemble_pdf\":true,\"dewarp\":\"auto\",\"dewarp_engine\":\"legacy\",\"profile\":\"receipt\",\"sources\":[\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"],\"variants\":[\"archival_color\"]}",
+      "sha256": "3b5545a26d39a8f14694ff728569147e264d6818414e7d5f21525560a002a5e8"
+    },
+    {
+      "name": "dewarp_engine_scan_legacy_same_hash",
+      "tool": "scan_process",
+      "input": {"sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"], "profile": "receipt", "dewarp_engine": "legacy"},
+      "canonical_json": "{\"assemble_pdf\":true,\"dewarp\":\"auto\",\"dewarp_engine\":\"legacy\",\"profile\":\"receipt\",\"sources\":[\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"],\"variants\":[\"archival_color\"]}",
+      "sha256": "3b5545a26d39a8f14694ff728569147e264d6818414e7d5f21525560a002a5e8"
+    },
+    {
+      "name": "dewarp_engine_scan_elastic",
+      "tool": "scan_process",
+      "input": {"sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"], "profile": "receipt", "dewarp_engine": "elastic"},
+      "canonical_json": "{\"assemble_pdf\":true,\"dewarp\":\"auto\",\"dewarp_engine\":\"elastic\",\"profile\":\"receipt\",\"sources\":[\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"],\"variants\":[\"archival_color\"]}",
+      "sha256": "36234820216734d052cbfe1f2349fc19287b5108df79b08aa1b48fd042c10522"
+    },
+    {
+      "name": "dewarp_engine_receipt_archive_params_omitted",
+      "tool": "document_pipeline",
+      "input": {"recipe": "receipt_archive", "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"]},
+      "canonical_json": "{\"inputs\":[\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"],\"params\":{\"assemble_pdf\":true,\"contact_sheet\":true,\"dewarp\":\"auto\",\"dewarp_engine\":\"legacy\",\"extract_kv\":true,\"mask_card_digits\":true,\"output_type\":\"pdfa-2b\"},\"recipe\":\"receipt_archive\"}",
+      "sha256": "df2e5b0621b61d4623e0e7c58dd0a335bb105f68110ba896137629ff9d6919c7"
+    },
+    {
+      "name": "dewarp_engine_receipt_archive_params_empty_same_hash",
+      "tool": "document_pipeline",
+      "input": {"recipe": "receipt_archive", "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"], "params": {}},
+      "canonical_json": "{\"inputs\":[\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"],\"params\":{\"assemble_pdf\":true,\"contact_sheet\":true,\"dewarp\":\"auto\",\"dewarp_engine\":\"legacy\",\"extract_kv\":true,\"mask_card_digits\":true,\"output_type\":\"pdfa-2b\"},\"recipe\":\"receipt_archive\"}",
+      "sha256": "df2e5b0621b61d4623e0e7c58dd0a335bb105f68110ba896137629ff9d6919c7"
+    },
+    {
+      "name": "dewarp_engine_receipt_archive_legacy_same_hash",
+      "tool": "document_pipeline",
+      "input": {"recipe": "receipt_archive", "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"], "params": {"dewarp_engine": "legacy"}},
+      "canonical_json": "{\"inputs\":[\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"],\"params\":{\"assemble_pdf\":true,\"contact_sheet\":true,\"dewarp\":\"auto\",\"dewarp_engine\":\"legacy\",\"extract_kv\":true,\"mask_card_digits\":true,\"output_type\":\"pdfa-2b\"},\"recipe\":\"receipt_archive\"}",
+      "sha256": "df2e5b0621b61d4623e0e7c58dd0a335bb105f68110ba896137629ff9d6919c7"
+    },
+    {
+      "name": "dewarp_engine_receipt_archive_elastic",
+      "tool": "document_pipeline",
+      "input": {"recipe": "receipt_archive", "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"], "params": {"dewarp_engine": "elastic"}},
+      "canonical_json": "{\"inputs\":[\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"],\"params\":{\"assemble_pdf\":true,\"contact_sheet\":true,\"dewarp\":\"auto\",\"dewarp_engine\":\"elastic\",\"extract_kv\":true,\"mask_card_digits\":true,\"output_type\":\"pdfa-2b\"},\"recipe\":\"receipt_archive\"}",
+      "sha256": "93833da2a881a011b6b924f6513c5546e83e2b2b222ef5e7c61312abe81fd9b2"
+    },
+    {
+      "name": "dewarp_engine_photo_scan_params_omitted",
+      "tool": "document_pipeline",
+      "input": {"recipe": "photo_scan", "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"]},
+      "canonical_json": "{\"inputs\":[\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"],\"params\":{\"assemble_pdf\":true,\"contact_sheet\":true,\"dewarp\":\"auto\",\"dewarp_engine\":\"legacy\",\"enhance_color\":true},\"recipe\":\"photo_scan\"}",
+      "sha256": "9c003391dd5f50c5e18a27e8e6ec7034f0b18d4e2628a58718b542140c9c73c8"
+    },
+    {
+      "name": "dewarp_engine_photo_scan_params_empty_same_hash",
+      "tool": "document_pipeline",
+      "input": {"recipe": "photo_scan", "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"], "params": {}},
+      "canonical_json": "{\"inputs\":[\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"],\"params\":{\"assemble_pdf\":true,\"contact_sheet\":true,\"dewarp\":\"auto\",\"dewarp_engine\":\"legacy\",\"enhance_color\":true},\"recipe\":\"photo_scan\"}",
+      "sha256": "9c003391dd5f50c5e18a27e8e6ec7034f0b18d4e2628a58718b542140c9c73c8"
+    },
+    {
+      "name": "dewarp_engine_photo_scan_legacy_same_hash",
+      "tool": "document_pipeline",
+      "input": {"recipe": "photo_scan", "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"], "params": {"dewarp_engine": "legacy"}},
+      "canonical_json": "{\"inputs\":[\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"],\"params\":{\"assemble_pdf\":true,\"contact_sheet\":true,\"dewarp\":\"auto\",\"dewarp_engine\":\"legacy\",\"enhance_color\":true},\"recipe\":\"photo_scan\"}",
+      "sha256": "9c003391dd5f50c5e18a27e8e6ec7034f0b18d4e2628a58718b542140c9c73c8"
+    },
+    {
+      "name": "dewarp_engine_photo_scan_elastic",
+      "tool": "document_pipeline",
+      "input": {"recipe": "photo_scan", "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"], "params": {"dewarp_engine": "elastic"}},
+      "canonical_json": "{\"inputs\":[\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"],\"params\":{\"assemble_pdf\":true,\"contact_sheet\":true,\"dewarp\":\"auto\",\"dewarp_engine\":\"elastic\",\"enhance_color\":true},\"recipe\":\"photo_scan\"}",
+      "sha256": "034dea324907758c1fc1689ed175684e801f8b5784fb4465ae8645d60364d245"
+    },
+    {
+      "name": "dewarp_engine_book_scan_params_omitted",
+      "tool": "document_pipeline",
+      "input": {"recipe": "book_scan", "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"]},
+      "canonical_json": "{\"inputs\":[\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"],\"params\":{\"detect_blank_pages\":true,\"dewarp\":\"auto\",\"dewarp_engine\":\"legacy\",\"output_type\":\"pdfa-2b\",\"split_two_up\":false},\"recipe\":\"book_scan\"}",
+      "sha256": "cc56412a022d805e057e2632dbcd842b68b5109285e47dd30c125bbebbb85c78"
+    },
+    {
+      "name": "dewarp_engine_book_scan_params_empty_same_hash",
+      "tool": "document_pipeline",
+      "input": {"recipe": "book_scan", "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"], "params": {}},
+      "canonical_json": "{\"inputs\":[\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"],\"params\":{\"detect_blank_pages\":true,\"dewarp\":\"auto\",\"dewarp_engine\":\"legacy\",\"output_type\":\"pdfa-2b\",\"split_two_up\":false},\"recipe\":\"book_scan\"}",
+      "sha256": "cc56412a022d805e057e2632dbcd842b68b5109285e47dd30c125bbebbb85c78"
+    },
+    {
+      "name": "dewarp_engine_book_scan_legacy_same_hash",
+      "tool": "document_pipeline",
+      "input": {"recipe": "book_scan", "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"], "params": {"dewarp_engine": "legacy"}},
+      "canonical_json": "{\"inputs\":[\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"],\"params\":{\"detect_blank_pages\":true,\"dewarp\":\"auto\",\"dewarp_engine\":\"legacy\",\"output_type\":\"pdfa-2b\",\"split_two_up\":false},\"recipe\":\"book_scan\"}",
+      "sha256": "cc56412a022d805e057e2632dbcd842b68b5109285e47dd30c125bbebbb85c78"
+    },
+    {
+      "name": "dewarp_engine_book_scan_elastic",
+      "tool": "document_pipeline",
+      "input": {"recipe": "book_scan", "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"], "params": {"dewarp_engine": "elastic"}},
+      "canonical_json": "{\"inputs\":[\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"],\"params\":{\"detect_blank_pages\":true,\"dewarp\":\"auto\",\"dewarp_engine\":\"elastic\",\"output_type\":\"pdfa-2b\",\"split_two_up\":false},\"recipe\":\"book_scan\"}",
+      "sha256": "6741a4f36abc4e503b5604816549297b5ed13c45867ab7b4d32ec51942003874"
     }
   ],
   "publish_clean_strict_bool": [
@@ -997,8 +1102,8 @@
     { "name": "min_int64_minus_1_reject", "raw": "{\"n\":-9223372036854775809}", "valid": false }
   ],
   "pipeline_binding": {
-    "absent_empty_explicit_hash": "62cda6557fac0d1b2146337d1ea6056ef9aa15a1b5767014ea0dc466b65076af",
-    "with_overrides_hash": "059b865b602aded5cef8d2414d23fe7e995b5f992ff80c1e14ed45c94d4b6555",
+    "absent_empty_explicit_hash": "df2e5b0621b61d4623e0e7c58dd0a335bb105f68110ba896137629ff9d6919c7",
+    "with_overrides_hash": "59c5282cd540ff6ea61d1756de6978a95d9aa38b30d7773b0a8e16321acefb3d",
     "preview_normalized_hash": "df213cdb3af2aecceaf6adf649c8cb3ce11bb86005f9d022c5a89f514f4a2ca3",
     "publish_clean_binding_hash": "f417e1464525991b3402ea6ea8807b1cce94a0832b296f9d7ebe8e7f3aec3118",
     "invalid_type_strict_args": [

@@ -34,6 +34,7 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                 extract_kv=params["extract_kv"],
                 variants=variants,
                 dewarp=params["dewarp"],
+                dewarp_engine=params["dewarp_engine"],
                 mask_card_digits=params.get(
                     "mask_card_digits", True
                 ),

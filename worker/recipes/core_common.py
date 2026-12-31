@@ -1870,6 +1870,7 @@ def process_receipt_input(
     extract_kv: bool,
     variants: list[str],
     dewarp: str,
+    dewarp_engine: str = "legacy",
     profile: str = "receipt",
     mask_card_digits: bool = True,
 ) -> dict[str, Any]:
@@ -1900,6 +1901,7 @@ def process_receipt_input(
             "profile": profile,
             "variants": variants,
             "dewarp": dewarp,
+            "dewarp_engine": dewarp_engine,
             "assemble_pdf": True,
         }
         quad = runner.quad_override_for(inp)
@@ -1943,11 +1945,22 @@ def process_receipt_input(
                     pages = manifest.get("pages") or []
                     if pages:
                         page = pages[0]
+                        page_dewarp = page.get("dewarp") or {}
                         result["scan_summary"] = {
                             "decision": page.get("decision"),
                             "quad_source": page.get("quad_source"),
                             "dewarp_effective": page.get(
                                 "dewarp_effective"
+                            ),
+                            "dewarp_engine": page_dewarp.get(
+                                "engine",
+                                manifest.get("dewarp_engine"),
+                            ),
+                            "dewarp_applied": page_dewarp.get(
+                                "applied"
+                            ),
+                            "dewarp_reason": page_dewarp.get(
+                                "reason", page.get("dewarp_reason")
                             ),
                         }
                 except (OSError, ValueError):

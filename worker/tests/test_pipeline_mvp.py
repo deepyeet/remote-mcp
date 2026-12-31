@@ -1536,8 +1536,8 @@ def test_u_ds3_receipt_archive_forwards_mask_card_digits():
         contact_sheet=lambda runner, aid, label: None,
     )
     base = {"output_type": "pdf", "extract_kv": False,
-            "dewarp": "auto", "assemble_pdf": True,
-            "contact_sheet": False}
+            "dewarp": "auto", "dewarp_engine": "legacy",
+            "assemble_pdf": True, "contact_sheet": False}
     for params, expected in (
         ({**base, "mask_card_digits": False}, False),
         (dict(base), True),
@@ -1636,3 +1636,190 @@ def test_u_ds5_runner_stages_match_go_regex_receipt_slice(
     assert (
         "receipt_archive-scan_process-scan-done-now"
         in {stage for _d, _t, stage in progress})
+
+
+def test_dewarp_engine_param_defaults_and_validation():
+    for recipe in ("receipt_archive", "photo_scan", "book_scan"):
+        params, _public = pipeline._validate_params(recipe, {})
+        assert params["dewarp_engine"] == "legacy", recipe
+        params, _public = pipeline._validate_params(
+            recipe, {"dewarp_engine": "elastic"}
+        )
+        assert params["dewarp_engine"] == "elastic", recipe
+        with pytest.raises(Exception) as excinfo:
+            pipeline._validate_params(
+                recipe, {"dewarp_engine": "neural"}
+            )
+        assert getattr(excinfo.value, "error_code", None) == (
+            "validation_failed"
+        ), recipe
+    with pytest.raises(Exception):
+        pipeline._validate_params(
+            "tax_evidence_pack", {"dewarp_engine": "elastic"}
+        )
+
+
+class _ScanRunner(_FakeRunner):
+    """Runner stub whose inputs are images and whose scan/OCR calls
+    return completed shapes, capturing every call."""
+
+    def __init__(self, params):
+        super().__init__(params)
+        self.inputs = [SimpleNamespace(
+            index=0, artifact_id="sha256:" + "a" * 64,
+            media_type="image/png",
+        )]
+
+    def quad_override_for(self, inp):
+        return None
+
+    def add_gap(self, **kwargs):
+        pass
+
+    def finish_overrides(self, **kwargs):
+        pass
+
+    def call_op(self, tool, args, **kwargs):
+        self.calls.append((tool, dict(args), kwargs))
+        return {
+            "data": {
+                "output_artifact_id": "sha256:" + "b" * 64,
+                "variant_artifact_ids": {
+                    "archival_color": "sha256:" + "b" * 64,
+                },
+                "review_items": [],
+                "sidecar_artifact_ids": {},
+                "pdfa_verdict": "not_requested",
+                "needs_review": False,
+            },
+            "produced": [],
+        }
+
+
+def _scan_calls(runner):
+    return [c for c in runner.calls if c[0] == "scan_process"]
+
+
+def test_receipt_archive_forwards_dewarp_engine():
+    module = _load(
+        "core_receipt_archive_dewarp",
+        WORKER_DIR / "recipes" / "core_receipt_archive.py",
+    )
+    captured = {}
+
+    def fake_process(runner, inp, **kwargs):
+        captured.update(kwargs)
+        return {
+            "index": inp.index, "status": "completed",
+            "output_id": "sha256:" + "b" * 64, "variant_ids": {},
+            "fields": None, "ocr_reviews": [],
+            "scan_summary": None, "ocr_summary": None,
+        }
+
+    fake_common = SimpleNamespace(
+        StepFailure=common.StepFailure,
+        process_receipt_input=fake_process,
+        apply_field_overrides=lambda *a: None,
+        flush_ocr_reviews=lambda *a, **k: None,
+        merge_pdfs=lambda runner, ids, **k: ids[0],
+        contact_sheet=lambda runner, aid, label: None,
+    )
+    params = {
+        "output_type": "pdf", "extract_kv": False, "dewarp": "auto",
+        "dewarp_engine": "fragment", "assemble_pdf": True,
+        "contact_sheet": False,
+    }
+    module.run(_FakeRunner(params), fake_common)
+    assert captured["dewarp_engine"] == "fragment"
+
+
+def test_process_receipt_input_forwards_engine_and_summary(tmp_path):
+    manifest = {
+        "dewarp_engine": "elastic",
+        "pages": [{
+            "decision": "accepted", "quad_source": "override",
+            "dewarp_effective": "off",
+            "dewarp_reason": "layout_unsupported",
+            "dewarp": {
+                "engine": "elastic", "mode": "auto", "applied": False,
+                "abstained": True, "reason": "layout_unsupported",
+                "detail": "coverage/gap_too_wide",
+                "twist_before": 0.19, "twist_after": None,
+            },
+        }],
+    }
+    manifest_path = tmp_path / "scan-manifest.json"
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    class Runner(_ScanRunner):
+        def call_op(self, tool, args, **kwargs):
+            result = super().call_op(tool, args, **kwargs)
+            if tool == "scan_process":
+                result["produced"] = [{
+                    "role": "manifest", "path": str(manifest_path),
+                }]
+            return result
+
+    for engine in ("elastic", "legacy"):
+        runner = Runner({})
+        inp = runner.inputs[0]
+        result = common.process_receipt_input(
+            runner, inp, step_id="process_inputs", languages=["auto"],
+            output_type="pdf", extract_kv=False,
+            variants=["archival_color"], dewarp="auto",
+            dewarp_engine=engine,
+        )
+        assert _scan_calls(runner)[0][1]["dewarp_engine"] == engine
+        summary = result["scan_summary"]
+        assert summary["dewarp_engine"] == "elastic"
+        assert summary["dewarp_applied"] is False
+        assert summary["dewarp_reason"] == "layout_unsupported"
+    # Default is legacy: tax_evidence_pack, which never passes an
+    # engine, scans with legacy.
+    runner = Runner({})
+    common.process_receipt_input(
+        runner, runner.inputs[0], step_id="process_inputs",
+        languages=["auto"], output_type="pdf", extract_kv=True,
+        variants=["archival_color"], dewarp="auto",
+    )
+    assert _scan_calls(runner)[0][1]["dewarp_engine"] == "legacy"
+
+
+def test_photo_scan_forwards_dewarp_engine():
+    module = _load(
+        "core_photo_scan_dewarp",
+        WORKER_DIR / "recipes" / "core_photo_scan.py",
+    )
+    fake_common = SimpleNamespace(
+        StepFailure=common.StepFailure,
+        merge_pdfs=lambda runner, ids, **k: ids[0],
+        contact_sheet=lambda runner, aid, label: None,
+    )
+    params = {
+        "dewarp": "auto", "dewarp_engine": "elastic",
+        "assemble_pdf": True, "enhance_color": True,
+        "contact_sheet": False,
+    }
+    runner = _ScanRunner(params)
+    module.run(runner, fake_common)
+    assert _scan_calls(runner)[0][1]["dewarp_engine"] == "elastic"
+
+
+def test_book_scan_forwards_dewarp_engine():
+    module = _load(
+        "v11_book_scan_dewarp",
+        WORKER_DIR / "recipes" / "v11_book_scan.py",
+    )
+    fake_common = SimpleNamespace(
+        StepFailure=common.StepFailure,
+        merge_pdfs=lambda runner, ids, **k: ids[0],
+        pdf_page_count=lambda runner, aid: 1,
+    )
+    params = {
+        "dewarp": "auto", "dewarp_engine": "fragment",
+        "split_two_up": False, "detect_blank_pages": False,
+        "output_type": "pdf",
+    }
+    runner = _ScanRunner(params)
+    module.run(runner, fake_common)
+    assert _scan_calls(runner)[0][1]["dewarp_engine"] == "fragment"

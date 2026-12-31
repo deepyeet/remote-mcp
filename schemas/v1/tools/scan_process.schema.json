@@ -37,6 +37,11 @@
           "enum": ["auto", "off", "force"],
           "default": "auto"
         },
+        "dewarp_engine": {
+          "type": "string",
+          "enum": ["legacy", "elastic", "fragment"],
+          "default": "legacy"
+        },
         "assemble_pdf": {
           "type": "boolean",
           "default": true

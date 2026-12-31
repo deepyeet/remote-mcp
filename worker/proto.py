@@ -2882,9 +2882,9 @@ def _validate_pipeline_overrides(ov: Any) -> None:
 
 _PIPELINE_RECIPE_ALLOWED_PARAMS: dict[str, frozenset[str]] = {
     "receipt_archive": frozenset(
-        {"languages", "output_type", "variants", "dewarp", "extract_kv", "assemble_pdf", "contact_sheet", "mask_card_digits"}
+        {"languages", "output_type", "variants", "dewarp", "dewarp_engine", "extract_kv", "assemble_pdf", "contact_sheet", "mask_card_digits"}
     ),
-    "photo_scan": frozenset({"variants", "dewarp", "assemble_pdf", "enhance_color", "contact_sheet"}),
+    "photo_scan": frozenset({"variants", "dewarp", "dewarp_engine", "assemble_pdf", "enhance_color", "contact_sheet"}),
     "searchable_pdf": frozenset({"languages", "engine", "ocr_mode", "output_type", "sidecars", "mask_card_digits"}),
     "tax_evidence_pack": frozenset(
         {"languages", "date_from", "date_to", "label", "detect_duplicates", "include_originals_index", "output_type"}
@@ -2893,7 +2893,7 @@ _PIPELINE_RECIPE_ALLOWED_PARAMS: dict[str, frozenset[str]] = {
         {"strip", "optimize_profile", "linearize", "redact_targets", "preview_artifact_id", "preview_binding_hash", "explicit_bboxes_only"}
     ),
     "book_scan": frozenset(
-        {"languages", "dewarp", "split_two_up", "detect_blank_pages", "variants", "output_type"}
+        {"languages", "dewarp", "dewarp_engine", "split_two_up", "detect_blank_pages", "variants", "output_type"}
     ),
     "stitch_and_ocr": frozenset(
         {"stitch_mode", "ordered", "stitch_engine", "languages", "extract_kv", "output_type"}
@@ -2910,6 +2910,7 @@ _PIPELINE_RECIPE_ALLOWED_PARAMS: dict[str, frozenset[str]] = {
 _PIPELINE_PARAM_ENUMS: dict[str, frozenset[str]] = {
     "output_type": frozenset({"pdfa-2b", "pdf"}),
     "dewarp": frozenset({"auto", "off", "force"}),
+    "dewarp_engine": frozenset({"legacy", "elastic", "fragment"}),
     "ocr_mode": frozenset({"skip_text", "redo_ocr", "force_ocr"}),
     "optimize_profile": frozenset({"lossless", "balanced", "compact"}),
     "stitch_mode": frozenset({"long_receipt", "document_tile", "panorama"}),
@@ -3937,6 +3938,7 @@ _TOOL_DEFAULTS: dict[str, dict[str, Any]] = {
     "scan_process": {
         "variants": ["archival_color"],
         "dewarp": "auto",
+        "dewarp_engine": "legacy",
         "assemble_pdf": True,
         "wait_ms": 0,
     },
@@ -4043,6 +4045,7 @@ _PIPELINE_PARAMS_DEFAULTS: dict[str, dict[str, Any]] = {
     "receipt_archive": {
         "output_type": "pdfa-2b",
         "dewarp": "auto",
+        "dewarp_engine": "legacy",
         "extract_kv": True,
         "assemble_pdf": True,
         "contact_sheet": True,
@@ -4050,6 +4053,7 @@ _PIPELINE_PARAMS_DEFAULTS: dict[str, dict[str, Any]] = {
     },
     "photo_scan": {
         "dewarp": "auto",
+        "dewarp_engine": "legacy",
         "assemble_pdf": True,
         "enhance_color": True,
         "contact_sheet": True,
@@ -4071,6 +4075,7 @@ _PIPELINE_PARAMS_DEFAULTS: dict[str, dict[str, Any]] = {
     },
     "book_scan": {
         "dewarp": "auto",
+        "dewarp_engine": "legacy",
         "split_two_up": False,
         "detect_blank_pages": True,
         "output_type": "pdfa-2b",

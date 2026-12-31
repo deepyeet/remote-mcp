@@ -35,6 +35,15 @@
           ],
           "type": "string"
         },
+        "dewarp_engine": {
+          "default": "legacy",
+          "enum": [
+            "legacy",
+            "elastic",
+            "fragment"
+          ],
+          "type": "string"
+        },
         "languages": {
           "items": {
             "$ref": "#/$defs/envelope__LanguageCode"
@@ -186,6 +195,15 @@
           ],
           "type": "string"
         },
+        "dewarp_engine": {
+          "default": "legacy",
+          "enum": [
+            "legacy",
+            "elastic",
+            "fragment"
+          ],
+          "type": "string"
+        },
         "enhance_color": {
           "default": true,
           "type": "boolean"
@@ -324,6 +342,15 @@
             "auto",
             "off",
             "force"
+          ],
+          "type": "string"
+        },
+        "dewarp_engine": {
+          "default": "legacy",
+          "enum": [
+            "legacy",
+            "elastic",
+            "fragment"
           ],
           "type": "string"
         },

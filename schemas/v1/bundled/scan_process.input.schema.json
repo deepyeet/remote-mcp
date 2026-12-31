@@ -126,6 +126,15 @@
       ],
       "type": "string"
     },
+    "dewarp_engine": {
+      "default": "legacy",
+      "enum": [
+        "legacy",
+        "elastic",
+        "fragment"
+      ],
+      "type": "string"
+    },
     "idempotency_key": {
       "$ref": "#/$defs/envelope__IdempotencyKey"
     },

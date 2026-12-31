@@ -377,6 +377,31 @@
       }
     },
     {
+      "name": "scan_process_input_dewarp_engine_valid",
+      "kind": "tool",
+      "schema": "tools/scan_process.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "profile": "receipt",
+        "dewarp": "auto",
+        "dewarp_engine": "elastic"
+      }
+    },
+    {
+      "name": "neg_scan_process_dewarp_engine_invalid",
+      "kind": "tool",
+      "schema": "tools/scan_process.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "sources": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "profile": "receipt",
+        "dewarp_engine": "neural"
+      }
+    },
+    {
       "name": "scan_process_output_completed_valid",
       "kind": "tool",
       "schema": "tools/scan_process.schema.json#/$defs/output",
@@ -794,6 +819,42 @@
         },
         "idempotency_key": "pipe-001",
         "wait_ms": 0
+      }
+    },
+    {
+      "name": "document_pipeline_receipt_archive_dewarp_engine_valid",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": true,
+      "semantic_valid": true,
+      "value": {
+        "recipe": "receipt_archive",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": { "dewarp_engine": "fragment" }
+      }
+    },
+    {
+      "name": "neg_document_pipeline_dewarp_engine_invalid",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "recipe": "receipt_archive",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": { "dewarp_engine": "neural" }
+      }
+    },
+    {
+      "name": "neg_document_pipeline_tax_dewarp_engine_rejected",
+      "kind": "tool",
+      "schema": "tools/document_pipeline.schema.json#/$defs/input",
+      "schema_valid": false,
+      "semantic_valid": false,
+      "value": {
+        "recipe": "tax_evidence_pack",
+        "inputs": ["sha256:1111111111111111111111111111111111111111111111111111111111111111"],
+        "params": { "dewarp_engine": "elastic" }
       }
     },
     {

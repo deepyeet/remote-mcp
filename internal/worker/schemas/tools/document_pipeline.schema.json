@@ -48,6 +48,7 @@
           "uniqueItems": true
         },
         "dewarp": { "type": "string", "enum": ["auto", "off", "force"], "default": "auto" },
+        "dewarp_engine": { "type": "string", "enum": ["legacy", "elastic", "fragment"], "default": "legacy" },
         "extract_kv": { "type": "boolean", "default": true },
         "assemble_pdf": { "type": "boolean", "default": true },
         "contact_sheet": { "type": "boolean", "default": true },
@@ -66,6 +67,7 @@
           "uniqueItems": true
         },
         "dewarp": { "type": "string", "enum": ["auto", "off", "force"], "default": "auto" },
+        "dewarp_engine": { "type": "string", "enum": ["legacy", "elastic", "fragment"], "default": "legacy" },
         "assemble_pdf": { "type": "boolean", "default": true },
         "enhance_color": { "type": "boolean", "default": true },
         "contact_sheet": { "type": "boolean", "default": true }
@@ -186,6 +188,7 @@
           "uniqueItems": true
         },
         "dewarp": { "type": "string", "enum": ["auto", "off", "force"], "default": "auto" },
+        "dewarp_engine": { "type": "string", "enum": ["legacy", "elastic", "fragment"], "default": "legacy" },
         "split_two_up": { "type": "boolean", "default": false },
         "detect_blank_pages": { "type": "boolean", "default": true },
         "variants": {

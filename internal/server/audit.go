@@ -145,6 +145,7 @@ var auditEnumValues = map[string]map[string]bool{
 	"output_type":         enumSet("pdf", "pdfa-2b"),
 	"extract_kv":          enumSet("none", "receipt"),
 	"dewarp":              enumSet("auto", "force", "off"),
+	"dewarp_engine":       enumSet("elastic", "fragment", "legacy"),
 	"appearance_strategy": enumSet("auto_cjk", "need_appearances", "overlay_flatten"),
 	"retention_filter":    enumSet("derivative", "ephemeral_sensitive", "origin", "read_cache"),
 	"state_filter":        enumSet("cancelled", "completed", "failed", "queued", "working"),
@@ -410,7 +411,7 @@ var auditToolKeys = map[string]map[string]bool{
 	"image_stitch":          enumSet("_ack", "engine", "idempotency_key", "mode", "ordered", "sources", "wait_ms"),
 	"job_cancel":            enumSet("_ack", "job_id", "reason"),
 	"job_status":            enumSet("_ack", "cursor", "job_id", "limit", "state_filter", "wait_ms"),
-	"scan_process":          enumSet("_ack", "assemble_pdf", "dewarp", "idempotency_key", "profile", "quad_overrides", "sources", "variants", "wait_ms"),
+	"scan_process":          enumSet("_ack", "assemble_pdf", "dewarp", "dewarp_engine", "idempotency_key", "profile", "quad_overrides", "sources", "variants", "wait_ms"),
 }
 
 var auditToolEnums = map[string]map[string]map[string]bool{
@@ -435,7 +436,7 @@ var auditToolEnums = map[string]map[string]map[string]bool{
 		"engine": enumSet("constrained", "opencv_scans"),
 		"mode":   enumSet("document_tile", "long_receipt", "panorama"),
 	},
-	"scan_process": {"dewarp": enumSet("auto", "force", "off"), "profile": auditEnumValues["profile"]},
+	"scan_process": {"dewarp": enumSet("auto", "force", "off"), "dewarp_engine": auditEnumValues["dewarp_engine"], "profile": auditEnumValues["profile"]},
 }
 
 func SummarizeDocumentArgs(raw json.RawMessage) map[string]any {
