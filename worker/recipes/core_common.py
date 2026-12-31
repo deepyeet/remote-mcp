@@ -1877,7 +1877,9 @@ def scan_dewarp_summary(scan: dict) -> dict | None:
     """Engine/applied/reason from a scan result's manifest, or None.
 
     Recipes that do not ship the scan manifest copy this into their
-    per-input record, so a declined page still reports why.
+    per-input record, so a declined page still reports why.  Only
+    the first page is summarized, matching the receipt path; the
+    full per-page record stays in the scan manifest.
     """
     for entry in scan.get("produced") or []:
         if entry.get("role") != "manifest":

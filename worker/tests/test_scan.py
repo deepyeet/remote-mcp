@@ -1854,6 +1854,10 @@ def test_published_reason_detail_table() -> None:
         ("elastic", {"dewarp_reason": "insufficient_text_lines",
                      "detail": "some_new_stage"},
          ("insufficient_text_lines", "some_new_stage")),
+        # fit is an elastic-only layout detail.
+        ("fragment", {"dewarp_reason": "insufficient_text_lines",
+                      "detail": "fit"},
+         ("insufficient_text_lines", "fit")),
     ]
     for engine, info, expected in cases:
         assert pub(engine, info) == expected, (engine, info)

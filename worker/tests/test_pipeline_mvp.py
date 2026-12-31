@@ -1869,6 +1869,7 @@ def test_book_scan_forwards_dewarp_engine(tmp_path):
     module.run(runner, fake_common)
     assert _scan_calls(runner)[0][1]["dewarp_engine"] == "fragment"
     assert runner.extras[0]["scan"] == [{
-        "dewarp_engine": "elastic", "dewarp_applied": False,
+        "page": 1, "dewarp_engine": "elastic",
+        "dewarp_applied": False,
         "dewarp_reason": "layout_unsupported",
     }]

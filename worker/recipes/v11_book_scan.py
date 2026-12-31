@@ -139,6 +139,7 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
             data = scan["data"]
             summary = common.scan_dewarp_summary(scan)
             if summary is not None:
+                summary = {"page": page_no + 1, **summary}
                 scan_summaries.setdefault(index, []).append(summary)
                 runner.set_input(
                     index,
