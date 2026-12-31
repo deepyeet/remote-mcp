@@ -297,8 +297,10 @@ if _hookimpl is not None:
 
         @staticmethod
         def creator_tag(options: Any) -> str:
-            size = os.environ.get("REMOTE_MCP_OCR_ENGINE_SIZE", "small")
-            return f"RapidOCR PP-OCRv6-{size} + PP-OCRv4 cls"
+            # Boring metadata: engine/model provenance
+            # lives in confidence_summary.components + job manifest,
+            # not in the output PDF creator tag.
+            return "OCR"
 
         def __str__(self) -> str:
             return "RapidOCR PP-OCRv6 (pinned, locked params)"
@@ -331,10 +333,15 @@ if _hookimpl is not None:
                 lines = ocr_image(
                     _plugin_engine(), img, page=page_number + 1
                 )
-            # Card digits masked everywhere, including the grafted
-            # text layer and the reported lines (split-line forms
-            # included).
-            lines = _mask_card_lines(lines)
+            # Card digits masked everywhere by default, including
+            # the grafted text layer and the reported lines
+            # (split-line forms included). Explicit per-call opt-out
+            # (mask_card_digits=false) arrives via env; extracted
+            # fields stay masked in receipt_kv regardless.
+            if os.environ.get(
+                "REMOTE_MCP_OCR_MASK_CARD_DIGITS", "1"
+            ) != "0":
+                lines = _mask_card_lines(lines)
             _report_lines(page_number, lines)
             children = []
             for line in lines:

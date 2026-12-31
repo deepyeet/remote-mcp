@@ -403,8 +403,8 @@
         "languages": ["en", "ja", "en"],
         "sidecars": ["json", "txt", "json"]
       },
-      "canonical_json": "{\"engine\":\"auto\",\"extract_kv\":\"none\",\"languages\":[\"en\",\"ja\"],\"mode\":\"skip_text\",\"output_type\":\"pdfa-2b\",\"sidecars\":[\"json\",\"txt\"],\"source\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}",
-      "sha256": "2a88b1d65d9c274823a2421e6f930dd6d87345d7a9d9ca2cea366db7ab49b3a5"
+      "canonical_json": "{\"engine\":\"auto\",\"extract_kv\":\"none\",\"languages\":[\"en\",\"ja\"],\"mask_card_digits\":true,\"mode\":\"skip_text\",\"output_type\":\"pdfa-2b\",\"sidecars\":[\"json\",\"txt\"],\"source\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}",
+      "sha256": "dd543db19a66a8c95a5ce5cb606216424120cc3d4035e95ad6de65a982180412"
     },
     {
       "name": "set_canonical_order_same_hash",
@@ -414,8 +414,8 @@
         "languages": ["ja", "en"],
         "sidecars": ["txt", "json"]
       },
-      "canonical_json": "{\"engine\":\"auto\",\"extract_kv\":\"none\",\"languages\":[\"en\",\"ja\"],\"mode\":\"skip_text\",\"output_type\":\"pdfa-2b\",\"sidecars\":[\"json\",\"txt\"],\"source\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}",
-      "sha256": "2a88b1d65d9c274823a2421e6f930dd6d87345d7a9d9ca2cea366db7ab49b3a5"
+      "canonical_json": "{\"engine\":\"auto\",\"extract_kv\":\"none\",\"languages\":[\"en\",\"ja\"],\"mask_card_digits\":true,\"mode\":\"skip_text\",\"output_type\":\"pdfa-2b\",\"sidecars\":[\"json\",\"txt\"],\"source\":\"sha256:1111111111111111111111111111111111111111111111111111111111111111\"}",
+      "sha256": "dd543db19a66a8c95a5ce5cb606216424120cc3d4035e95ad6de65a982180412"
     },
     {
       "name": "defaults_omitted_extract_json",
@@ -997,8 +997,8 @@
     { "name": "min_int64_minus_1_reject", "raw": "{\"n\":-9223372036854775809}", "valid": false }
   ],
   "pipeline_binding": {
-    "absent_empty_explicit_hash": "8173071f8ccb7316b32151c1be1d6d8865d2cb8b2410d291e6b6be4e36c3dada",
-    "with_overrides_hash": "58093b990cf343ac1772c222800be6224443a2d2386bb4f823db0ca420c7fe60",
+    "absent_empty_explicit_hash": "62cda6557fac0d1b2146337d1ea6056ef9aa15a1b5767014ea0dc466b65076af",
+    "with_overrides_hash": "059b865b602aded5cef8d2414d23fe7e995b5f992ff80c1e14ed45c94d4b6555",
     "preview_normalized_hash": "df213cdb3af2aecceaf6adf649c8cb3ce11bb86005f9d022c5a89f514f4a2ca3",
     "publish_clean_binding_hash": "f417e1464525991b3402ea6ea8807b1cce94a0832b296f9d7ebe8e7f3aec3118",
     "invalid_type_strict_args": [

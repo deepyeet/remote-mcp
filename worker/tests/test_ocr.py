@@ -194,6 +194,16 @@ def test_locked_rapidocr_params():
     assert ocr_rapid.UNCLIP_RATIO == 1.6
 
 
+def test_rapidocr_creator_tag_is_boring():
+    # output PDF creator tag is generic; engine/model
+    # provenance lives in confidence_summary + job manifest. The
+    # engine class only exists when OCRmyPDF imports the plugin,
+    # so this skips on hosts without OCRmyPDF (venv route) and
+    # runs in the doc-worker container.
+    pytest.importorskip("ocrmypdf")
+    assert ocr_rapid._RapidOcrEngine.creator_tag(None) == "OCR"
+
+
 # -- tesseract opt-in ----------------------------------------------------
 
 
@@ -2605,3 +2615,324 @@ def test_u20c_long_metric_array_and_encoding_cmap_not_card():
 
     assert ocr_op._output_has_card_digits(
         _pdf_with_mutation(encoding_cmap)) is False
+
+
+# -- live OCR progress + mask_card_digits opt-out ---
+
+
+def test_u_ds3_run_group_on_poll_fires_and_drains():
+    import subprocess
+
+    from engines._proc import run_group
+
+    ticks = []
+    proc = run_group(
+        ["sh", "-c", "sleep 0.35; echo hello; echo oops >&2"],
+        timeout_sec=5,
+        on_poll=lambda: ticks.append(1),
+        poll_interval_sec=0.05,
+    )
+    assert len(ticks) >= 2
+    assert proc.returncode == 0
+    assert proc.stdout == b"hello\n"
+    assert proc.stderr == b"oops\n"
+    # A raising poll callback must not orphan or fail the child.
+    def bad_poll():
+        raise RuntimeError("synthetic poll bug")
+
+    proc = run_group(
+        ["sh", "-c", "sleep 0.2; echo ok"],
+        timeout_sec=5,
+        on_poll=bad_poll,
+        poll_interval_sec=0.05,
+    )
+    assert proc.stdout == b"ok\n"
+    assert subprocess.TimeoutExpired is not None
+
+
+def test_u_ds3_run_group_on_poll_timeout_kills_group(tmp_path):
+    import subprocess
+    import time
+
+    from engines._proc import run_group
+
+    pid_file = tmp_path / "child.pid"
+    ticks = []
+    started = time.monotonic()
+    with pytest.raises(subprocess.TimeoutExpired):
+        run_group(
+            ["sh", "-c",
+             f"sleep 30 & echo $! > {pid_file}; wait"],
+            timeout_sec=0.4,
+            on_poll=lambda: ticks.append(1),
+            poll_interval_sec=0.05,
+        )
+    assert time.monotonic() - started < 10
+    assert ticks
+    child_pid = int(pid_file.read_text())
+    with pytest.raises(ProcessLookupError):
+        os.kill(child_pid, 0)
+
+
+def _multi_page_pdf(page_count):
+    import pikepdf
+
+    pdf = pikepdf.new()
+    for _ in range(page_count):
+        pdf.add_blank_page(page_size=(612, 792))
+    buf = io.BytesIO()
+    pdf.save(buf)
+    return buf.getvalue()
+
+
+_U_DS3_PAGE_TEXTS = [
+    ["SYNTHETIC MARKET", "Dec 26, 2026"],
+    ["Apples 5.00", "TAX 0.50"],
+    ["TOTAL 5.50", "Order 123456789012",
+     "VISA 4242 4242 4242 4242"],
+]
+
+
+def _install_fake_ocrmypdf(monkeypatch, captured):
+    def fake_run_ocrmypdf(**kwargs):
+        captured.update(kwargs)
+        lines_dir = Path(kwargs["extra_env"]["REMOTE_MCP_OCR_LINES_DIR"])
+        for page_no, texts in enumerate(_U_DS3_PAGE_TEXTS, start=1):
+            page_lines = [
+                {"text": text, "score": 0.99, "page": page_no,
+                 "bbox": [0, i * 30, 300, i * 30 + 20]}
+                for i, text in enumerate(texts)
+            ]
+            (lines_dir / f"page-{page_no:04d}.json").write_text(
+                json.dumps(page_lines), encoding="utf-8"
+            )
+            if kwargs.get("on_poll") is not None:
+                kwargs["on_poll"]()
+        kwargs["output_path"].write_bytes(
+            _born_digital_pdf("Order 123456789012")
+        )
+
+    monkeypatch.setattr(pdfa, "run_ocrmypdf", fake_run_ocrmypdf)
+    monkeypatch.setattr(
+        ocr_rapid, "resolve_models", lambda *a, **k: None
+    )
+
+
+def _run_fake_ocr(tmp_path, monkeypatch, extra_args):
+    captured = {}
+    _install_fake_ocrmypdf(monkeypatch, captured)
+    progress = []
+    ctx = _make_ctx(
+        tmp_path, _multi_page_pdf(3),
+        {"languages": ["en"], "output_type": "pdf",
+         "sidecars": ["txt", "json", "hocr", "alto", "tsv"],
+         "extract_kv": "receipt", **extra_args},
+    )
+    ctx.progress = lambda d, t, s: progress.append((d, t, s))
+    result = ocr_op.run(ctx)
+    return ctx, result, captured, progress
+
+
+def test_u_ds3_rapid_progress_and_mask_opt_out(tmp_path, monkeypatch):
+    ctx, result, captured, progress = _run_fake_ocr(
+        tmp_path, monkeypatch, {"mask_card_digits": False}
+    )
+    # Per-page progress, clamped to page_count-1 while OCRmyPDF
+    # runs, then full on completion; total constant, monotonic.
+    assert progress == [
+        (0, 3, "ocr"), (1, 3, "ocr"), (2, 3, "ocr"), (3, 3, "ocr"),
+    ]
+    assert captured["extra_env"][
+        "REMOTE_MCP_OCR_MASK_CARD_DIGITS"] == "0"
+    out = result["data"]
+    comp = out["confidence_summary"]["components"]
+    assert comp["mask_card_digits"] is False
+    assert comp["card_text_layer_masked"] is False
+    # 12-digit synthetic order number preserved in the PDF text
+    # layer and every sidecar.
+    pdf_bytes = (ctx.staging_dir / "output.pdf").read_bytes()
+    assert any(
+        "123456789012" in ln["text"]
+        for ln in ocr_op._born_digital_lines(pdf_bytes)
+    )
+    for kind in ("txt", "json", "hocr", "alto", "tsv"):
+        payload = (ctx.staging_dir / f"sidecar.{kind}").read_bytes()
+        assert b"123456789012" in payload, kind
+    # extracted_fields remains always masked.
+    blob = json.dumps(out["extracted_fields"])
+    assert "4242" not in blob
+    assert out["extracted_fields"]["masked_payment_hint"] == "card:****"
+
+
+def test_u_ds3_mask_default_true_zero_regression(tmp_path, monkeypatch):
+    ctx, result, captured, progress = _run_fake_ocr(
+        tmp_path, monkeypatch, {}
+    )
+    assert progress == [
+        (0, 3, "ocr"), (1, 3, "ocr"), (2, 3, "ocr"), (3, 3, "ocr"),
+    ]
+    assert captured["extra_env"][
+        "REMOTE_MCP_OCR_MASK_CARD_DIGITS"] == "1"
+    out = result["data"]
+    comp = out["confidence_summary"]["components"]
+    assert comp["mask_card_digits"] is True
+    # Unmasked derivative (fake plugin) is detected and rebuilt.
+    assert comp["card_text_layer_masked"] is True
+    pdf_bytes = (ctx.staging_dir / "output.pdf").read_bytes()
+    assert not any(
+        "123456789012" in ln["text"]
+        for ln in ocr_op._born_digital_lines(pdf_bytes)
+    )
+    for kind in ("txt", "json", "hocr", "alto", "tsv"):
+        payload = (ctx.staging_dir / f"sidecar.{kind}").read_bytes()
+        assert b"123456789012" not in payload, kind
+        assert b"4242" not in payload, kind
+    assert "4242" not in json.dumps(out["extracted_fields"])
+
+
+def test_u_ds3_mask_card_digits_non_bool_rejected(tmp_path):
+    ctx = _make_ctx(
+        tmp_path, _born_digital_pdf(),
+        {"output_type": "pdf", "mask_card_digits": "false"},
+    )
+    with pytest.raises(Exception) as excinfo:
+        ocr_op.run(ctx)
+    assert getattr(excinfo.value, "error_code", None) == (
+        "validation_failed"
+    )
+
+
+def test_u_ds3_sidecar_opt_out_preserves_verbatim():
+    sample = [
+        {"text": "Order 123456789012", "score": 0.9, "page": 1,
+         "bbox": [0, 0, 100, 20]},
+    ]
+    for kind in ("txt", "json", "hocr", "alto", "tsv"):
+        payload, _media = ocr_op._sidecar_bytes(
+            kind, sample, mask_card_digits=False
+        )
+        assert b"123456789012" in payload, kind
+        payload, _media = ocr_op._sidecar_bytes(kind, sample)
+        assert b"123456789012" not in payload, kind
+
+
+def test_u_ds3_tesseract_progress_no_fake_ticks(tmp_path, monkeypatch):
+    captured = {}
+
+    def fake_run_ocrmypdf(**kwargs):
+        captured.update(kwargs)
+        kwargs["output_path"].write_bytes(
+            _born_digital_pdf("SYNTHETIC TOTAL 5.50")
+        )
+
+    monkeypatch.setattr(pdfa, "run_ocrmypdf", fake_run_ocrmypdf)
+    monkeypatch.setattr(ocr_tesseract, "available", lambda: True)
+    monkeypatch.setattr(
+        ocr_tesseract, "tesseract_languages", lambda langs: ["eng"]
+    )
+    monkeypatch.setattr(
+        ocr_op, "_tesseract_lines",
+        lambda *a, **k: [
+            {"text": "SYNTHETIC TOTAL 5.50", "score": 0.9,
+             "page": 1, "bbox": [0, 0, 100, 20]},
+        ],
+    )
+    progress = []
+    ctx = _make_ctx(
+        tmp_path, _multi_page_pdf(2),
+        {"languages": ["en"], "engine": "tesseract",
+         "mode": "force_ocr", "output_type": "pdf"},
+    )
+    ctx.progress = lambda d, t, s: progress.append((d, t, s))
+    ocr_op.run(ctx)
+    # No per-page ticks during OCRmyPDF; ocr_tsv step after it,
+    # total constant at page_count.
+    assert captured["on_poll"] is None
+    assert progress == [
+        (0, 2, "ocr"), (1, 2, "ocr_tsv"), (2, 2, "ocr"),
+    ]
+
+
+def test_u_ds3_rapid_plugin_env_gates_masking(tmp_path, monkeypatch):
+    pytest.importorskip("ocrmypdf")
+    from PIL import Image
+
+    img_path = tmp_path / "page.png"
+    Image.new("RGB", (200, 100), "white").save(img_path)
+    monkeypatch.setattr(
+        ocr_rapid, "_plugin_engine", lambda: object()
+    )
+    monkeypatch.setattr(
+        ocr_rapid, "ocr_image",
+        lambda engine, img, page=1: [
+            {"text": "Order 123456789012", "score": 0.99,
+             "page": page, "bbox": [0, 0, 100, 20]},
+        ],
+    )
+    reported = []
+    monkeypatch.setattr(
+        ocr_rapid, "_report_lines",
+        lambda page_number, lines: reported.append(lines),
+    )
+    monkeypatch.setenv("REMOTE_MCP_OCR_MASK_CARD_DIGITS", "0")
+    _page, text = ocr_rapid._RapidOcrEngine.generate_ocr(
+        img_path, None, page_number=0
+    )
+    assert "123456789012" in text
+    assert "123456789012" in reported[-1][0]["text"]
+    monkeypatch.setenv("REMOTE_MCP_OCR_MASK_CARD_DIGITS", "1")
+    _page, text = ocr_rapid._RapidOcrEngine.generate_ocr(
+        img_path, None, page_number=0
+    )
+    assert "123456789012" not in text
+    assert "****" in text
+    monkeypatch.delenv("REMOTE_MCP_OCR_MASK_CARD_DIGITS")
+    _page, text = ocr_rapid._RapidOcrEngine.generate_ocr(
+        img_path, None, page_number=0
+    )
+    assert "123456789012" not in text
+
+
+def test_u_ds5_normalize_ocr_metadata_boring():
+    """R2-M1: OCR output metadata carries no OCRmyPDF/Tesseract/
+    pikepdf version strings or date stamps; Creator/Producer are
+    generic, pdfaid claim and text layer survive."""
+    import pikepdf
+
+    pdf = pikepdf.open(io.BytesIO(_born_digital_pdf()))
+    with pdf.open_metadata(set_pikepdf_as_editor=False) as meta:
+        meta["xmp:CreatorTool"] = "OCRmyPDF 16.0.0 / Tesseract 5.3"
+        meta["pdf:Producer"] = "pikepdf 10.19.0"
+        meta["xmp:CreateDate"] = "2026-12-27T10:00:00+09:00"
+        meta["xmp:ModifyDate"] = "2026-12-27T10:01:00+09:00"
+        meta["xmp:MetadataDate"] = "2026-12-27T10:02:00+09:00"
+        meta["pdfaid:part"] = "2"
+        meta["pdfaid:conformance"] = "B"
+    pdf.docinfo["/Creator"] = "OCRmyPDF 16.0.0"
+    pdf.docinfo["/Producer"] = "Tesseract 5.3.0"
+    pdf.docinfo["/CreationDate"] = "D:20261227100000+09\'00\'"
+    pdf.docinfo["/ModDate"] = "D:20261227100100+09\'00\'"
+    buf = io.BytesIO()
+    pdf.save(buf)
+    stamped = buf.getvalue()
+    assert b"OCRmyPDF" in stamped  # fixture really is stamped
+
+    out = ocr_op._normalize_ocr_metadata(stamped)
+    for needle in (
+        b"OCRmyPDF", b"Tesseract", b"pikepdf",
+        b"CreationDate", b"ModDate", b"CreateDate",
+        b"ModifyDate", b"MetadataDate", b"20261227",
+        b"2026-12-27",
+    ):
+        assert needle not in out, needle
+    assert b">2</pdfaid:part>" in out
+    assert b">B</pdfaid:conformance>" in out
+    with pikepdf.open(io.BytesIO(out)) as check:
+        assert str(check.docinfo["/Creator"]) == "OCR"
+        assert str(check.docinfo["/Producer"]) == "OCR"
+        assert "/CreationDate" not in check.docinfo
+        assert "/ModDate" not in check.docinfo
+    lines = ocr_op._born_digital_lines(out)
+    assert any("SYNTHETIC MARKET" in ln["text"] for ln in lines), lines
+    # Deterministic: normalizing again is a fixed point.
+    assert ocr_op._normalize_ocr_metadata(out) == out

@@ -1040,3 +1040,136 @@ func TestManifestValidationStrict(t *testing.T) {
 		t.Fatal("manifest with trailing data accepted")
 	}
 }
+
+// candidate_quads manifest validation,
+// round-trip, and clone independence.
+func TestManifestCandidateQuads(t *testing.T) {
+	quad := `[[10,10],[110,10],[110,210],[10,210]]`
+	base := func() *Manifest {
+		return &Manifest{
+			SchemaVersion: 1, JobID: "job_12345678", Tool: "scan_process",
+			ExecutedOn: ExecutedOn{DeploymentProfile: "vm-doc", Arch: "amd64"},
+			Inputs:     []ManifestArtifactRef{}, Outputs: []ManifestArtifactRef{},
+			Engines: []EngineProvenance{}, Steps: []StepRecord{},
+			CreatedAt: "2026-12-25T05:00:00Z", CompletedAt: "2026-12-25T05:01:00Z",
+			Warnings: []string{},
+			ReviewItems: []ReviewItem{{
+				ItemID: "scan-0-1", Stage: "corners",
+				Reason: "corner_disagreement", Severity: "blocking",
+				CandidateQuads: json.RawMessage(
+					`{"classical":` + quad + `,"docaligner":` + quad + `}`),
+			}},
+		}
+	}
+	m := base()
+	if err := m.Validate(); err != nil {
+		t.Fatalf("valid candidate_quads manifest rejected: %v", err)
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back, err := decodeManifest(raw)
+	if err != nil {
+		t.Fatalf("candidate_quads manifest round-trip: %v", err)
+	}
+	if string(back.ReviewItems[0].CandidateQuads) !=
+		string(m.ReviewItems[0].CandidateQuads) {
+		t.Fatalf("candidate_quads round-trip mismatch: %s",
+			back.ReviewItems[0].CandidateQuads)
+	}
+	cloned := cloneReviewItems(m.ReviewItems)
+	cloned[0].CandidateQuads[0] = 'x'
+	if m.ReviewItems[0].CandidateQuads[0] == 'x' {
+		t.Fatal("cloneReviewItems shares CandidateQuads backing array")
+	}
+	rotated := `[[110,10],[110,210],[10,210],[10,10]]`
+	fivePoints := `[[10,10],[110,10],[110,210],[10,210],[10,10]]`
+	threeCoords := `[[10,10,0],[110,10,0],[110,210,0],[10,210,0]]`
+	for _, labeled := range []string{
+		`{}`,
+		`{"other":` + quad + `}`,
+		`{"classical":` + rotated + `}`,
+		`{"classical":` + quad + `,"classical":` + quad + `}`,
+		`[]`,
+		// L1: exactly 4 points x 2 coords; a 5th point or 3rd
+		// coordinate must not be silently discarded by array decode.
+		`{"classical":` + fivePoints + `}`,
+		`{"docaligner":` + threeCoords + `}`,
+		`{"classical":[[10,10],[110,10],[110,210]]}`,
+		`{"classical":[[10],[110,10],[110,210],[10,210]]}`,
+	} {
+		bad := base()
+		bad.ReviewItems[0].CandidateQuads = json.RawMessage(labeled)
+		if err := bad.Validate(); err == nil {
+			t.Errorf("invalid candidate_quads %s accepted", labeled)
+		}
+	}
+	// L1: singular candidate_quad is equally strict.
+	for _, singular := range []string{fivePoints, threeCoords} {
+		bad := base()
+		bad.ReviewItems[0].CandidateQuad = json.RawMessage(singular)
+		if err := bad.Validate(); err == nil {
+			t.Errorf("invalid candidate_quad %s accepted", singular)
+		}
+	}
+	good := base()
+	good.ReviewItems[0].CandidateQuad = json.RawMessage(quad)
+	if err := good.Validate(); err != nil {
+		t.Errorf("valid candidate_quad rejected: %v", err)
+	}
+}
+
+// B1: representative Runner pipeline stages ("-" separator) are
+// accepted by Store.Progress and apply done/total; the old ":"
+// form is still rejected (Go regex is not loosened).
+func TestProgressAcceptsRunnerStages(t *testing.T) {
+	s, _, _ := openTemp(t, Config{})
+	src := mustPut(t, s, alice, []byte("in"), RetentionOrigin)
+	sub, err := s.Submit(SubmitRequest{
+		Principal: alice, Tool: "document_pipeline",
+		Args:  map[string]any{"recipe": "receipt_archive", "inputs": []any{src.ArtifactID}},
+		Total: 400,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobID := sub.Job.JobID
+	if _, err := s.MarkWorking(jobID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Progress(jobID, 1, 400, "searchable_pdf:document_ocr:ocr"); err == nil {
+		t.Fatal("colon stage accepted; reStage must stay strict")
+	}
+	stages := []struct {
+		done  int64
+		stage string
+	}{
+		{116, "searchable_pdf-document_ocr-ocr"},
+		{200, "receipt_archive-process_receipt_input"},
+		{250, "receipt_archive-scan_process-scan"},
+		{299, "receipt_archive-document_ocr-ocr"},
+	}
+	for _, tc := range stages {
+		job, err := s.Progress(jobID, tc.done, 400, tc.stage)
+		if err != nil {
+			t.Fatalf("Progress(%d, %q): %v", tc.done, tc.stage, err)
+		}
+		if job.Done != tc.done || job.Total != 400 || job.Stage != tc.stage {
+			t.Fatalf("Progress(%d, %q) applied as done=%d total=%d stage=%q",
+				tc.done, tc.stage, job.Done, job.Total, job.Stage)
+		}
+	}
+	if err := s.FlushProgress(jobID); err != nil {
+		t.Fatal(err)
+	}
+	flushed, err := s.GetJob(alice, jobID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if flushed.Done != 299 || flushed.Total != 400 ||
+		flushed.Stage != "receipt_archive-document_ocr-ocr" {
+		t.Fatalf("flushed progress = done=%d total=%d stage=%q",
+			flushed.Done, flushed.Total, flushed.Stage)
+	}
+}

@@ -3122,3 +3122,39 @@ func TestR7DepthErrorWrapAndTruncateFlag(t *testing.T) {
 		t.Errorf("fits = (%q,%v), want (abc,false)", got, trunc)
 	}
 }
+
+// ReviewItem.candidate_quads labeled quads.
+func TestReviewItemCandidateQuads(t *testing.T) {
+	quad := []any{
+		[]any{10.0, 10.0}, []any{110.0, 10.0},
+		[]any{110.0, 210.0}, []any{10.0, 210.0},
+	}
+	rotated := []any{quad[1], quad[2], quad[3], quad[0]}
+	item := func(labeled any) map[string]any {
+		return map[string]any{
+			"item_id": "scan-0-1", "stage": "corners",
+			"reason": "corner_disagreement", "severity": "blocking",
+			"candidate_quads": labeled,
+		}
+	}
+	for _, labeled := range []any{
+		map[string]any{"classical": quad},
+		map[string]any{"docaligner": quad},
+		map[string]any{"classical": quad, "docaligner": quad},
+	} {
+		if err := validateReviewItemMap(item(labeled), 0); err != nil {
+			t.Errorf("valid candidate_quads %v rejected: %v", labeled, err)
+		}
+	}
+	for _, labeled := range []any{
+		map[string]any{},
+		map[string]any{"other": quad},
+		map[string]any{"classical": rotated},
+		map[string]any{"docaligner": quad[:3]},
+		[]any{quad},
+	} {
+		if err := validateReviewItemMap(item(labeled), 0); err == nil {
+			t.Errorf("invalid candidate_quads %v accepted", labeled)
+		}
+	}
+}

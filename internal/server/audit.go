@@ -397,7 +397,7 @@ var auditToolKeys = map[string]map[string]bool{
 	"document_extract":      enumSet("_ack", "cursor", "format", "hidden_text_policy", "include", "max_bytes", "pages", "password_ref", "ref", "region", "source"),
 	"document_find":         enumSet("_ack", "max_hits", "mode", "pages", "password_ref", "query", "source"),
 	"document_inspect":      enumSet("_ack", "password_ref", "source"),
-	"document_ocr":          enumSet("_ack", "engine", "extract_kv", "idempotency_key", "languages", "mode", "output_type", "password_ref", "sidecars", "source", "wait_ms"),
+	"document_ocr":          enumSet("_ack", "engine", "extract_kv", "idempotency_key", "languages", "mask_card_digits", "mode", "output_type", "password_ref", "sidecars", "source", "wait_ms"),
 	"document_pipeline":     enumSet("_ack", "idempotency_key", "inputs", "overrides", "params", "password_ref", "recipe", "resume_from_job", "wait_ms"),
 	"document_redact":       enumSet("_ack", "dpi", "explicit_bboxes_only", "idempotency_key", "mode", "password_ref", "preview_artifact_id", "preview_binding_hash", "re_ocr", "scope", "source", "targets", "wait_ms"),
 	"document_render":       enumSet("_ack", "contact_sheet", "dpi", "max_images", "pages", "password_ref", "ref", "region", "source"),
@@ -456,6 +456,7 @@ func SummarizeDocumentArgsForTool(tool string, raw json.RawMessage) map[string]a
 		"assemble_pdf": true, "contact_sheet": true, "ocr_as_needed": true,
 		"detect_flat_labels": true, "verify_signatures": true,
 		"include_models": true, "include_licenses": true,
+		"mask_card_digits": true,
 	}
 	intKeys := map[string]bool{
 		"limit": true, "max_hits": true, "max_images": true, "max_bytes": true,

@@ -363,6 +363,20 @@
         "candidate_quad": {
           "$ref": "#/$defs/envelope__ImageQuad"
         },
+        "candidate_quads": {
+          "additionalProperties": false,
+          "description": "Optional labeled detector candidate quads (canonical TL-start ImageQuad) so a caller can inspect the overlay (green=classical, magenta=docaligner) and copy either quad verbatim into quad_overrides.",
+          "minProperties": 1,
+          "properties": {
+            "classical": {
+              "$ref": "#/$defs/envelope__ImageQuad"
+            },
+            "docaligner": {
+              "$ref": "#/$defs/envelope__ImageQuad"
+            }
+          },
+          "type": "object"
+        },
         "confidence_summary": {
           "$ref": "#/$defs/envelope__ConfidenceSummary"
         },

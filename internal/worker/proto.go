@@ -4799,9 +4799,9 @@ func validatePipelineOverrides(ov map[string]any) error {
 
 // pipelineRecipeAllowedParams mirrors schemas/v1/tools/document_pipeline.schema.json (R4-4).
 var pipelineRecipeAllowedParams = map[string]map[string]struct{}{
-	"receipt_archive":   {"languages": {}, "output_type": {}, "variants": {}, "dewarp": {}, "extract_kv": {}, "assemble_pdf": {}, "contact_sheet": {}},
+	"receipt_archive":   {"languages": {}, "output_type": {}, "variants": {}, "dewarp": {}, "extract_kv": {}, "assemble_pdf": {}, "contact_sheet": {}, "mask_card_digits": {}},
 	"photo_scan":        {"variants": {}, "dewarp": {}, "assemble_pdf": {}, "enhance_color": {}, "contact_sheet": {}},
-	"searchable_pdf":    {"languages": {}, "engine": {}, "ocr_mode": {}, "output_type": {}, "sidecars": {}},
+	"searchable_pdf":    {"languages": {}, "engine": {}, "ocr_mode": {}, "output_type": {}, "sidecars": {}, "mask_card_digits": {}},
 	"tax_evidence_pack": {"languages": {}, "date_from": {}, "date_to": {}, "label": {}, "detect_duplicates": {}, "include_originals_index": {}, "output_type": {}},
 	"publish_clean":     {"strip": {}, "optimize_profile": {}, "linearize": {}, "redact_targets": {}, "preview_artifact_id": {}, "preview_binding_hash": {}, "explicit_bboxes_only": {}},
 	"book_scan":         {"languages": {}, "dewarp": {}, "split_two_up": {}, "detect_blank_pages": {}, "variants": {}, "output_type": {}},
@@ -5207,7 +5207,8 @@ func validateReviewItemMap(raw any, idx int) error {
 	allowed := map[string]struct{}{
 		"item_id": {}, "stage": {}, "reason": {}, "severity": {},
 		"source_artifact_id": {}, "source_index": {}, "page": {},
-		"overlay_artifact_id": {}, "candidate_quad": {}, "field_name": {},
+		"overlay_artifact_id": {}, "candidate_quad": {},
+		"candidate_quads": {}, "field_name": {},
 		"confidence_summary": {}, "suggested_action": {},
 	}
 	if err := checkStrictObjectKeys(m, []string{"item_id", "stage", "reason", "severity"}, allowed, "ReviewItem"); err != nil {
@@ -5245,6 +5246,20 @@ func validateReviewItemMap(raw any, idx int) error {
 	if rawQ, has := m["candidate_quad"]; has {
 		if err := validateQuadAny(rawQ); err != nil {
 			return fmt.Errorf("%w: review_items[%d].candidate_quad: %w", ErrInvalidStateRecord, idx, err)
+		}
+	}
+	if rawCQs, has := m["candidate_quads"]; has {
+		cqs, ok := rawCQs.(map[string]any)
+		if !ok || len(cqs) < 1 || len(cqs) > 2 {
+			return fmt.Errorf("%w: review_items[%d].candidate_quads invalid", ErrInvalidStateRecord, idx)
+		}
+		for label, rawQ := range cqs {
+			if label != "classical" && label != "docaligner" {
+				return fmt.Errorf("%w: review_items[%d].candidate_quads invalid", ErrInvalidStateRecord, idx)
+			}
+			if err := validateQuadAny(rawQ); err != nil {
+				return fmt.Errorf("%w: review_items[%d].candidate_quads.%s: %w", ErrInvalidStateRecord, idx, label, err)
+			}
 		}
 	}
 	if rawFN, has := m["field_name"]; has {
@@ -6122,7 +6137,7 @@ var toolDefaults = map[string]map[string]any{
 	"scan_process":          {"variants": []any{"archival_color"}, "dewarp": "auto", "assemble_pdf": true, "wait_ms": 0},
 	"image_process":         {"preserve_icc": true, "wait_ms": 0},
 	"image_stitch":          {"ordered": true, "engine": "constrained", "wait_ms": 0},
-	"document_ocr":          {"languages": []any{"auto"}, "engine": "auto", "mode": "skip_text", "output_type": "pdfa-2b", "extract_kv": "none", "wait_ms": 0},
+	"document_ocr":          {"languages": []any{"auto"}, "engine": "auto", "mode": "skip_text", "output_type": "pdfa-2b", "extract_kv": "none", "mask_card_digits": true, "wait_ms": 0},
 	"document_transform":    {"dry_run": false, "wait_ms": 0},
 	"form_fill":             {"appearance_strategy": "auto_cjk", "flatten": false, "allow_invalidate_signatures": false, "render_verify": true, "wait_ms": 0},
 	"document_redact":       {"explicit_bboxes_only": false, "scope": "affected_pages", "dpi": 300, "re_ocr": true, "wait_ms": 0},
@@ -6243,9 +6258,9 @@ var documentTransformOpDefaults = map[string]map[string]any{
 }
 
 var pipelineParamsDefaults = map[string]map[string]any{
-	"receipt_archive":   {"output_type": "pdfa-2b", "dewarp": "auto", "extract_kv": true, "assemble_pdf": true, "contact_sheet": true},
+	"receipt_archive":   {"output_type": "pdfa-2b", "dewarp": "auto", "extract_kv": true, "assemble_pdf": true, "contact_sheet": true, "mask_card_digits": true},
 	"photo_scan":        {"dewarp": "auto", "assemble_pdf": true, "enhance_color": true, "contact_sheet": true},
-	"searchable_pdf":    {"ocr_mode": "skip_text", "output_type": "pdfa-2b"},
+	"searchable_pdf":    {"ocr_mode": "skip_text", "output_type": "pdfa-2b", "mask_card_digits": true},
 	"tax_evidence_pack": {"detect_duplicates": true, "include_originals_index": true, "output_type": "pdfa-2b"},
 	"publish_clean":     {"optimize_profile": "lossless", "linearize": true, "explicit_bboxes_only": false},
 	"book_scan":         {"dewarp": "auto", "split_two_up": false, "detect_blank_pages": true, "output_type": "pdfa-2b"},

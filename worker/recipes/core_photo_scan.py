@@ -58,6 +58,8 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                     source_ids=[inp.artifact_id],
                     label_prefix=f"input-{inp.index}-scan",
                     ship_roles=frozenset({"variant", "overlay"}),
+                    item_index=inp.index,
+                    item_count=len(runner.inputs),
                 )
             except common.StepFailure as exc:
                 runner.add_gap(

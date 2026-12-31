@@ -1103,3 +1103,45 @@ func TestExportIdempotencyKeyAndFrozenRecipes(t *testing.T) {
 		t.Fatalf("searchable_pdf pipeline not completed: %v", p)
 	}
 }
+
+// candidate_quads leaves ride ManifestLeaves
+// and the candidate_quads/classical/docaligner keys are host
+// generic vocabulary.
+func TestCandidateQuadsLeaves(t *testing.T) {
+	m := &docstore.Manifest{
+		ReviewItems: []docstore.ReviewItem{{
+			ItemID: "scan-0-1", Stage: "corners",
+			Reason: "corner_disagreement", Severity: "blocking",
+			CandidateQuads: json.RawMessage(
+				`{"classical":[[10,10],[110,10],[110,210],[10,210]],` +
+					`"docaligner":[[20,20],[120,20],[120,220],[20,220]]}`),
+		}},
+	}
+	leaves := map[string]bool{}
+	for _, leaf := range ManifestLeaves(m) {
+		leaves[leaf] = true
+	}
+	for _, want := range []string{"classical", "docaligner", "120", "220"} {
+		if !leaves[want] {
+			t.Errorf("ManifestLeaves missing candidate_quads leaf %q", want)
+		}
+	}
+	host := map[string]bool{}
+	for _, leaf := range HostGenericLeaves(
+		"scan_process", "", "job_12345678",
+		docstore.ExecutedOn{DeploymentProfile: "vm-doc", Arch: "amd64"},
+	) {
+		host[leaf] = true
+	}
+	for _, want := range []string{"candidate_quads", "classical", "docaligner"} {
+		if !host[want] {
+			t.Errorf("HostGenericLeaves missing %q", want)
+		}
+	}
+	// Sanitizer round-trip: a benign manifest keeps candidate_quads.
+	san := NewSanitizer(nil)
+	san.SanitizeManifest(m)
+	if len(m.ReviewItems[0].CandidateQuads) == 0 {
+		t.Fatal("SanitizeManifest dropped candidate_quads")
+	}
+}

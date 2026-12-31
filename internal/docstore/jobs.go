@@ -83,7 +83,7 @@ var asyncToolInputKeys = map[string]map[string]bool{
 	"scan_process":       keySet("_ack", "assemble_pdf", "dewarp", "idempotency_key", "profile", "quad_overrides", "sources", "variants", "wait_ms"),
 	"image_process":      keySet("_ack", "idempotency_key", "ops", "preserve_icc", "sources", "wait_ms"),
 	"image_stitch":       keySet("_ack", "engine", "idempotency_key", "mode", "ordered", "sources", "wait_ms"),
-	"document_ocr":       keySet("_ack", "engine", "extract_kv", "idempotency_key", "languages", "mode", "output_type", "password_ref", "sidecars", "source", "wait_ms"),
+	"document_ocr":       keySet("_ack", "engine", "extract_kv", "idempotency_key", "languages", "mask_card_digits", "mode", "output_type", "password_ref", "sidecars", "source", "wait_ms"),
 	"document_transform": keySet("_ack", "dry_run", "export_path", "idempotency_key", "ops", "password_ref", "sources", "wait_ms"),
 	"form_fill":          keySet("_ack", "allow_invalidate_signatures", "appearance_strategy", "flatten", "idempotency_key", "password_ref", "records", "render_verify", "source", "template_artifact_id", "values", "wait_ms"),
 	"document_redact":    keySet("_ack", "dpi", "explicit_bboxes_only", "idempotency_key", "mode", "password_ref", "preview_artifact_id", "preview_binding_hash", "re_ocr", "scope", "source", "targets", "wait_ms"),

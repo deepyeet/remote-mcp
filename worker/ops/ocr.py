@@ -584,9 +584,19 @@ def _wipe_job_tmp(ctx: Any) -> None:
             continue
 
 
-def _sidecar_bytes(kind: str, lines: list[dict[str, Any]]) -> tuple[bytes, str]:
-    """Sidecar artifact bytes; card digits masked in every format."""
-    masked = _masked_lines(lines)
+def _sidecar_bytes(
+    kind: str,
+    lines: list[dict[str, Any]],
+    *,
+    mask_card_digits: bool = True,
+) -> tuple[bytes, str]:
+    """Sidecar artifact bytes.
+
+    Card digits are masked in every format by default; explicit
+    per-call opt-out (``mask_card_digits=False``) preserves lines
+    verbatim. ``extracted_fields`` stays masked regardless.
+    """
+    masked = _masked_lines(lines) if mask_card_digits else lines
     if kind == "txt":
         text = "\n".join(str(ln["text"]) for ln in masked)
         return (text + "\n" if text else "").encode("utf-8"), "text/plain"
@@ -1602,6 +1612,64 @@ def _output_has_card_digits(data: bytes) -> bool:
     return False
 
 
+def _normalize_ocr_metadata(data: bytes) -> bytes:
+    """Boring PDF metadata for OCR output.
+
+    OCRmyPDF stamps Creator/Producer with OCRmyPDF/Tesseract/
+    pikepdf versions plus Creation/Mod/XMP dates. Replace with a
+    generic "OCR", drop the dates (and XMP history), and re-save
+    with a deterministic ID. The text layer and any pdfaid
+    part/conformance claim are preserved untouched; provenance
+    belongs in the manifest, not the PDF. Failure fails closed:
+    shipping version-stamped output silently is the bug.
+    """
+    try:
+        import pikepdf
+    except ImportError:
+        _fail("missing_dependency", "pikepdf is not installed")
+    try:
+        with pikepdf.open(io.BytesIO(data)) as pdf:
+            if "/Metadata" in pdf.Root:
+                with pdf.open_metadata(
+                    set_pikepdf_as_editor=False
+                ) as meta:
+                    for key in (
+                        "xmp:CreateDate",
+                        "xmp:ModifyDate",
+                        "xmp:MetadataDate",
+                        "xmpMM:History",
+                    ):
+                        meta.pop(key, None)
+                    if "xmp:CreatorTool" in meta:
+                        meta["xmp:CreatorTool"] = "OCR"
+                    if "pdf:Producer" in meta:
+                        meta["pdf:Producer"] = "OCR"
+                # pikepdf's XMP writer stamps x:xmptk="pikepdf";
+                # scrub the toolkit attribute in the raw packet.
+                metadata = pdf.Root.Metadata
+                raw_xmp = metadata.read_bytes()
+                cleaned_xmp = re.sub(
+                    rb'x:xmptk="[^"]*"', b'x:xmptk="OCR"', raw_xmp
+                )
+                if cleaned_xmp != raw_xmp:
+                    metadata.write(cleaned_xmp)
+            for key in ("/CreationDate", "/ModDate"):
+                if key in pdf.docinfo:
+                    del pdf.docinfo[key]
+            pdf.docinfo["/Creator"] = "OCR"
+            pdf.docinfo["/Producer"] = "OCR"
+            buf = io.BytesIO()
+            pdf.save(buf, deterministic_id=True)
+            return buf.getvalue()
+    except Exception as exc:
+        if getattr(exc, "error_code", None):
+            raise
+        _fail(
+            "worker_crashed",
+            "OCR output metadata normalization failed",
+        )
+
+
 def _rebuild_masked_pdf(data: bytes, lines: list[dict[str, Any]]) -> bytes:
     """B2: strip the retained/grafted text layer and regraft only
     card-masked lines over a raster of each page.
@@ -1771,7 +1839,10 @@ def _run(ctx: Any) -> dict[str, Any]:
     languages = args.get("languages") or ["auto"]
     sidecars = args.get("sidecars") or []
     extract_kv = args.get("extract_kv", "none")
+    mask_card_digits = args.get("mask_card_digits", True)
 
+    if not isinstance(mask_card_digits, bool):
+        _fail("validation_failed", "mask_card_digits must be boolean")
     if engine_req not in _ENGINES:
         # Includes any rapidocr_tiny smuggling attempt: tiny is not in
         # the frozen enum and is hard-rejected for ja/zh/auto.
@@ -1883,6 +1954,9 @@ def _run(ctx: Any) -> dict[str, Any]:
             "REMOTE_MCP_OCR_MODELS_DIR": str(ctx.models_dir),
             "REMOTE_MCP_OCR_ENGINE_SIZE": model_size,
             "REMOTE_MCP_OCR_LINES_DIR": str(lines_dir),
+            "REMOTE_MCP_OCR_MASK_CARD_DIGITS": (
+                "1" if mask_card_digits else "0"
+            ),
         }
     else:
         ocr_engine = "tesseract"
@@ -1901,6 +1975,26 @@ def _run(ctx: Any) -> dict[str, Any]:
     if timeout_sec <= 0.05:
         _fail("timeout", "operation deadline exceeded before OCR")
 
+    # Live per-page progress: RapidOCR reports each
+    # finished page atomically as lines/page-*.json, so poll those
+    # while OCRmyPDF runs, clamped to page_count - 1 until PDF/A
+    # assembly finishes. Tesseract has no per-page artifact during
+    # OCRmyPDF; never fabricate progress for it.
+    on_poll = None
+    if engine_kind == "rapidocr":
+        last_done = 0
+
+        def _poll_rapid_progress() -> None:
+            nonlocal last_done
+            # .json.tmp does not match page-*.json; only atomically
+            # finished pages count.
+            done = sum(1 for _ in lines_dir.glob("page-*.json"))
+            clamped = min(done, max(0, page_count - 1))
+            if clamped > last_done:
+                last_done = clamped
+                ctx.progress(last_done, page_count, "ocr")
+
+        on_poll = _poll_rapid_progress
     try:
         pdfa.run_ocrmypdf(
             input_path=input_path,
@@ -1914,14 +2008,16 @@ def _run(ctx: Any) -> dict[str, Any]:
             extra_env=extra_env,
             image_dpi=(image_dpi or 300) if kind == "image" else None,
             timeout_sec=timeout_sec,
+            on_poll=on_poll,
         )
     except pdfa.OcrTimeout:
         _fail("timeout", "operation deadline exceeded during OCR")
     except pdfa.MissingDependency as exc:
         _fail("missing_dependency", str(exc), hint="check_capabilities")
-    ctx.progress(page_count, page_count, "ocr")
+    if engine_kind == "rapidocr":
+        ctx.progress(page_count, page_count, "ocr")
 
-    output_bytes = output_path.read_bytes()
+    output_bytes = _normalize_ocr_metadata(output_path.read_bytes())
 
     # Lines + ocr_ran accuracy (M1): plugin-reported pages are the
     # pages RapidOCR actually OCR'd (a reported empty page still
@@ -1954,10 +2050,19 @@ def _run(ctx: Any) -> dict[str, Any]:
         ocr_ran = bool(ocr_pages)
         tsv_lines: list[dict[str, Any]] = []
         if ocr_pages:
+            # OCRmyPDF is done; the per-page TSV pass is the last
+            # step. Keep total == page_count constant (Go
+            # Store.Progress rejects total shrink / done regression).
+            ctx.progress(
+                max(0, page_count - 1), page_count, "ocr_tsv"
+            )
             tsv_lines = _tesseract_lines(
                 ctx, input_bytes, kind, languages, deadline_end,
                 pages=ocr_pages,
             )
+            ctx.progress(page_count, page_count, "ocr")
+        else:
+            ctx.progress(page_count, page_count, "ocr")
         if tsv_lines:
             lines = tsv_lines
         elif ocr_pages:
@@ -1983,10 +2088,15 @@ def _run(ctx: Any) -> dict[str, Any]:
         ]
         lines.sort(key=lambda ln: int(ln.get("page", 1)))
 
-    # B2: never ship card digits in the derivative text layer.
+    # B2: never ship card digits in the derivative text layer,
+    # unless the caller explicitly opted out per call
+    # (mask_card_digits=false, private archives). extracted_fields
+    # remains always masked in receipt_kv either way.
     card_layer_masked = False
-    if _output_has_card_digits(output_bytes):
-        output_bytes = _rebuild_masked_pdf(output_bytes, lines)
+    if mask_card_digits and _output_has_card_digits(output_bytes):
+        output_bytes = _normalize_ocr_metadata(
+            _rebuild_masked_pdf(output_bytes, lines)
+        )
         card_layer_masked = True
 
     # PDF/A verdict (advisory; claim_unverified until U2.0c).
@@ -2050,7 +2160,9 @@ def _run(ctx: Any) -> dict[str, Any]:
     produced = [_produced(ctx, "output.pdf", output_bytes, "application/pdf", "output")]
     sidecar_ids: dict[str, str] = {}
     for sidecar in sidecars:
-        payload, media = _sidecar_bytes(sidecar, lines)
+        payload, media = _sidecar_bytes(
+            sidecar, lines, mask_card_digits=mask_card_digits
+        )
         entry = _produced(
             ctx, f"sidecar.{sidecar}", payload, media, "sidecar"
         )
@@ -2072,6 +2184,7 @@ def _run(ctx: Any) -> dict[str, Any]:
         "lines": len(lines),
         "ocr_ran": ocr_ran,
         "card_text_layer_masked": card_layer_masked,
+        "mask_card_digits": mask_card_digits,
         "pdfa_verdict": pdfa_verdict,
         "pdfa_claim": pdfa.CLAIM_UNVERIFIED,
         "pdfa_validator": "pikepdf.pdfa",

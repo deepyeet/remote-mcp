@@ -50,7 +50,8 @@
         "dewarp": { "type": "string", "enum": ["auto", "off", "force"], "default": "auto" },
         "extract_kv": { "type": "boolean", "default": true },
         "assemble_pdf": { "type": "boolean", "default": true },
-        "contact_sheet": { "type": "boolean", "default": true }
+        "contact_sheet": { "type": "boolean", "default": true },
+        "mask_card_digits": { "type": "boolean", "default": true }
       }
     },
     "ParamsPhotoScan": {
@@ -89,7 +90,8 @@
           "items": { "$ref": "document_ocr.schema.json#/$defs/OcrSidecar" },
           "maxItems": 5,
           "uniqueItems": true
-        }
+        },
+        "mask_card_digits": { "type": "boolean", "default": true }
       }
     },
     "ParamsTaxEvidencePack": {

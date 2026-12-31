@@ -497,11 +497,11 @@ def _encode_pdf(img: Any, quality: int, icc: bytes | None) -> bytes:
     page.Contents = pdf.make_stream(
         ("q %.4f 0 0 %.4f 0 0 cm /Im0 Do Q" % (page_w, page_h))
         .encode("ascii"))
-    pdf.docinfo["/Title"] = "image_process"
-    pdf.docinfo["/Creator"] = "remote-mcp image_process (U3.1)"
-    pdf.docinfo["/Producer"] = "remote-mcp image_process (U3.1)"
-    pdf.docinfo["/CreationDate"] = "D:19700101000000Z"
-    pdf.docinfo["/ModDate"] = "D:19700101000000Z"
+    # Boring metadata: generic fields only, no dates;
+    # provenance lives in the job manifest.
+    pdf.docinfo["/Title"] = "Image Document"
+    pdf.docinfo["/Creator"] = "Document Scanner"
+    pdf.docinfo["/Producer"] = "Document Scanner"
     buf = io.BytesIO()
     pdf.save(buf, deterministic_id=True, compress_streams=True)
     pdf.close()

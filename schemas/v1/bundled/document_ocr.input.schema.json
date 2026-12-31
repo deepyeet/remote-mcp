@@ -104,6 +104,11 @@
       "type": "array",
       "uniqueItems": true
     },
+    "mask_card_digits": {
+      "default": true,
+      "description": "When true (default), mask card-like digit runs in the OCR PDF text layer and sidecars. Set false explicitly per call to preserve full numeric strings (e.g., invoice/receipt numbers) in private archives; extracted_fields remains masked.",
+      "type": "boolean"
+    },
     "mode": {
       "default": "skip_text",
       "enum": [

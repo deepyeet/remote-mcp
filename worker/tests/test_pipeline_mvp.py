@@ -1298,3 +1298,341 @@ def test_blocker_publish_clean_targeted_failure_all_or_nothing(
     assert error_code_of(lambda: pipeline.run(ctx2)) == (
         "validation_failed"
     )
+
+
+def test_add_review_forwards_candidate_quads():
+    """photo_scan / receipt_archive share Runner.add_review;
+    labeled candidate_quads survive forwarding, unknown labels and
+    malformed quads are dropped, never forwarded."""
+    runner = object.__new__(common.Runner)
+    runner.recipe = "photo_scan"
+    runner.review_items = []
+    runner._review_ids = set()
+    runner.review_dropped = 0
+    quad = [[10, 10], [110, 10], [110, 210], [10, 210]]
+    runner.add_review(
+        {
+            "item_id": "scan-0-1", "stage": "corners",
+            "reason": "corner_disagreement", "severity": "blocking",
+            "candidate_quad": quad,
+            "candidate_quads": {
+                "classical": quad,
+                "docaligner": quad,
+                "other": quad,
+            },
+        },
+        prefix="photo_scan",
+        input_index=0,
+    )
+    item = runner.review_items[0]
+    expected = [[float(x), float(y)] for x, y in quad]
+    assert item["candidate_quads"] == {
+        "classical": expected, "docaligner": expected,
+    }
+    runner.add_review(
+        {
+            "item_id": "scan-1-1", "stage": "corners",
+            "reason": "corner_disagreement", "severity": "blocking",
+            "candidate_quads": {"classical": [[1, 2]], "other": quad},
+        },
+        prefix="receipt_archive",
+        input_index=1,
+    )
+    assert "candidate_quads" not in runner.review_items[1]
+
+
+# --- scaled monotonic progress + mask forwarding ---
+
+
+def test_u_ds3_runner_progress_monotonic_scaled(tmp_path, monkeypatch):
+    """Sub-op ticks map into the step window; total is steps*100
+    constant, done never regresses (Go Store.Progress rejects
+    regression/total shrink), stage never contains a slash."""
+    ctx, ids = make_ctx(
+        tmp_path, [receipt_pdf(), receipt_pdf()],
+        {"recipe": "searchable_pdf"},
+    )
+    progress = []
+    ctx.progress = lambda d, t, s: progress.append((d, t, s))
+    steps = (
+        {"step_id": "inspect", "name": "inspect", "tools": ()},
+        {"step_id": "ocr", "name": "ocr", "tools": ()},
+        {"step_id": "validate", "name": "validate", "tools": ()},
+        {"step_id": "assemble", "name": "assemble", "tools": ()},
+    )
+    runner = common.Runner(
+        ctx, recipe="searchable_pdf", input_ids=ids, params={},
+        params_public={}, overrides={}, password_ref=None,
+        resume_from_job=None, steps=steps,
+    )
+
+    def stub_run(sub_ctx):
+        # Per-page OCR ticks, including a regression attempt and a
+        # slash-bearing stage that must be cleaned.
+        sub_ctx.progress(0, 3, "ocr")
+        sub_ctx.progress(1, 3, "ocr")
+        sub_ctx.progress(2, 3, "ocr")
+        sub_ctx.progress(1, 3, "ocr/regress")
+        sub_ctx.progress(3, 3, "ocr")
+        return {"data": {"ok": True}, "produced_files": []}
+
+    monkeypatch.setattr(
+        common, "load_op",
+        lambda tool: SimpleNamespace(run=stub_run),
+    )
+    with runner.step("inspect"):
+        pass
+    with runner.step("ocr"):
+        for index in (0, 1):
+            runner.call_op(
+                "document_ocr", {}, source_ids=[ids[index]],
+                label_prefix=f"input-{index}-ocr",
+                item_index=index, item_count=2,
+            )
+    with runner.step("validate"):
+        pass
+    with runner.step("assemble"):
+        pass
+
+    totals = {total for _done, total, _stage in progress}
+    assert totals == {400}
+    dones = [done for done, _total, _stage in progress]
+    assert dones == sorted(dones), progress
+    assert dones[-1] == 400
+    assert all("/" not in stage for _d, _t, stage in progress)
+    # OCR visibly advanced inside its step window (100..200):
+    # item 0 ticks land at 116/133/150, item 1 at 166/183/199.
+    ocr_dones = [
+        done for done, _t, stage in progress
+        if stage.startswith("searchable_pdf-document_ocr")
+    ]
+    assert 116 in ocr_dones and 150 in ocr_dones
+    assert 199 in ocr_dones
+    assert max(ocr_dones) < 200
+
+
+def test_u_ds3_pipeline_params_mask_defaults_and_validation(tmp_path):
+    for recipe in ("receipt_archive", "searchable_pdf"):
+        params, _public = pipeline._validate_params(recipe, {})
+        assert params["mask_card_digits"] is True, recipe
+        params, _public = pipeline._validate_params(
+            recipe, {"mask_card_digits": False}
+        )
+        assert params["mask_card_digits"] is False, recipe
+        with pytest.raises(Exception) as excinfo:
+            pipeline._validate_params(
+                recipe, {"mask_card_digits": "false"}
+            )
+        assert getattr(excinfo.value, "error_code", None) == (
+            "validation_failed"
+        )
+
+
+class _FakeStep:
+    status = "completed"
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class _FakeRunner:
+    """Minimal runner stub capturing recipe -> document_ocr args."""
+
+    def __init__(self, params):
+        self.params = params
+        self.inputs = [
+            SimpleNamespace(index=0, artifact_id="sha256:" + "a" * 64)
+        ]
+        self.password_ref = None
+        self.calls = []
+
+    def step(self, step_id):
+        return _FakeStep()
+
+    def call_op(self, tool, args, **kwargs):
+        self.calls.append((tool, dict(args), kwargs))
+        return {
+            "data": {
+                "output_artifact_id": "sha256:" + "b" * 64,
+                "review_items": [],
+                "sidecar_artifact_ids": {},
+                "pdfa_verdict": "not_requested",
+                "needs_review": False,
+            },
+            "produced": [],
+        }
+
+    def set_input(self, index, **kwargs):
+        pass
+
+    def add_review(self, item, **kwargs):
+        pass
+
+    def warn(self, warning):
+        pass
+
+    def promote_role(self, artifact_id, role):
+        pass
+
+    def finish_overrides(self, **kwargs):
+        pass
+
+    def dominant_error(self):
+        return "worker_crashed"
+
+
+def test_u_ds3_searchable_pdf_forwards_mask_card_digits():
+    module = _load(
+        "u_ds3_core_searchable_pdf",
+        WORKER_DIR / "recipes" / "core_searchable_pdf.py",
+    )
+    fake_common = SimpleNamespace(
+        StepFailure=common.StepFailure,
+        inspect_artifact=lambda runner, aid, label_prefix: {},
+        extract_text_chars=lambda runner, aid: 10,
+        merge_pdfs=lambda runner, ids, **k: ids[0],
+    )
+    base = {"engine": "auto", "ocr_mode": "skip_text",
+            "output_type": "pdf"}
+    for params, expected in (
+        ({**base, "mask_card_digits": False}, False),
+        (dict(base), True),
+    ):
+        runner = _FakeRunner(params)
+        module.run(runner, fake_common)
+        ocr_calls = [c for c in runner.calls
+                     if c[0] == "document_ocr"]
+        assert len(ocr_calls) == 1
+        assert ocr_calls[0][1]["mask_card_digits"] is expected
+        assert ocr_calls[0][2]["item_index"] == 0
+        assert ocr_calls[0][2]["item_count"] == 1
+
+
+def test_u_ds3_receipt_archive_forwards_mask_card_digits():
+    module = _load(
+        "u_ds3_core_receipt_archive",
+        WORKER_DIR / "recipes" / "core_receipt_archive.py",
+    )
+    captured = {}
+
+    def fake_process(runner, inp, **kwargs):
+        captured.update(kwargs)
+        return {
+            "index": inp.index, "status": "completed",
+            "output_id": "sha256:" + "b" * 64, "variant_ids": {},
+            "fields": None, "ocr_reviews": [],
+            "scan_summary": None, "ocr_summary": None,
+        }
+
+    fake_common = SimpleNamespace(
+        StepFailure=common.StepFailure,
+        process_receipt_input=fake_process,
+        apply_field_overrides=lambda *a: None,
+        flush_ocr_reviews=lambda *a, **k: None,
+        merge_pdfs=lambda runner, ids, **k: ids[0],
+        contact_sheet=lambda runner, aid, label: None,
+    )
+    base = {"output_type": "pdf", "extract_kv": False,
+            "dewarp": "auto", "assemble_pdf": True,
+            "contact_sheet": False}
+    for params, expected in (
+        ({**base, "mask_card_digits": False}, False),
+        (dict(base), True),
+    ):
+        captured.clear()
+        runner = _FakeRunner(params)
+        module.run(runner, fake_common)
+        assert captured["mask_card_digits"] is expected
+
+
+def test_u_ds5_runner_stages_match_go_regex_receipt_slice(
+        tmp_path, monkeypatch):
+    """B1+M1: every Runner stage matches Go reStage
+    ^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$ (a ":" stage made
+    Store.Progress drop the whole update), and a single-input
+    receipt_archive scan (first half of the input slice) leaves
+    the second half for OCR ticks to strictly advance done."""
+    import re
+
+    stage_re = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+    photo, _quad = receipt_photo()
+    ctx, ids = make_ctx(
+        tmp_path, [photo], {"recipe": "receipt_archive"})
+    progress = []
+    ctx.progress = lambda d, t, st: progress.append((d, t, st))
+    steps = (
+        {"step_id": "process_inputs", "name": "process",
+         "tools": ()},
+    )
+    runner = common.Runner(
+        ctx, recipe="receipt_archive", input_ids=ids, params={},
+        params_public={}, overrides={}, password_ref=None,
+        resume_from_job=None, steps=steps,
+    )
+
+    def stub_run(tool):
+        def run(sub_ctx):
+            if tool == "scan_process":
+                sub_ctx.progress(0, 1, "scan")
+                # Colon/slash sub-stages must sanitize to "-".
+                sub_ctx.progress(1, 1, "scan:done/now")
+                return {
+                    "data": {
+                        "review_items": [],
+                        "variant_artifact_ids": {
+                            "archival_color": ids[0],
+                        },
+                        "output_artifact_id": ids[0],
+                    },
+                    "produced_files": [],
+                }
+            assert tool == "document_ocr", tool
+            for done in (0, 1, 2, 4):
+                sub_ctx.progress(done, 4, "ocr")
+            return {
+                "data": {
+                    "output_artifact_id": ids[0],
+                    "review_items": [],
+                    "extracted_fields": None,
+                    "pdfa_verdict": "not_requested",
+                    "needs_review": False,
+                },
+                "produced_files": [],
+            }
+        return SimpleNamespace(run=run)
+
+    monkeypatch.setattr(common, "load_op", stub_run)
+    with runner.step("process_inputs"):
+        result = common.process_receipt_input(
+            runner, runner.inputs[0], step_id="process_inputs",
+            languages=["en"], output_type="pdf", extract_kv=False,
+            variants=[], dewarp="auto",
+        )
+    assert result["status"] == "completed", result
+    assert progress, "no progress emitted"
+    for _done, _total, stage in progress:
+        assert stage_re.match(stage), stage
+    dones = [done for done, _t, _s in progress]
+    assert dones == sorted(dones), progress
+    scan_dones = [
+        done for done, _t, stage in progress
+        if stage.startswith("receipt_archive-scan_process")
+    ]
+    ocr_dones = [
+        done for done, _t, stage in progress
+        if stage == "receipt_archive-document_ocr-ocr"
+    ]
+    # Scan saturates its half at 50; OCR then strictly advances
+    # through the second half instead of sitting at the cap.
+    assert max(scan_dones) == 50, progress
+    assert ocr_dones == [50, 62, 75, 99], progress
+    assert all(
+        b > a for a, b in zip(ocr_dones, ocr_dones[1:])), progress
+    assert "receipt_archive-process_inputs" in {
+        stage for _d, _t, stage in progress}
+    assert (
+        "receipt_archive-scan_process-scan-done-now"
+        in {stage for _d, _t, stage in progress})

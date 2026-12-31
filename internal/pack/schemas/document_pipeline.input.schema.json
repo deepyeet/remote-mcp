@@ -340,6 +340,10 @@
           "type": "array",
           "uniqueItems": true
         },
+        "mask_card_digits": {
+          "default": true,
+          "type": "boolean"
+        },
         "output_type": {
           "default": "pdfa-2b",
           "enum": [
@@ -374,6 +378,10 @@
           "minItems": 1,
           "type": "array",
           "uniqueItems": true
+        },
+        "mask_card_digits": {
+          "default": true,
+          "type": "boolean"
         },
         "ocr_mode": {
           "default": "skip_text",

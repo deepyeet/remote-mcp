@@ -399,6 +399,43 @@ def test_disagreement_vetoes_classical_crop(store: Store) -> None:
     assert page["iou_classical_docaligner"] < 0.92
     assert page["classical"]["quad"]
     assert page["docaligner"]["quad"]
+    # both labeled quads ride the review item, matching the
+    # manifest, so the chosen one copies verbatim into
+    # quad_overrides (no manual quad derivation).
+    item = data["review_items"][0]
+    assert item["candidate_quads"]["classical"] == page["classical"]["quad"]
+    assert item["candidate_quads"]["docaligner"] == page["docaligner"]["quad"]
+    assert item["suggested_action"] == (
+        "inspect overlay (green=classical, magenta=docaligner) and "
+        "resubmit chosen quad from candidate_quads via quad_overrides"
+    )
+
+
+def test_disagreement_resubmit_docaligner_quad_accepts(
+    store: Store,
+) -> None:
+    """resubmitting candidate_quads.docaligner via
+    quad_overrides accepts that quad verbatim."""
+    img, quad = receipt_image()
+    shifted = quad + np.array([150, 0], np.float32)
+    source = store.put(png_bytes(img))
+    ctx = store.ctx({"sources": [source], "profile": "receipt"})
+    result = scan.run(ctx, predictor=predictor_for(shifted))
+    item = result["data"]["review_items"][0]
+    chosen = item["candidate_quads"]["docaligner"]
+    ctx = store.ctx({
+        "sources": [source], "profile": "receipt",
+        "quad_overrides": {source: chosen},
+    })
+    result = scan.run(ctx, predictor=predictor_for(shifted))
+    data = result["data"]
+    validate_completed(data)
+    assert data["needs_review"] is False
+    assert data["variant_artifact_ids"]
+    page = manifest_of(result, ctx)["pages"][0]
+    assert page["decision"] == "accepted"
+    assert page["reason"] == "quad_override"
+    assert page["final_quad"] == chosen
 
 
 def test_weak_peak_vetoes_classical_crop(store: Store) -> None:
@@ -549,20 +586,48 @@ def test_unsupported_and_locked_gates(store: Store) -> None:
     ctx = store.ctx({"sources": [source], "profile": "book"})
     result = scan.run(ctx, predictor=predictor_for(quad))
     assert result["data"]["state"] == "completed"
-    ctx = store.ctx({
-        "sources": [source], "profile": "receipt", "dewarp": "force",
+    # dewarp="force" no longer fails missing_dependency;
+    # on a flat receipt both force and auto keep the page intact.
+    flat_img, flat_quad = _flat_upright_receipt()
+    flat_source = store.put(png_bytes(flat_img))
+    ctx_off = store.ctx({
+        "sources": [flat_source], "profile": "receipt", "dewarp": "off",
+        "quad_overrides": {flat_source: flat_quad.tolist()},
     })
-    with pytest.raises(OpError) as exc:
-        scan.run(ctx, predictor=predictor_for(quad))
-    assert exc.value.error_code == "missing_dependency"
-    # dewarp auto resolves to the locked off default.
-    ctx = store.ctx({
-        "sources": [source], "profile": "receipt", "dewarp": "auto",
+    res_off = scan.run(ctx_off, predictor=weak_predictor)
+    ctx_force = store.ctx({
+        "sources": [flat_source], "profile": "receipt", "dewarp": "force",
+        "quad_overrides": {flat_source: flat_quad.tolist()},
     })
-    result = scan.run(ctx, predictor=predictor_for(quad))
-    manifest = manifest_of(result, ctx)
-    assert manifest["dewarp_requested"] == "auto"
-    assert manifest["dewarp_effective"] == "off"
+    res_force = scan.run(ctx_force, predictor=weak_predictor)
+    validate_completed(res_force["data"])
+    manifest_force = manifest_of(res_force, ctx_force)
+    assert manifest_force["dewarp_requested"] == "force"
+    assert manifest_force["dewarp_effective"] == "off"
+    page_force = manifest_force["pages"][0]
+    assert page_force["dewarp_effective"] == "off"
+    assert page_force["dewarp_reason"] == "rejected_keep_better"
+    assert page_force["quad_source"] == "quad_override"
+    # Never degrades a flat page: output matches dewarp="off".
+    assert (
+        res_force["data"]["output_artifact_id"]
+        == res_off["data"]["output_artifact_id"]
+    )
+    ctx_auto = store.ctx({
+        "sources": [flat_source], "profile": "receipt", "dewarp": "auto",
+        "quad_overrides": {flat_source: flat_quad.tolist()},
+    })
+    res_auto = scan.run(ctx_auto, predictor=weak_predictor)
+    validate_completed(res_auto["data"])
+    manifest_auto = manifest_of(res_auto, ctx_auto)
+    assert manifest_auto["dewarp_requested"] == "auto"
+    assert manifest_auto["dewarp_effective"] == "off"
+    page_auto = manifest_auto["pages"][0]
+    assert page_auto["dewarp_effective"] == "off"
+    assert page_auto["dewarp_reason"] == "below_threshold"
+    assert res_auto["data"]["confidence_summary"]["components"][
+        "pages_dewarped"
+    ] == 0
 
 
 def test_heatmap_decode_weak_and_valid() -> None:
@@ -993,29 +1058,84 @@ def test_overlay_label_strip_does_not_obscure_top_edge() -> None:
 
 
 def test_provenance_never_truncates_mid_json() -> None:
-    """Minor: over-long PDF Subject/XMP provenance becomes a
-    hash + sidecar pointer, still valid JSON."""
-    img, _quad = receipt_image()
-    encoded = scan._encode_page(img, "archival_color", None)
+    """Minor: over-long provenance becomes a hash + sidecar
+    pointer, still valid JSON. Provenance is manifest/overlay-only
+    now, so the helper is unit-tested directly and
+    via the overlay PNG chunk it still feeds."""
     subject = {
         "profile": "receipt",
         "variant": "archival_color",
-        "sources": ["sha256:" + "ab" * 32] * 100,
+        # 200 sources: full JSON exceeds even the overlay's
+        # 8000-char provenance limit, so every field truncates
+        # to the hash + sidecar pointer.
+        "sources": ["sha256:" + "ab" * 32] * 200,
         "docaligner_mode": "advisory_crosscheck",
     }
-    pdf = scan._assemble_pdf([encoded], "archival_color", subject)
     full = json.dumps(subject, sort_keys=True, separators=(",", ":"))
     digest = hashlib.sha256(full.encode("utf-8")).hexdigest()
-    with pikepdf.open(io.BytesIO(pdf)) as doc:
-        subject_text = str(doc.docinfo["/Subject"])
-        with doc.open_metadata() as meta:
-            description = meta["dc:description"]
-    for text in (subject_text, description):
+    for limit in (1000, 4000, 8000):
+        text = scan._provenance_text(subject, limit)
+        assert len(text) <= limit
         parsed = json.loads(text)
         assert parsed["truncated"] is True
         assert parsed["sha256"] == digest
         assert parsed["pointer"] == "scan-manifest.json"
+        assert parsed["profile"] == "receipt"
+        assert parsed["variant"] == "archival_color"
     assert scan._provenance_text({"a": 1}, 1000) == '{"a":1}'
+    # The internal overlay PNG keeps its provenance chunk.
+    img = np.zeros((200, 300, 3), np.uint8)
+    quad = [[60, 40], [240, 40], [240, 160], [60, 160]]
+    overlay = scan._overlay_png(
+        img, 1.0, quad, None, "corner_disagreement", subject
+    )
+    with Image.open(io.BytesIO(overlay)) as pil:
+        parsed = json.loads(pil.text["scan_process_provenance"])
+    assert parsed["truncated"] is True
+    assert parsed["sha256"] == digest
+    assert parsed["pointer"] == "scan-manifest.json"
+
+
+def test_scan_pdf_metadata_is_boring() -> None:
+    """scan PDF/PNG deliverables carry generic metadata
+    only; provenance (hashes/engine/profile) is manifest-only."""
+    img, _quad = receipt_image()
+    encoded = scan._encode_page(img, "archival_color", None)
+    pdf = scan._assemble_pdf([encoded], "archival_color")
+    # Deterministic: identical inputs, byte-identical PDF.
+    assert pdf == scan._assemble_pdf([encoded], "archival_color")
+    with pikepdf.open(io.BytesIO(pdf)) as doc:
+        assert str(doc.docinfo["/Title"]) == "Scanned Document"
+        assert str(doc.docinfo["/Creator"]) == "Document Scanner"
+        assert str(doc.docinfo["/Producer"]) == "Document Scanner"
+        for absent in (
+            "/Subject", "/Author", "/Keywords",
+            "/CreationDate", "/ModDate",
+        ):
+            assert absent not in doc.docinfo
+        with doc.open_metadata() as meta:
+            assert meta["dc:title"] == "Scanned Document"
+            assert meta["xmp:CreatorTool"] == "Document Scanner"
+            assert meta["pdf:Producer"] == "Document Scanner"
+            for absent in (
+                "dc:description", "xmp:CreateDate",
+                "xmp:ModifyDate", "xmp:MetadataDate",
+            ):
+                assert absent not in meta
+    for forbidden in (
+        b"sha256:", b"docaligner", b"remote-mcp", b"U2.3",
+        b"archival_color", b"dewarp_effective",
+    ):
+        assert forbidden not in pdf
+    # Lone bw_sauvola PNG: no variant text chunk, dpi only.
+    png, media_type, _w, _h = scan._encode_page(img, "bw_sauvola", None)
+    assert media_type == "image/png"
+    assert b"scan_process_variant" not in png
+    with Image.open(io.BytesIO(png)) as pil:
+        assert "scan_process_variant" not in pil.text
+        dpi = pil.info["dpi"]
+    assert abs(dpi[0] - scan.PDF_DPI) < 1
+    assert abs(dpi[1] - scan.PDF_DPI) < 1
 
 
 def test_assemble_pdf_false_overridden_is_disclosed(
@@ -1180,3 +1300,174 @@ def test_docaligner_predict_letterbox_fake_session():
     assert prediction["peaks"] == [0.9, 0.9, 0.9, 0.9]
     for got, want in zip(prediction["quad"], expected):
         assert got == pytest.approx(want, abs=1.5)
+
+
+# --- twist/clip quality + classical baseline dewarp -----------
+def _flat_upright_receipt(
+    bow_amplitude_px: float = 0.0,
+    heavy_border_px: int = 0,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Synthetic 1100x900 upright receipt photo with optional smooth
+    parabolic vertical bow and/or heavy dark ink on the outer edge."""
+    height, width = 1100, 900
+    pw, ph = 540, 940
+    page = np.full((ph, pw, 3), (250, 250, 246), dtype=np.uint8)
+    for i in range(13):
+        y = 70 + i * 65
+        x = 50
+        while x < pw - 60:
+            seg = 14 + (x * 7 + i * 13) % 22
+            cv2.rectangle(page, (x, y), (x + seg, y + 11), (30, 30, 30), -1)
+            x += seg + 10
+    if bow_amplitude_px != 0.0:
+        u = np.linspace(-1.0, 1.0, pw, dtype=np.float32)
+        bow = float(bow_amplitude_px) * (u * u)
+        mx = np.ascontiguousarray(
+            np.broadcast_to(
+                np.arange(pw, dtype=np.float32)[None, :], (ph, pw)
+            )
+        )
+        my = np.ascontiguousarray(
+            np.arange(ph, dtype=np.float32)[:, None] - bow[None, :]
+        )
+        page = cv2.remap(
+            page, mx, my,
+            interpolation=cv2.INTER_LINEAR,
+            borderMode=cv2.BORDER_REPLICATE,
+        )
+    if heavy_border_px > 0:
+        b = int(heavy_border_px)
+        page[:b, :] = (20, 20, 20)
+        page[-b:, :] = (20, 20, 20)
+        page[:, :b] = (20, 20, 20)
+        page[:, -b:] = (20, 20, 20)
+    img = np.zeros((height, width, 3), dtype=np.uint8)
+    img[:] = (70, 60, 55)
+    x0, y0 = 180, 80
+    img[y0:y0 + ph, x0:x0 + pw] = page
+    quad = np.array(
+        [[x0, y0], [x0 + pw, y0], [x0 + pw, y0 + ph], [x0, y0 + ph]],
+        dtype=np.float32,
+    )
+    return img, quad
+
+
+def test_curled_receipt_auto_dewarp_and_off_metrics(store: Store) -> None:
+    """parabolic vertical bow (18 px on 1100 px tall page)
+    is straightened by classical baseline dewarp under auto, and
+    measured without modification under off."""
+    img, quad = _flat_upright_receipt(bow_amplitude_px=18.0)
+    source = store.put(png_bytes(img))
+    # auto mode: dewarps and meets keep-better reduction gate.
+    ctx_auto = store.ctx({
+        "sources": [source], "profile": "receipt", "dewarp": "auto",
+    })
+    res_auto = scan.run(ctx_auto, predictor=predictor_for(quad))
+    data_auto = res_auto["data"]
+    validate_completed(data_auto)
+    assert data_auto["needs_review"] is False
+    manifest_auto = manifest_of(res_auto, ctx_auto)
+    assert manifest_auto["dewarp_requested"] == "auto"
+    assert manifest_auto["dewarp_effective"] == "classical_baseline"
+    page_auto = manifest_auto["pages"][0]
+    assert page_auto["dewarp_effective"] == "classical_baseline"
+    assert page_auto["dewarp_reason"] == "applied"
+    assert page_auto["quad_source"] in ("classical", "docaligner")
+    before = page_auto["dewarp_metrics"]["before"]
+    after = page_auto["dewarp_metrics"]["after"]
+    assert after is not None
+    assert after["baseline_max_dev_px"] <= 0.75 * before["baseline_max_dev_px"]
+    assert page_auto["quality"]["baseline_max_dev_px"] == (
+        after["baseline_max_dev_px"]
+    )
+    assert page_auto["quality"]["twist_score"] == after["twist_score"]
+    comps_auto = data_auto["confidence_summary"]["components"]
+    assert comps_auto["dewarp_effective"] == "classical_baseline"
+    assert comps_auto["pages_dewarped"] == 1
+    assert comps_auto["max_twist_score"] == after["twist_score"]
+
+    # off mode on the same curled receipt: no dewarp, twist_score > 0.2.
+    ctx_off = store.ctx({
+        "sources": [source], "profile": "receipt", "dewarp": "off",
+    })
+    res_off = scan.run(ctx_off, predictor=predictor_for(quad))
+    data_off = res_off["data"]
+    validate_completed(data_off)
+    manifest_off = manifest_of(res_off, ctx_off)
+    assert manifest_off["dewarp_requested"] == "off"
+    assert manifest_off["dewarp_effective"] == "off"
+    page_off = manifest_off["pages"][0]
+    assert page_off["dewarp_effective"] == "off"
+    assert page_off["dewarp_reason"] == "disabled"
+    assert page_off["dewarp_metrics"]["after"] is None
+    assert page_off["quality"]["twist_score"] > 0.2
+    comps_off = data_off["confidence_summary"]["components"]
+    assert comps_off["dewarp_effective"] == "off"
+    assert comps_off["pages_dewarped"] == 0
+    assert comps_off["max_twist_score"] > 0.2
+
+
+def test_border_clip_warning_and_clean_control(store: Store) -> None:
+    """heavy dark ink along outer 4 px edge sets
+    border_ink_clipped=True and pages_clip_warning=1; a clean edge
+    stays False / 0."""
+    clean_img, clean_quad = _flat_upright_receipt(heavy_border_px=0)
+    clean_src = store.put(png_bytes(clean_img))
+    ctx_clean = store.ctx({
+        "sources": [clean_src], "profile": "receipt",
+        "quad_overrides": {clean_src: clean_quad.tolist()},
+    })
+    res_clean = scan.run(ctx_clean, predictor=weak_predictor)
+    validate_completed(res_clean["data"])
+    page_clean = manifest_of(res_clean, ctx_clean)["pages"][0]
+    assert page_clean["quality"]["border_ink_clipped"] is False
+    assert page_clean["quality"]["edge_ink_ratio"] < (
+        scan.BORDER_CLIP_INK_RATIO_WARN
+    )
+    assert res_clean["data"]["confidence_summary"]["components"][
+        "pages_clip_warning"
+    ] == 0
+
+    clipped_img, clipped_quad = _flat_upright_receipt(heavy_border_px=4)
+    clipped_src = store.put(png_bytes(clipped_img))
+    ctx_clipped = store.ctx({
+        "sources": [clipped_src], "profile": "receipt",
+        "quad_overrides": {clipped_src: clipped_quad.tolist()},
+    })
+    res_clipped = scan.run(ctx_clipped, predictor=weak_predictor)
+    validate_completed(res_clipped["data"])
+    page_clipped = manifest_of(res_clipped, ctx_clipped)["pages"][0]
+    assert page_clipped["quality"]["border_ink_clipped"] is True
+    assert page_clipped["quality"]["edge_ink_ratio"] >= (
+        scan.BORDER_CLIP_INK_RATIO_WARN
+    )
+    assert res_clipped["data"]["confidence_summary"]["components"][
+        "pages_clip_warning"
+    ] == 1
+
+
+def test_dewarp_insufficient_text_lines_and_review_page_fields(
+    store: Store,
+) -> None:
+    """blank pages report insufficient_text_lines and
+    review pages record quad_source=none, dewarp_effective=off,
+    dewarp_reason=not_accepted."""
+    blank = np.full((600, 400, 3), (250, 250, 246), dtype=np.uint8)
+    out, info = scan._dewarp_classical_baseline(blank, "auto")
+    assert out is blank
+    assert info["dewarp_effective"] == "off"
+    assert info["dewarp_reason"] == "insufficient_text_lines"
+    assert info["before"]["text_line_count"] == 0
+    assert info["after"] is None
+
+    pale_img, pale_quad = receipt_image(pale=True)
+    pale_src = store.put(png_bytes(pale_img))
+    ctx = store.ctx({"sources": [pale_src], "profile": "receipt"})
+    res = scan.run(ctx, predictor=predictor_for(pale_quad))
+    validate_completed(res["data"])
+    page = manifest_of(res, ctx)["pages"][0]
+    assert page["decision"] == "review"
+    assert page["quad_source"] == "none"
+    assert page["dewarp_effective"] == "off"
+    assert page["dewarp_reason"] == "not_accepted"
+    assert "dewarp_metrics" not in page

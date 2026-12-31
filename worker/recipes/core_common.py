@@ -346,6 +346,13 @@ class Runner:
         self._step_order: list[str] = []
         self._current_step: StepState | None = None
         self._step_index = 0
+        # Scaled progress: Go Store.Progress rejects
+        # done regression and total shrink, so total is fixed at
+        # steps*100 for the whole job and done only ever advances;
+        # sub-op progress maps into the current step's 100-wide
+        # window (capped at +99 until the step itself completes).
+        self._progress_total = max(1, len(self.steps_declared)) * 100
+        self._progress_done = 0
         self.per_input: list[dict[str, Any]] = [
             {
                 "index": inp.index,
@@ -453,13 +460,19 @@ class Runner:
         elapsed = int((time.monotonic() - self.started) * 1000)
         return self.deadline_ms - elapsed
 
-    def progress(self, stage: str) -> None:
+    def _emit_progress(self, done: int, stage: str) -> None:
+        done = min(
+            self._progress_total,
+            max(self._progress_done, int(done)),
+        )
+        self._progress_done = done
         try:
-            self.ctx.progress(
-                self._step_index, max(1, len(self.steps_declared)), stage
-            )
+            self.ctx.progress(done, self._progress_total, stage[:64])
         except Exception:
             pass
+
+    def progress(self, stage: str) -> None:
+        self._emit_progress(self._step_index * 100, stage)
 
     # -- steps ----------------------------------------------------------
 
@@ -479,7 +492,9 @@ class Runner:
             step_id
         )
         self._current_step = state
-        self.progress(f"{self.recipe}:{step_id}")
+        # Stage charset must match Go reStage
+        # ^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$: "-" separator, never ":".
+        self.progress(f"{self.recipe}-{step_id}")
         try:
             yield state
         except StepFailure as exc:
@@ -496,7 +511,7 @@ class Runner:
             )
             self._current_step = None
             self._step_index += 1
-            self.progress(f"{self.recipe}:{step_id}")
+            self.progress(f"{self.recipe}-{step_id}")
 
     def steps_done_total(self) -> tuple[int, int]:
         total = len(self.steps_declared)
@@ -568,6 +583,21 @@ class Runner:
                 ]
             except (TypeError, ValueError, IndexError):
                 pass
+        labeled = item.get("candidate_quads")
+        if isinstance(labeled, dict):
+            copied: dict[str, Any] = {}
+            for label in ("classical", "docaligner"):
+                label_quad = labeled.get(label)
+                if isinstance(label_quad, list) and len(label_quad) == 4:
+                    try:
+                        copied[label] = [
+                            [float(p[0]), float(p[1])]
+                            for p in label_quad
+                        ]
+                    except (TypeError, ValueError, IndexError):
+                        pass
+            if copied:
+                out["candidate_quads"] = copied
         if isinstance(item.get("field_name"), str):
             out["field_name"] = clean_text(item["field_name"], 64)
         summary = item.get("confidence_summary")
@@ -920,8 +950,16 @@ class Runner:
         ship_roles: frozenset[str] | None = None,
         role_map: dict[str, str] | None = None,
         retention_map: dict[str, str] | None = None,
+        item_index: int | None = None,
+        item_count: int | None = None,
+        window: tuple[float, float] = (0.0, 1.0),
     ) -> dict[str, Any]:
         """Run a sub-op, then delete its isolated step staging/tmp.
+
+        ``window`` is the (lo, hi) fraction of this item slice of
+        the step window the sub-op progress maps into, so sequential
+        sub-ops for one item (scan then OCR) each advance visibly
+        instead of the first saturating the slice.
 
         R5: once produced files are copied into the private store
         (and shipped copies into pipeline staging), the per-step
@@ -943,6 +981,9 @@ class Runner:
                 ship_roles=ship_roles,
                 role_map=role_map,
                 retention_map=retention_map,
+                item_index=item_index,
+                item_count=item_count,
+                window=window,
             )
         finally:
             if steps_root.is_dir():
@@ -960,6 +1001,9 @@ class Runner:
         ship_roles: frozenset[str] | None = None,
         role_map: dict[str, str] | None = None,
         retention_map: dict[str, str] | None = None,
+        item_index: int | None = None,
+        item_count: int | None = None,
+        window: tuple[float, float] = (0.0, 1.0),
     ) -> dict[str, Any]:
         """Run one verified sub-op in an isolated staging/tmp pair.
 
@@ -989,6 +1033,36 @@ class Runner:
         tmp = base / "tmp"
         staging.mkdir(parents=True, exist_ok=True)
         tmp.mkdir(parents=True, exist_ok=True)
+
+        def _sub_progress(
+            sub_done: int, sub_total: int, sub_stage: str
+        ) -> None:
+            # Map sub-op progress into this step's 100-wide window,
+            # subdivided across per-input items. Stage labels must
+            # never contain "/" (docpack sanitize rejects it).
+            frac = (
+                min(sub_done, sub_total) / sub_total
+                if sub_total > 0
+                else 0.0
+            )
+            step_base = self._step_index * 100
+            idx = item_index if item_index is not None else 0
+            cnt = max(1, item_count if item_count is not None else 1)
+            lo = min(1.0, max(0.0, float(window[0])))
+            hi = min(1.0, max(lo, float(window[1])))
+            within_step = min(
+                99, int(100.0 * (idx + lo + (hi - lo) * frac) / cnt)
+            )
+            # Go reStage rejects ":" (and "/"); sanitize to "-"
+            # so the whole progress update is not dropped.
+            clean_sub = re.sub(
+                r"[^A-Za-z0-9_.-]+", "-", str(sub_stage or "")
+            ).strip("-")[:20].rstrip("-")
+            stage = f"{self.recipe}-{tool}" + (
+                f"-{clean_sub}" if clean_sub else ""
+            )
+            self._emit_progress(step_base + within_step, stage)
+
         sub_ctx = SimpleNamespace(
             tool=tool,
             args=args,
@@ -1000,9 +1074,7 @@ class Runner:
             cache_dir=self.ctx.cache_dir,
             deadline_ms=max(1_000, self.remaining_ms() - 1_000),
             principal_hash=getattr(self.ctx, "principal_hash", ""),
-            progress=lambda done, total, stage: self.progress(
-                f"{self.recipe}:{tool}"
-            ),
+            progress=_sub_progress,
         )
         module = load_op(tool)
         try:
@@ -1799,6 +1871,7 @@ def process_receipt_input(
     variants: list[str],
     dewarp: str,
     profile: str = "receipt",
+    mask_card_digits: bool = True,
 ) -> dict[str, Any]:
     """Scan (image) + OCR/KV (or OCR a PDF directly) for one input.
 
@@ -1817,7 +1890,11 @@ def process_receipt_input(
         "ocr_summary": None,
     }
     ocr_source: str | None = None
+    ocr_window = (0.0, 1.0)
     if inp.media_type.startswith("image/"):
+        # Scan took the first half of this input slice; OCR ticks
+        # must still advance done in the second half.
+        ocr_window = (0.5, 1.0)
         scan_args: dict[str, Any] = {
             "sources": [inp.artifact_id],
             "profile": profile,
@@ -1834,6 +1911,9 @@ def process_receipt_input(
                 source_ids=[inp.artifact_id],
                 label_prefix=f"input-{inp.index}-scan",
                 ship_roles=frozenset({"variant", "overlay"}),
+                item_index=inp.index,
+                item_count=len(runner.inputs),
+                window=(0.0, 0.5),
             )
         except StepFailure as exc:
             runner.add_gap(
@@ -1914,6 +1994,7 @@ def process_receipt_input(
         "output_type": output_type,
         "sidecars": [],
         "extract_kv": "receipt" if extract_kv else "none",
+        "mask_card_digits": mask_card_digits,
     }
     if runner.password_ref:
         ocr_args["password_ref"] = runner.password_ref
@@ -1924,6 +2005,9 @@ def process_receipt_input(
             label_prefix=f"input-{inp.index}-ocr",
             ship_roles=frozenset({"output", "sidecar"}),
             role_map={"output": "variant"},
+            item_index=inp.index,
+            item_count=len(runner.inputs),
+            window=ocr_window,
         )
     except StepFailure as exc:
         runner.add_gap(

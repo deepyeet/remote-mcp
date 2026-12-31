@@ -401,6 +401,16 @@
         "page": { "$ref": "#/$defs/PageNumber" },
         "overlay_artifact_id": { "$ref": "#/$defs/ArtifactID" },
         "candidate_quad": { "$ref": "#/$defs/ImageQuad" },
+        "candidate_quads": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "classical": { "$ref": "#/$defs/ImageQuad" },
+            "docaligner": { "$ref": "#/$defs/ImageQuad" }
+          },
+          "description": "Optional labeled detector candidate quads (canonical TL-start ImageQuad) so a caller can inspect the overlay (green=classical, magenta=docaligner) and copy either quad verbatim into quad_overrides."
+        },
         "field_name": { "type": "string", "minLength": 1, "maxLength": 128 },
         "confidence_summary": { "$ref": "#/$defs/ConfidenceSummary" },
         "suggested_action": { "type": "string", "minLength": 1, "maxLength": 256 }

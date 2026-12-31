@@ -4275,6 +4275,7 @@ func ManifestLeaves(m *docstore.Manifest) []string {
 			leaves = append(leaves, strconv.FormatInt(*ri.Page, 10))
 		}
 		leaves = append(leaves, JSONLeaves(ri.CandidateQuad)...)
+		leaves = append(leaves, JSONLeaves(ri.CandidateQuads)...)
 		leaves = append(leaves, JSONLeaves(ri.ConfidenceSummary)...)
 	}
 	leaves = append(leaves, m.Warnings...)
@@ -4559,7 +4560,8 @@ func HostGenericLeaves(tool, recipe, jobID string, executedOn docstore.ExecutedO
 		"output_artifact_ids", "confidence_summary",
 		"item_id", "severity", "source_artifact_id",
 		"source_index", "page", "overlay_artifact_id",
-		"candidate_quad", "field_name", "suggested_action",
+		"candidate_quad", "candidate_quads", "classical",
+		"docaligner", "field_name", "suggested_action",
 		// JSON keys: capabilities.
 		"worker_ok", "document_access", "heavy_slots",
 		"light_slots", "models", "limits", "max_input_bytes",

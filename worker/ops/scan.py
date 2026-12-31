@@ -33,11 +33,12 @@ Locked defaults (maintainer default-lock, Plan v3; do not relitigate here):
       an EdgeSnap failure vetoes a silent classical crop into
       review. A review/abstain page contributes no variant page.
 - Archival-colour luminance-ratio master (hue/stamp preserving),
-  Sauvola derivative-only, ``dewarp: "off"`` effective (``auto``
-  resolves to off; ``force`` fails closed ``missing_dependency``
-  because UVDoc is deferred and GC-Net is rejected), single
-  perspective resampling, tall-receipt aspect preserved in a PDF
-  whose JPEG page streams are embedded without recompression.
+  Sauvola derivative-only, classical baseline-mesh dewarp
+  (``cv2.remap`` vertical baseline straightening with strict
+  keep-better gate on ``auto`` and ``force``; ``off`` disables;
+  UVDoc neural dewarp remains deferred), single perspective
+  resampling, tall-receipt aspect preserved in a PDF whose JPEG
+  page streams are embedded without recompression.
 - Originals are immutable: sources are artifact-id-only, symlink
   components are refused, content hashes are verified before any
   decoder runs, and every derivative carries provenance (sidecar
@@ -163,6 +164,23 @@ PROFILES = ("receipt", "photo", "form", "manual", "book")
 VARIANTS = ("archival_color", "enhanced_gray", "bw_sauvola", "rectified_raw")
 SAUVOLA_K = 0.2
 PDF_DPI = 300
+
+# Classical baseline-mesh dewarp + twist/border-clip quality.
+DEWARP_ANALYZE_MAX_W = 1000
+DEWARP_MIN_LINES_AUTO = 3
+DEWARP_MIN_LINES_FORCE = 2
+DEWARP_AUTO_MIN_DEV_PX = 6.0
+DEWARP_AUTO_MIN_DEV_FRAC = 0.004   # 0.4% of full page height
+DEWARP_AUTO_MIN_SKEW_DEG = 1.2
+DEWARP_MAX_SHIFT_FRAC = 0.05       # cap |dy| <= 5% of page height
+DEWARP_MIN_JACOBIAN_Y = 0.5        # 1 + d(dy)/dy >= 0.5 prevents folding/tearing
+DEWARP_KEEP_BETTER_RATIO = 0.75    # >= 25% reduction in baseline_max_dev_px
+DEWARP_KEEP_BETTER_MIN_PX = 2.0    # and >= 2.0 px absolute reduction
+DEWARP_KEEP_MIN_LINE_RATIO = 0.80  # retain >= 80% of wide text lines
+DEWARP_KEEP_MIN_SHARP_RATIO = 0.70 # retain >= 70% Laplacian sharpness
+DEWARP_GRID_N = 32
+BORDER_CLIP_STRIP_PX = 8
+BORDER_CLIP_INK_RATIO_WARN = 0.15
 
 MAX_INPUT_BYTES = 256 << 20
 MAX_SOURCES = 100
@@ -1121,14 +1139,12 @@ def _red_stamp_pixels(img: Any) -> int:
     return int(((r > 110) & (r - g > 55) & (r - b > 55)).sum())
 
 
-def _quality_metrics(warped: Any, archival: Any) -> dict:
+def _laplacian_variance(img: Any) -> float:
     import cv2
-    import numpy as np
 
-    gray = cv2.cvtColor(warped, cv2.COLOR_RGB2GRAY)
-    stamp_before = _red_stamp_pixels(warped)
-    stamp_after = (
-        _red_stamp_pixels(archival) if archival is not None else stamp_before
+    gray = (
+        cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+        if getattr(img, "ndim", 2) == 3 else img
     )
     small = gray
     if max(gray.shape[:2]) > 1024:
@@ -1138,19 +1154,307 @@ def _quality_metrics(warped: Any, archival: Any) -> dict:
             (max(1, int(gray.shape[1] * s)), max(1, int(gray.shape[0] * s))),
             interpolation=cv2.INTER_AREA,
         )
+    return float(cv2.Laplacian(small, cv2.CV_64F).var())
+
+
+def _public_baseline_metrics(metrics: dict) -> dict:
+    return {
+        "text_line_count": int(metrics["text_line_count"]),
+        "baseline_max_dev_px": float(metrics["baseline_max_dev_px"]),
+        "baseline_curl_px": float(metrics["baseline_curl_px"]),
+        "baseline_skew_deg": float(metrics["baseline_skew_deg"]),
+        "twist_score": float(metrics["twist_score"]),
+    }
+
+
+def _measure_text_baselines(warped: Any) -> dict:
+    """Measure horizontal text-line baseline curl, skew, and twist
+    on a rectified RGB page (pure numpy + cv2)."""
+    import cv2
+    import numpy as np
+
+    empty = {
+        "text_line_count": 0,
+        "baseline_max_dev_px": 0.0,
+        "baseline_curl_px": 0.0,
+        "baseline_skew_deg": 0.0,
+        "twist_score": 0.0,
+        "anchors": [],
+    }
+    gray = cv2.cvtColor(warped, cv2.COLOR_RGB2GRAY)
+    full_h, full_w = gray.shape[:2]
+    if full_h <= 0 or full_w <= 0:
+        return empty
+    if full_w > DEWARP_ANALYZE_MAX_W:
+        s = DEWARP_ANALYZE_MAX_W / float(full_w)
+        aw = DEWARP_ANALYZE_MAX_W
+        ah = max(1, int(round(full_h * s)))
+        gray_a = cv2.resize(gray, (aw, ah), interpolation=cv2.INTER_AREA)
+        inv_s = 1.0 / s
+    else:
+        gray_a = gray
+        ah, aw = full_h, full_w
+        inv_s = 1.0
+    bh = max(4, ah // 25)
+    bw = max(4, aw // 25)
+    if ah <= 2 * bh or aw <= 2 * bw:
+        return empty
+    inner = gray_a[bh:ah - bh, bw:aw - bw]
+    inner_h, inner_w = inner.shape[:2]
+    if inner_h <= 0 or inner_w <= 0:
+        return empty
+    paper = float(np.percentile(inner, 85))
+    ink = (inner < paper - 45).astype(np.uint8)
+    kx = max(15, (inner_w // 30) | 1)
+    closed = cv2.morphologyEx(
+        ink, cv2.MORPH_CLOSE, np.ones((3, kx), np.uint8)
+    )
+    num_labels, labels, stats, _centroids = cv2.connectedComponentsWithStats(
+        closed, connectivity=8
+    )
+    max_comp_h = max(24, int(0.08 * inner_h))
+    selected = []
+    for cid in range(1, num_labels):
+        x0 = int(stats[cid, cv2.CC_STAT_LEFT])
+        y0 = int(stats[cid, cv2.CC_STAT_TOP])
+        w = int(stats[cid, cv2.CC_STAT_WIDTH])
+        h = int(stats[cid, cv2.CC_STAT_HEIGHT])
+        if (
+            w >= 0.25 * inner_w
+            and 6 <= h <= max_comp_h
+            and w / max(1, h) >= 3.0
+        ):
+            selected.append((cid, x0, y0, w, h))
+    # Up to top 40 by width, then sorted by vertical center.
+    selected.sort(key=lambda c: (-c[3], c[2], c[1]))
+    selected = selected[:40]
+    selected.sort(key=lambda c: (c[2] + c[4] / 2.0, c[1]))
+    lines = []
+    for cid, x0, y0, w, h in selected:
+        # Un-dilated ink crop restricted to this connected component
+        # so overlapping bounding boxes of bowed lines do not mix.
+        comp_ink = (
+            ink[y0:y0 + h, x0:x0 + w]
+            & (labels[y0:y0 + h, x0:x0 + w] == cid)
+        )
+        xs = []
+        ys = []
+        for k in range(12):
+            sx0 = int(round(k * w / 12.0))
+            sx1 = int(round((k + 1) * w / 12.0))
+            if sx1 <= sx0:
+                continue
+            ys_local = np.nonzero(comp_ink[:, sx0:sx1])[0]
+            if len(ys_local) >= 4:
+                xs.append((bw + x0 + 0.5 * (sx0 + sx1)) * inv_s)
+                ys.append((bh + y0 + float(np.median(ys_local))) * inv_s)
+        if len(xs) < 5 or (xs[-1] - xs[0]) < 0.30 * full_w:
+            continue
+        xs_arr = np.asarray(xs, dtype=np.float64)
+        ys_arr = np.asarray(ys, dtype=np.float64)
+        poly2 = np.polyfit(xs_arr, ys_arr, 2)
+        poly1 = np.polyfit(xs_arr, ys_arr, 1)
+        if not (np.all(np.isfinite(poly2)) and np.all(np.isfinite(poly1))):
+            continue
+        y_mean = float(np.mean(ys_arr))
+        xs_eval = np.linspace(xs[0], xs[-1], 24)
+        y_q = np.polyval(poly2, xs_eval)
+        y_l = np.polyval(poly1, xs_eval)
+        max_dev_px = float(np.max(np.abs(y_q - y_mean)))
+        curl_px = float(np.max(np.abs(y_q - y_l)))
+        skew_deg = float(math.degrees(math.atan(float(poly1[0]))))
+        lines.append({
+            "max_dev_px": max_dev_px,
+            "curl_px": curl_px,
+            "skew_deg": skew_deg,
+            "anchor": (y_mean, float(xs[0]), float(xs[-1]), poly2),
+        })
+    if not lines:
+        return empty
+    baseline_max_dev_px = round(
+        float(np.median([ln["max_dev_px"] for ln in lines])), 2
+    )
+    baseline_curl_px = round(
+        float(np.median([ln["curl_px"] for ln in lines])), 2
+    )
+    baseline_skew_deg = round(
+        float(np.median([ln["skew_deg"] for ln in lines])), 2
+    )
+    twist_score = round(
+        min(1.0, baseline_max_dev_px / max(1.0, 0.025 * full_h)), 4
+    )
+    return {
+        "text_line_count": len(lines),
+        "baseline_max_dev_px": baseline_max_dev_px,
+        "baseline_curl_px": baseline_curl_px,
+        "baseline_skew_deg": baseline_skew_deg,
+        "twist_score": twist_score,
+        "anchors": [ln["anchor"] for ln in lines],
+    }
+
+
+def _dewarp_classical_baseline(warped: Any, mode: str) -> tuple:
+    """Classical 1D vertical baseline-mesh dewarp via cv2.remap with
+    strict keep-better verification."""
+    import cv2
+    import numpy as np
+
+    full_h, full_w = warped.shape[:2]
+    before = _measure_text_baselines(warped)
+    before_pub = _public_baseline_metrics(before)
+    if mode == "off":
+        return warped, {
+            "dewarp_effective": "off",
+            "dewarp_reason": "disabled",
+            "before": before_pub,
+            "after": None,
+        }
+    min_lines = (
+        DEWARP_MIN_LINES_FORCE if mode == "force" else DEWARP_MIN_LINES_AUTO
+    )
+    if before["text_line_count"] < min_lines:
+        return warped, {
+            "dewarp_effective": "off",
+            "dewarp_reason": "insufficient_text_lines",
+            "before": before_pub,
+            "after": None,
+        }
+    if mode == "auto":
+        dev_thresh = max(
+            DEWARP_AUTO_MIN_DEV_PX, DEWARP_AUTO_MIN_DEV_FRAC * full_h
+        )
+        if not (
+            before["baseline_max_dev_px"] >= dev_thresh
+            or abs(before["baseline_skew_deg"]) >= DEWARP_AUTO_MIN_SKEW_DEG
+        ):
+            return warped, {
+                "dewarp_effective": "off",
+                "dewarp_reason": "below_threshold",
+                "before": before_pub,
+                "after": None,
+            }
+    gx = np.linspace(0.0, float(full_w - 1), DEWARP_GRID_N)
+    gy = np.linspace(0.0, float(full_h - 1), DEWARP_GRID_N)
+    anchors = sorted(before["anchors"], key=lambda a: a[0])
+    deduped = []
+    min_y_gap = 0.02 * full_h
+    for anchor in anchors:
+        if not deduped or (anchor[0] - deduped[-1][0]) >= min_y_gap:
+            deduped.append(anchor)
+        elif (anchor[2] - anchor[1]) > (deduped[-1][2] - deduped[-1][1]):
+            deduped[-1] = anchor
+    max_shift = DEWARP_MAX_SHIFT_FRAC * full_h
+    anchor_ys = np.array([a[0] for a in deduped], dtype=np.float64)
+    anchor_dys = np.zeros((len(deduped), DEWARP_GRID_N), dtype=np.float64)
+    for i, (y_k, x_lo, x_hi, poly2) in enumerate(deduped):
+        # Clamp x to observed span: never extrapolate a quadratic into margins.
+        x_clamped = np.clip(gx, x_lo, x_hi)
+        anchor_dys[i] = np.clip(
+            np.polyval(poly2, x_clamped) - y_k, -max_shift, max_shift
+        )
+    dy_grid = np.zeros((DEWARP_GRID_N, DEWARP_GRID_N), dtype=np.float64)
+    for j in range(DEWARP_GRID_N):
+        dy_grid[:, j] = np.interp(gy, anchor_ys, anchor_dys[:, j])
+    dy_grid = cv2.GaussianBlur(dy_grid.astype(np.float32), (5, 5), 0)
+    step_y = float(full_h) / float(DEWARP_GRID_N - 1)
+    min_delta = (1.0 - DEWARP_MIN_JACOBIAN_Y) * step_y
+    for r in range(1, DEWARP_GRID_N):
+        dy_grid[r, :] = np.maximum(
+            dy_grid[r, :], dy_grid[r - 1, :] - min_delta
+        )
+    # INTER_LINEAR: cubic overshoot would defeat the Jacobian
+    # clamp applied to the grid above.
+    dy_full = cv2.resize(
+        dy_grid, (full_w, full_h), interpolation=cv2.INTER_LINEAR
+    ).astype(np.float32)
+    map_x = np.ascontiguousarray(
+        np.broadcast_to(
+            np.arange(full_w, dtype=np.float32)[None, :], (full_h, full_w)
+        )
+    )
+    map_y = np.ascontiguousarray(
+        np.arange(full_h, dtype=np.float32)[:, None] + dy_full
+    )
+    candidate = cv2.remap(
+        warped, map_x, map_y,
+        interpolation=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
+    after = _measure_text_baselines(candidate)
+    after_pub = _public_baseline_metrics(after)
+    sharp_before = _laplacian_variance(warped)
+    sharp_after = _laplacian_variance(candidate)
+    lines_ok = after["text_line_count"] >= max(
+        2, int(before["text_line_count"] * DEWARP_KEEP_MIN_LINE_RATIO)
+    )
+    sharp_ok = (
+        sharp_before <= 0.0
+        or sharp_after >= DEWARP_KEEP_MIN_SHARP_RATIO * sharp_before
+    )
+    if mode == "auto":
+        dev_ok = (
+            after["baseline_max_dev_px"]
+            <= before["baseline_max_dev_px"] * DEWARP_KEEP_BETTER_RATIO
+            and (
+                before["baseline_max_dev_px"] - after["baseline_max_dev_px"]
+            ) >= DEWARP_KEEP_BETTER_MIN_PX
+        )
+    else:
+        dev_ok = after["baseline_max_dev_px"] < before["baseline_max_dev_px"]
+    if lines_ok and sharp_ok and dev_ok:
+        return candidate, {
+            "dewarp_effective": "classical_baseline",
+            "dewarp_reason": "applied",
+            "before": before_pub,
+            "after": after_pub,
+        }
+    return warped, {
+        "dewarp_effective": "off",
+        "dewarp_reason": "rejected_keep_better",
+        "before": before_pub,
+        "after": after_pub,
+    }
+
+
+def _quality_metrics(warped: Any, archival: Any) -> dict:
+    import cv2
+    import numpy as np
+
+    gray = cv2.cvtColor(warped, cv2.COLOR_RGB2GRAY)
+    stamp_before = _red_stamp_pixels(warped)
+    stamp_after = (
+        _red_stamp_pixels(archival) if archival is not None else stamp_before
+    )
+    paper = float(np.percentile(gray, 85)) if gray.size else 255.0
+    ink = gray < (paper - 45)
+    h_q, w_q = gray.shape[:2]
+    strip = BORDER_CLIP_STRIP_PX
+    border_mask = np.zeros((h_q, w_q), dtype=bool)
+    border_mask[:strip, :] = True
+    border_mask[-strip:, :] = True
+    border_mask[:, :strip] = True
+    border_mask[:, -strip:] = True
+    border_ink_frac = (
+        float(ink[border_mask].mean()) if border_mask.any() else 0.0
+    )
+    _inner_ink_frac = (
+        float(ink[~border_mask].mean()) if (~border_mask).any() else 0.0
+    )
+    edge_ink_ratio = round(border_ink_frac, 4)
+    border_ink_clipped = bool(border_ink_frac >= BORDER_CLIP_INK_RATIO_WARN)
     return {
         "ink_contrast": round(
             float(np.percentile(gray, 95) - np.percentile(gray, 5)), 2
         ),
         "mean_luminance": round(float(gray.mean()), 2),
-        "laplacian_variance": round(
-            float(cv2.Laplacian(small, cv2.CV_64F).var()), 2
-        ),
+        "laplacian_variance": round(_laplacian_variance(gray), 2),
         "red_stamp_pixels_warped": stamp_before,
         "red_stamp_pixels_archival": stamp_after,
         "stamp_retention": (
             round(stamp_after / stamp_before, 4) if stamp_before else 1.0
         ),
+        "edge_ink_ratio": edge_ink_ratio,
+        "border_ink_clipped": border_ink_clipped,
     }
 
 
@@ -1269,16 +1573,15 @@ def _encode_page(img: Any, variant: str, icc: Any) -> tuple:
     profile is propagated, and only to colour variants.
     """
     from PIL import Image
-    from PIL.PngImagePlugin import PngInfo
 
     height, width = img.shape[:2]
     pil = Image.fromarray(img)
     buf = io.BytesIO()
     if variant == "bw_sauvola":
-        info = PngInfo()
-        info.add_text("scan_process_variant", variant)
+        # Boring metadata: no variant text chunk on a
+        # lone PNG deliverable; provenance lives in the manifest.
         pil.convert("L").save(
-            buf, format="PNG", pnginfo=info, optimize=True,
+            buf, format="PNG", optimize=True,
             dpi=(PDF_DPI, PDF_DPI),
         )
         return buf.getvalue(), "image/png", width, height
@@ -1293,14 +1596,17 @@ def _encode_page(img: Any, variant: str, icc: Any) -> tuple:
     return buf.getvalue(), "image/jpeg", width, height
 
 
-def _assemble_pdf(pages: list, variant: str, subject: dict) -> bytes:
+def _assemble_pdf(pages: list, variant: str) -> bytes:
     """Assemble encoded pages into a PDF without recompression.
 
     JPEG page streams are embedded as DCTDecode XObjects byte for
     byte (lossless JPEG PDF); Sauvola PNG pages are embedded as
     FlateDecode grayscale. Page boxes preserve pixel aspect at
     PDF_DPI, so tall receipts keep their aspect. Metadata is
-    fixed-date + deterministic-id so identical inputs produce
+    boring: generic Title/Creator/Producer only, no
+    Subject/Author/Keywords/dates and no embedded provenance --
+    hashes/engine/profile live in scan-manifest.json and the host
+    manifest. Deterministic-id so identical inputs produce
     identical bytes.
     """
     import pikepdf
@@ -1338,17 +1644,12 @@ def _assemble_pdf(pages: list, variant: str, subject: dict) -> bytes:
         content = "q %.4f 0 0 %.4f 0 0 cm /Im0 Do Q" % (page_w, page_h)
         page.Contents = pdf.make_stream(content.encode("ascii"))
     with pdf.open_metadata(set_pikepdf_as_editor=False) as meta:
-        meta["dc:title"] = "scan_process %s" % variant
-        # Bounded fields never truncate mid-JSON: an over-long
-        # payload becomes a hash + sidecar pointer (see
-        # _provenance_text).
-        meta["dc:description"] = _provenance_text(subject, 4000)
-    pdf.docinfo["/Title"] = "scan_process %s" % variant
-    pdf.docinfo["/Creator"] = "remote-mcp scan_process (U2.3)"
-    pdf.docinfo["/Producer"] = "remote-mcp scan_process (U2.3)"
-    pdf.docinfo["/Subject"] = _provenance_text(subject, 1000)
-    pdf.docinfo["/CreationDate"] = "D:19700101000000Z"
-    pdf.docinfo["/ModDate"] = "D:19700101000000Z"
+        meta["dc:title"] = "Scanned Document"
+        meta["xmp:CreatorTool"] = "Document Scanner"
+        meta["pdf:Producer"] = "Document Scanner"
+    pdf.docinfo["/Title"] = "Scanned Document"
+    pdf.docinfo["/Creator"] = "Document Scanner"
+    pdf.docinfo["/Producer"] = "Document Scanner"
     buf = io.BytesIO()
     pdf.save(buf, deterministic_id=True, compress_streams=True)
     pdf.close()
@@ -1432,13 +1733,6 @@ def _validate_args(args: dict) -> dict:
     dewarp = args.get("dewarp", "auto")
     if dewarp not in ("auto", "off", "force"):
         _fail("validation_failed", "dewarp must be auto|off|force")
-    if dewarp == "force":
-        _fail(
-            "missing_dependency",
-            "dewarp is off in v1.0 (UVDoc deferred, GC-Net rejected); "
-            "perspective rectification only",
-            hint="use dewarp 'auto' or 'off'",
-        )
     assemble = args.get("assemble_pdf", True)
     if not isinstance(assemble, bool):
         _fail("validation_failed", "assemble_pdf must be boolean")
@@ -1624,12 +1918,14 @@ def _decide_page(
         "edge_support_docaligner": None,
         "final_quad": None,
         "candidate_quad": None,
+        "quad_source": "none",
         "touches_border": bool(classical.get("touches_border")),
     }
     if override_quad is not None:
         base.update({
             "decision": "accepted", "reason": "quad_override",
             "final_quad": np.asarray(override_quad, dtype=np.float64),
+            "quad_source": "quad_override",
             "confidence": 1.0,
         })
         return base
@@ -1733,16 +2029,18 @@ def _decide_page(
             "confidence": round(classical["confidence"] * 0.5, 4),
         })
         return base
-    chosen = (
-        snapped_classical
-        if support_classical >= support_docaligner
-        else snapped_docaligner
-    )
+    if support_classical >= support_docaligner:
+        chosen = snapped_classical
+        quad_source = "classical"
+    else:
+        chosen = snapped_docaligner
+        quad_source = "docaligner"
     base.update({
         "decision": "accepted", "reason": "classical_docaligner_agreement",
         "final_quad": _clip_quad(
             to_full(_expand_quad(chosen)), full_shape
         ),
+        "quad_source": quad_source,
         "confidence": round(
             0.5 * classical["confidence"] + 0.5 * prediction["mean_peak"], 4
         ),
@@ -1835,6 +2133,9 @@ def run(ctx: Any, predictor: Any = None,
     overlay_files = []  # (name, bytes)
     variant_pages = {v: [] for v in variants}
     accepted = review = no_document = 0
+    pages_dewarped = 0
+    max_twist_score = 0.0
+    pages_clip_warning = 0
     total_pages = 0
     total_pixels = 0
     produced_bytes = 0
@@ -1996,11 +2297,28 @@ def run(ctx: Any, predictor: Any = None,
                     ],
                     "final_quad": _quad_list(decision["final_quad"]),
                     "candidate_quad": _quad_list(decision["candidate_quad"]),
+                    "quad_source": decision["quad_source"],
                 }
                 if decision["decision"] == "accepted":
                     accepted += 1
                     deadline.check()
                     warped = _warp_to_rect(img, decision["final_quad"])
+                    deadline.check()
+                    warped, dewarp_info = _dewarp_classical_baseline(
+                        warped, args["dewarp_requested"]
+                    )
+                    deadline.check()
+                    dewarp_eff = dewarp_info["dewarp_effective"]
+                    final_twist = (
+                        dewarp_info["after"]
+                        if dewarp_eff == "classical_baseline"
+                        else dewarp_info["before"]
+                    )
+                    if dewarp_eff == "classical_baseline":
+                        pages_dewarped += 1
+                    max_twist_score = max(
+                        max_twist_score, float(final_twist["twist_score"])
+                    )
                     archival = (
                         _archival_color(warped)
                         if "archival_color" in variants else None
@@ -2008,9 +2326,27 @@ def run(ctx: Any, predictor: Any = None,
                     page_record["output_size_px"] = [
                         int(warped.shape[1]), int(warped.shape[0])
                     ]
-                    page_record["quality"] = _quality_metrics(
-                        warped, archival
-                    )
+                    quality = _quality_metrics(warped, archival)
+                    quality.update({
+                        "twist_score": final_twist["twist_score"],
+                        "baseline_curl_px": final_twist["baseline_curl_px"],
+                        "baseline_max_dev_px": final_twist[
+                            "baseline_max_dev_px"
+                        ],
+                        "baseline_skew_deg": final_twist["baseline_skew_deg"],
+                        "text_line_count": final_twist["text_line_count"],
+                    })
+                    if quality["border_ink_clipped"]:
+                        pages_clip_warning += 1
+                    page_record["quality"] = quality
+                    page_record["dewarp_effective"] = dewarp_eff
+                    page_record["dewarp_reason"] = dewarp_info[
+                        "dewarp_reason"
+                    ]
+                    page_record["dewarp_metrics"] = {
+                        "before": dewarp_info["before"],
+                        "after": dewarp_info["after"],
+                    }
                     for variant in variants:
                         deadline.check()
                         if variant == "archival_color":
@@ -2029,6 +2365,8 @@ def run(ctx: Any, predictor: Any = None,
                             )
                         variant_pages[variant].append(encoded)
                 else:
+                    page_record["dewarp_effective"] = "off"
+                    page_record["dewarp_reason"] = "not_accepted"
                     if decision["decision"] == "review":
                         review += 1
                     else:
@@ -2117,6 +2455,28 @@ def run(ctx: Any, predictor: Any = None,
                         item["candidate_quad"] = _quad_list(
                             decision["candidate_quad"]
                         )
+                    labeled_quads = {}
+                    if _is_canonical_quad(decision["classical_quad"]):
+                        labeled_quads["classical"] = _quad_list(
+                            decision["classical_quad"]
+                        )
+                    if _is_canonical_quad(decision["docaligner_quad"]):
+                        labeled_quads["docaligner"] = _quad_list(
+                            decision["docaligner_quad"]
+                        )
+                    if labeled_quads:
+                        item["candidate_quads"] = labeled_quads
+                    if (
+                        decision["decision"] == "review"
+                        and "classical" in labeled_quads
+                        and "docaligner" in labeled_quads
+                    ):
+                        item["suggested_action"] = (
+                            "inspect overlay (green=classical, "
+                            "magenta=docaligner) and resubmit chosen "
+                            "quad from candidate_quads via "
+                            "quad_overrides"
+                        )
                     review_items.append(item)
                 pages_manifest.append(page_record)
         ctx.progress(index + 1, len(sources), "scan")
@@ -2149,14 +2509,9 @@ def run(ctx: Any, predictor: Any = None,
             continue
         deadline.check()
         if assemble_effective:
-            data = _assemble_pdf(pages, variant, {
-                "profile": args["profile"],
-                "variant": variant,
-                "sources": sources,
-                "docaligner_mode": DOCALIGNER_MODE,
-                "docaligner_model": MODELS[model_name][1],
-                "dewarp_effective": args["dewarp_effective"],
-            })
+            # Provenance (profile/sources/engine/dewarp) is
+            # manifest-only; the PDF metadata stays boring.
+            data = _assemble_pdf(pages, variant)
             name = "variant-%s.pdf" % variant
             media_type = "application/pdf"
         else:
@@ -2166,6 +2521,9 @@ def run(ctx: Any, predictor: Any = None,
         variant_files.append((variant, name, data, media_type))
         variant_ids[variant] = "sha256:" + hashlib.sha256(data).hexdigest()
 
+    dewarp_effective_job = (
+        "classical_baseline" if pages_dewarped > 0 else "off"
+    )
     manifest = {
         "schema": "scan_process.manifest.v1",
         "tool": "scan_process",
@@ -2176,7 +2534,7 @@ def run(ctx: Any, predictor: Any = None,
         "assemble_pdf_effective": assemble_effective if accepted else False,
         "assemble_pdf_note": assemble_note,
         "dewarp_requested": args["dewarp_requested"],
-        "dewarp_effective": args["dewarp_effective"],
+        "dewarp_effective": dewarp_effective_job,
         "docaligner": {
             "mode": DOCALIGNER_MODE,
             "model": MODELS[model_name][1],
@@ -2224,11 +2582,14 @@ def run(ctx: Any, predictor: Any = None,
         "profile": args["profile"],
         "docaligner_mode": DOCALIGNER_MODE,
         "docaligner_model": MODELS[model_name][1],
-        "dewarp_effective": args["dewarp_effective"],
+        "dewarp_effective": dewarp_effective_job,
         "pages_total": total_pages,
         "pages_accepted": accepted,
         "pages_review": review,
         "pages_no_document": no_document,
+        "pages_dewarped": pages_dewarped,
+        "max_twist_score": round(max_twist_score, 4),
+        "pages_clip_warning": pages_clip_warning,
         "mean_iou": round(float(np.mean(ious)), 4) if ious else 0.0,
         "mean_docaligner_peak": (
             round(float(np.mean(peaks_seen)), 4) if peaks_seen else 0.0

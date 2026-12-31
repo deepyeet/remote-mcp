@@ -295,3 +295,43 @@ def test_schema_vs_code_defaults_no_drift() -> None:
                     assert dname in nested_maps, f"untracked nested defaults in {tool}/$defs/{dname}: {sub}"
                     assert nested_maps[dname] == sub, f"nested defaults drift for {dname}: {nested_maps[dname]} != {sub}"
 
+
+
+def test_review_item_candidate_quads_schema() -> None:
+    """ReviewItem.candidate_quads labeled quads."""
+    _, registry = _load_authored_registry()
+    wrapper = {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$ref": (
+            "https://remote-mcp.local/schemas/v1/"
+            "envelope.schema.json#/$defs/ReviewItem"
+        ),
+    }
+    validator = Draft202012Validator(
+        wrapper, registry=registry, format_checker=FormatChecker()
+    )
+    quad = [[10.0, 10.0], [110.0, 10.0], [110.0, 210.0], [10.0, 210.0]]
+    base = {
+        "item_id": "scan-0-1",
+        "stage": "corners",
+        "reason": "corner_disagreement",
+        "severity": "blocking",
+    }
+    for labeled in (
+        {"classical": quad},
+        {"docaligner": quad},
+        {"classical": quad, "docaligner": quad},
+    ):
+        item = {**base, "candidate_quads": labeled}
+        errs = list(validator.iter_errors(item))
+        assert not errs, f"valid candidate_quads rejected: {errs}"
+    for labeled in (
+        {},
+        {"other": quad},
+        {"classical": quad[:3]},
+        {"classical": [[-1.0, 10.0]] + quad[1:]},
+    ):
+        item = {**base, "candidate_quads": labeled}
+        assert list(validator.iter_errors(item)), (
+            f"invalid candidate_quads accepted: {labeled!r}"
+        )

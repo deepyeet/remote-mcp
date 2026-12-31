@@ -92,6 +92,11 @@
           "enum": ["none", "receipt"],
           "default": "none"
         },
+        "mask_card_digits": {
+          "type": "boolean",
+          "default": true,
+          "description": "When true (default), mask card-like digit runs in the OCR PDF text layer and sidecars. Set false explicitly per call to preserve full numeric strings (e.g., invoice/receipt numbers) in private archives; extracted_fields remains masked."
+        },
         "password_ref": { "$ref": "../envelope.schema.json#/$defs/PasswordRef" },
         "idempotency_key": { "$ref": "../envelope.schema.json#/$defs/IdempotencyKey" },
         "wait_ms": { "$ref": "../envelope.schema.json#/$defs/WaitMs" },

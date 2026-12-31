@@ -80,3 +80,27 @@ func TestSummarizeArgsFilesGateIsToolScoped(t *testing.T) {
 		t.Fatalf("atomic_edit files summary: %v", out["files"])
 	}
 }
+
+// mask_card_digits is an allowlisted boolean
+// for document_ocr; the boolean is logged cleanly and no document
+// text rides along.
+func TestSummarizeDocumentArgsMaskCardDigitsBool(t *testing.T) {
+	for _, raw := range []string{
+		`{"mask_card_digits": false, "engine": "auto"}`,
+		`{"mask_card_digits": true, "engine": "auto"}`,
+	} {
+		out := SummarizeDocumentArgsForTool(
+			"document_ocr", json.RawMessage(raw))
+		want := strings.Contains(raw, "true")
+		if out["mask_card_digits"] != want {
+			t.Fatalf("mask_card_digits not kept as bool: %v", out)
+		}
+	}
+	// Non-boolean values are never echoed as the boolean.
+	out := SummarizeDocumentArgsForTool("document_ocr",
+		json.RawMessage(`{"mask_card_digits": "123456789012"}`))
+	blob, _ := json.Marshal(out)
+	if strings.Contains(string(blob), "123456789012") {
+		t.Fatalf("audit summary leaked non-bool value: %s", blob)
+	}
+}

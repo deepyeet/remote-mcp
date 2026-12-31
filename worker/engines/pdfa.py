@@ -34,7 +34,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 CLAIM_UNVERIFIED = "claim_unverified"
 
@@ -127,6 +127,7 @@ def run_ocrmypdf(
     extra_env: dict[str, str] | None = None,
     image_dpi: int | None = None,
     timeout_sec: float = 600.0,
+    on_poll: Callable[[], None] | None = None,
 ) -> None:
     """Run OCRmyPDF Ghostscript-free. Raises MissingDependency.
 
@@ -183,6 +184,7 @@ def run_ocrmypdf(
             timeout_sec=max(0.05, timeout_sec),
             env=env,
             cwd=str(tmp_dir),
+            on_poll=on_poll,
         )
     except subprocess.TimeoutExpired as exc:
         raise OcrTimeout("ocrmypdf timed out") from exc

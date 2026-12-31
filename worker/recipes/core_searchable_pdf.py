@@ -66,6 +66,9 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                 "output_type": params["output_type"],
                 "sidecars": params.get("sidecars") or [],
                 "extract_kv": "none",
+                "mask_card_digits": params.get(
+                    "mask_card_digits", True
+                ),
             }
             if runner.password_ref:
                 args["password_ref"] = runner.password_ref
@@ -76,6 +79,8 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                     label_prefix=f"input-{inp.index}-ocr",
                     ship_roles=frozenset({"output", "sidecar"}),
                     role_map={"output": "variant"},
+                    item_index=inp.index,
+                    item_count=len(runner.inputs),
                 )
             except common.StepFailure as exc:
                 runner.add_gap(

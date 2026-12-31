@@ -2882,10 +2882,10 @@ def _validate_pipeline_overrides(ov: Any) -> None:
 
 _PIPELINE_RECIPE_ALLOWED_PARAMS: dict[str, frozenset[str]] = {
     "receipt_archive": frozenset(
-        {"languages", "output_type", "variants", "dewarp", "extract_kv", "assemble_pdf", "contact_sheet"}
+        {"languages", "output_type", "variants", "dewarp", "extract_kv", "assemble_pdf", "contact_sheet", "mask_card_digits"}
     ),
     "photo_scan": frozenset({"variants", "dewarp", "assemble_pdf", "enhance_color", "contact_sheet"}),
-    "searchable_pdf": frozenset({"languages", "engine", "ocr_mode", "output_type", "sidecars"}),
+    "searchable_pdf": frozenset({"languages", "engine", "ocr_mode", "output_type", "sidecars", "mask_card_digits"}),
     "tax_evidence_pack": frozenset(
         {"languages", "date_from", "date_to", "label", "detect_duplicates", "include_originals_index", "output_type"}
     ),
@@ -3103,6 +3103,7 @@ def _validate_review_item(raw: Any, idx: int) -> None:
             "page",
             "overlay_artifact_id",
             "candidate_quad",
+            "candidate_quads",
             "field_name",
             "confidence_summary",
             "suggested_action",
@@ -3130,6 +3131,23 @@ def _validate_review_item(raw: Any, idx: int) -> None:
             validate_quad(raw["candidate_quad"])
         except ProtocolError as exc:
             raise InvalidStateRecordError(f"review_items[{idx}].candidate_quad: {exc}") from exc
+    if "candidate_quads" in raw:
+        cq = raw["candidate_quads"]
+        if (
+            not isinstance(cq, dict)
+            or not (1 <= len(cq) <= 2)
+            or not set(cq) <= {"classical", "docaligner"}
+        ):
+            raise InvalidStateRecordError(
+                f"review_items[{idx}].candidate_quads invalid"
+            )
+        for label, quad in cq.items():
+            try:
+                validate_quad(quad)
+            except ProtocolError as exc:
+                raise InvalidStateRecordError(
+                    f"review_items[{idx}].candidate_quads.{label}: {exc}"
+                ) from exc
     if "field_name" in raw and (not isinstance(raw["field_name"], str) or not (1 <= len(raw["field_name"]) <= 128)):
         raise InvalidStateRecordError(f"review_items[{idx}].field_name invalid")
     if "confidence_summary" in raw:
@@ -3930,6 +3948,7 @@ _TOOL_DEFAULTS: dict[str, dict[str, Any]] = {
         "mode": "skip_text",
         "output_type": "pdfa-2b",
         "extract_kv": "none",
+        "mask_card_digits": True,
         "wait_ms": 0,
     },
     "document_transform": {"dry_run": False, "wait_ms": 0},
@@ -4027,6 +4046,7 @@ _PIPELINE_PARAMS_DEFAULTS: dict[str, dict[str, Any]] = {
         "extract_kv": True,
         "assemble_pdf": True,
         "contact_sheet": True,
+        "mask_card_digits": True,
     },
     "photo_scan": {
         "dewarp": "auto",
@@ -4034,7 +4054,11 @@ _PIPELINE_PARAMS_DEFAULTS: dict[str, dict[str, Any]] = {
         "enhance_color": True,
         "contact_sheet": True,
     },
-    "searchable_pdf": {"ocr_mode": "skip_text", "output_type": "pdfa-2b"},
+    "searchable_pdf": {
+        "ocr_mode": "skip_text",
+        "output_type": "pdfa-2b",
+        "mask_card_digits": True,
+    },
     "tax_evidence_pack": {
         "detect_duplicates": True,
         "include_originals_index": True,

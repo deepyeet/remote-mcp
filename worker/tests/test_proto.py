@@ -1375,3 +1375,98 @@ def test_depth_wrap_and_truncate_flag_r7() -> None:
     assert proto.truncate_utf8("\ud800abc", 10) == ("�abc", False, 4)
     assert proto.truncate_utf8("\ud800abc", 2) == ("�…", True, 4)
     assert proto.truncate_utf8("abc", 10) == ("abc", False, 3)
+
+
+def test_review_item_candidate_quads_proto() -> None:
+    """candidate_quads validation in _validate_review_item."""
+    quad = [[10.0, 10.0], [110.0, 10.0], [110.0, 210.0], [10.0, 210.0]]
+    # TR-start rotation: shape-valid but non-canonical.
+    rotated = quad[1:] + quad[:1]
+    result = {
+        "job_id": "job_20261225abcd1234", "state": "completed",
+        "output_artifact_id": "sha256:" + "2" * 64,
+        "pdfa_verdict": "pass",
+        "confidence_summary": {
+            "stage": "ocr", "calibration_status": "calibrated",
+            "score": 0.95, "components": {},
+        },
+        "needs_review": True,
+        "sidecar_artifact_ids": {"txt": "sha256:" + "3" * 64},
+        "content_warning": "untrusted_document_text",
+        "review_items": [],
+    }
+
+    def envelope(labeled: object) -> bytes:
+        item = {
+            "item_id": "scan-0-1", "stage": "corners",
+            "reason": "corner_disagreement", "severity": "blocking",
+            "candidate_quads": labeled,
+        }
+        result["review_items"] = [item]
+        pl = {
+            "job_id": "job_20261225abcd1234", "state": "completed",
+            "version": 4, "tool": "document_ocr",
+            "principal_hash": "0123456789abcdef0123456789abcdef",
+            "created_at": "2026-12-25T05:00:00Z",
+            "updated_at": "2026-12-25T05:00:12Z",
+            "started_at": "2026-12-25T05:00:01Z",
+            "completed_at": "2026-12-25T05:00:12Z",
+            "done": 1, "total": 1, "stage": "done", "partial": False,
+            "needs_review": True, "review_count": 1,
+            "review_items": [item], "outputs": [], "result": result,
+        }
+        crc = proto.compute_state_record_crc32(1, "job", 4, pl)
+        return proto.canonical_json({
+            "schema_version": 1, "record_type": "job", "version": 4,
+            "crc32": crc, "payload": pl,
+        })
+
+    for labeled in (
+        {"classical": quad},
+        {"docaligner": quad},
+        {"classical": quad, "docaligner": quad},
+    ):
+        proto.validate_state_record_envelope(envelope(labeled))
+    for labeled in (
+        {},
+        {"other": quad},
+        {"classical": rotated},
+        {"docaligner": quad[:3]},
+        [quad],
+    ):
+        with pytest.raises(proto.InvalidStateRecordError):
+            proto.validate_state_record_envelope(envelope(labeled))
+
+
+def test_u_ds3_mask_card_digits_defaults_materialize() -> None:
+    # document_ocr: omitted -> true, explicit false preserved.
+    out = proto.normalize_tool_args(
+        "document_ocr", {"source": "sha256:" + "a" * 64}
+    )
+    assert out["mask_card_digits"] is True
+    out = proto.normalize_tool_args(
+        "document_ocr",
+        {"source": "sha256:" + "a" * 64, "mask_card_digits": False},
+    )
+    assert out["mask_card_digits"] is False
+    # Pipeline recipes receipt_archive/searchable_pdf only.
+    for recipe in ("receipt_archive", "searchable_pdf"):
+        out = proto.normalize_tool_args(
+            "document_pipeline",
+            {"recipe": recipe, "inputs": ["sha256:" + "a" * 64]},
+        )
+        assert out["params"]["mask_card_digits"] is True, recipe
+        out = proto.normalize_tool_args(
+            "document_pipeline",
+            {"recipe": recipe, "inputs": ["sha256:" + "a" * 64],
+             "params": {"mask_card_digits": False}},
+        )
+        assert out["params"]["mask_card_digits"] is False, recipe
+        # Allowed-param mirrors accept the key; other recipes do not
+        # gain it by default.
+        assert "mask_card_digits" in (
+            proto._PIPELINE_RECIPE_ALLOWED_PARAMS[recipe]
+        )
+    assert "mask_card_digits" not in (
+        proto._PIPELINE_RECIPE_ALLOWED_PARAMS["photo_scan"]
+    )

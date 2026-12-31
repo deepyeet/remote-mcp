@@ -86,6 +86,7 @@ _PARAM_SPECS: dict[str, dict[str, tuple[str, Any, Any]]] = {
         "extract_kv": ("bool", True, None),
         "assemble_pdf": ("bool", True, None),
         "contact_sheet": ("bool", True, None),
+        "mask_card_digits": ("bool", True, None),
     },
     "photo_scan": {
         "variants": ("variants", None, None),
@@ -101,6 +102,7 @@ _PARAM_SPECS: dict[str, dict[str, tuple[str, Any, Any]]] = {
                      {"skip_text", "redo_ocr", "force_ocr"}),
         "output_type": ("enum", "pdfa-2b", {"pdfa-2b", "pdf"}),
         "sidecars": ("sidecars", None, None),
+        "mask_card_digits": ("bool", True, None),
     },
     "tax_evidence_pack": {
         "languages": ("languages", None, None),

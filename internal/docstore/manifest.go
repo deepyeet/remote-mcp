@@ -128,6 +128,27 @@ func validateManifestRef(r ManifestArtifactRef, ctx string) error {
 	return nil
 }
 
+// decodeQuadStrict decodes exactly 4 points x 2 coordinates.
+// json.Unmarshal into [4][2]float64 silently discards a 5th point
+// or 3rd coordinate, so shape is checked on slices first.
+func decodeQuadStrict(raw json.RawMessage) ([4][2]float64, error) {
+	var quad [4][2]float64
+	var points [][]float64
+	if err := json.Unmarshal(raw, &points); err != nil {
+		return quad, err
+	}
+	if len(points) != 4 {
+		return quad, fmt.Errorf("quad must have exactly 4 points")
+	}
+	for i, pt := range points {
+		if len(pt) != 2 {
+			return quad, fmt.Errorf("quad point must have exactly 2 coordinates")
+		}
+		quad[i] = [2]float64{pt[0], pt[1]}
+	}
+	return quad, nil
+}
+
 func validateReviewItems(items []ReviewItem) error {
 	if len(items) > 256 {
 		return fmt.Errorf("%w: review_items exceed 256", ErrValidation)
@@ -148,12 +169,36 @@ func validateReviewItems(items []ReviewItem) error {
 		}
 		seen[ri.ItemID] = true
 		if len(ri.CandidateQuad) > 0 {
-			var quad [4][2]float64
-			if err := json.Unmarshal(ri.CandidateQuad, &quad); err != nil {
+			quad, err := decodeQuadStrict(ri.CandidateQuad)
+			if err != nil {
 				return fmt.Errorf("%w: review_items[%d].candidate_quad invalid", ErrValidation, i)
 			}
 			if err := worker.ValidateQuad(quad); err != nil {
 				return fmt.Errorf("%w: review_items[%d].candidate_quad invalid", ErrValidation, i)
+			}
+		}
+		if len(ri.CandidateQuads) > 0 {
+			if err := strictJSONNoDuplicateKeys(ri.CandidateQuads); err != nil {
+				return fmt.Errorf("%w: review_items[%d].candidate_quads invalid", ErrValidation, i)
+			}
+			var labeled map[string]json.RawMessage
+			if err := json.Unmarshal(ri.CandidateQuads, &labeled); err != nil {
+				return fmt.Errorf("%w: review_items[%d].candidate_quads invalid", ErrValidation, i)
+			}
+			if len(labeled) < 1 || len(labeled) > 2 {
+				return fmt.Errorf("%w: review_items[%d].candidate_quads invalid", ErrValidation, i)
+			}
+			for label, rawQuad := range labeled {
+				if label != "classical" && label != "docaligner" {
+					return fmt.Errorf("%w: review_items[%d].candidate_quads invalid", ErrValidation, i)
+				}
+				quad, err := decodeQuadStrict(rawQuad)
+				if err != nil {
+					return fmt.Errorf("%w: review_items[%d].candidate_quads invalid", ErrValidation, i)
+				}
+				if err := worker.ValidateQuad(quad); err != nil {
+					return fmt.Errorf("%w: review_items[%d].candidate_quads invalid", ErrValidation, i)
+				}
 			}
 		}
 		if len(ri.ConfidenceSummary) > 0 {

@@ -12,7 +12,9 @@ from __future__ import annotations
 import os
 import signal
 import subprocess
-from typing import Any
+import threading
+import time
+from typing import Any, Callable
 
 
 def run_group(
@@ -21,10 +23,16 @@ def run_group(
     timeout_sec: float,
     env: dict[str, str] | None = None,
     cwd: str | None = None,
+    on_poll: Callable[[], None] | None = None,
+    poll_interval_sec: float = 0.5,
 ) -> subprocess.CompletedProcess[bytes]:
     """subprocess.run equivalent; timeout kills the process group.
 
     Raises subprocess.TimeoutExpired after the group is dead.
+    When ``on_poll`` is given it fires every ``poll_interval_sec``
+    while the child runs (live progress); stdout/stderr are drained
+    by daemon threads so a chatty child can never fill its pipes
+    and deadlock against the polling loop.
     """
     proc = subprocess.Popen(
         argv,
@@ -34,15 +42,72 @@ def run_group(
         cwd=cwd,
         start_new_session=True,
     )
-    try:
-        stdout, stderr = proc.communicate(timeout=max(0.05, timeout_sec))
-    except subprocess.TimeoutExpired:
-        _kill_group(proc)
-        stdout, stderr = proc.communicate()
-        raise subprocess.TimeoutExpired(
-            argv, timeout_sec, output=stdout, stderr=stderr
-        ) from None
-    return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
+    if on_poll is None:
+        try:
+            stdout, stderr = proc.communicate(
+                timeout=max(0.05, timeout_sec)
+            )
+        except subprocess.TimeoutExpired:
+            _kill_group(proc)
+            stdout, stderr = proc.communicate()
+            raise subprocess.TimeoutExpired(
+                argv, timeout_sec, output=stdout, stderr=stderr
+            ) from None
+        return subprocess.CompletedProcess(
+            argv, proc.returncode, stdout, stderr
+        )
+
+    out_buf: list[bytes] = []
+    err_buf: list[bytes] = []
+
+    def _drain(stream: Any, buf: list[bytes]) -> None:
+        try:
+            data = stream.read()
+        except (OSError, ValueError):
+            data = b""
+        buf.append(data or b"")
+
+    threads = [
+        threading.Thread(
+            target=_drain, args=(proc.stdout, out_buf), daemon=True
+        ),
+        threading.Thread(
+            target=_drain, args=(proc.stderr, err_buf), daemon=True
+        ),
+    ]
+    for thread in threads:
+        thread.start()
+    deadline = time.monotonic() + max(0.05, timeout_sec)
+    interval = max(0.01, poll_interval_sec)
+    while True:
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            _kill_group(proc)
+            for thread in threads:
+                thread.join(timeout=1.0)
+            raise subprocess.TimeoutExpired(
+                argv,
+                timeout_sec,
+                output=out_buf[0] if out_buf else b"",
+                stderr=err_buf[0] if err_buf else b"",
+            ) from None
+        try:
+            proc.wait(timeout=min(interval, rem))
+            break
+        except subprocess.TimeoutExpired:
+            # A poll-callback bug must never orphan the child.
+            try:
+                on_poll()
+            except Exception:
+                pass
+    for thread in threads:
+        thread.join(timeout=1.0)
+    return subprocess.CompletedProcess(
+        argv,
+        proc.returncode,
+        out_buf[0] if out_buf else b"",
+        err_buf[0] if err_buf else b"",
+    )
 
 
 def _kill_group(proc: subprocess.Popen[bytes]) -> None:

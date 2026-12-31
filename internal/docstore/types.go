@@ -343,6 +343,7 @@ type ReviewItem struct {
 	Page              *int64          `json:"page,omitempty"`
 	OverlayArtifactID string          `json:"overlay_artifact_id,omitempty"`
 	CandidateQuad     json.RawMessage `json:"candidate_quad,omitempty"`
+	CandidateQuads    json.RawMessage `json:"candidate_quads,omitempty"`
 	FieldName         string          `json:"field_name,omitempty"`
 	ConfidenceSummary json.RawMessage `json:"confidence_summary,omitempty"`
 	SuggestedAction   string          `json:"suggested_action,omitempty"`
@@ -656,6 +657,7 @@ func cloneReviewItems(items []ReviewItem) []ReviewItem {
 		c.SourceIndex = cloneInt64Ptr(it.SourceIndex)
 		c.Page = cloneInt64Ptr(it.Page)
 		c.CandidateQuad = append(json.RawMessage(nil), it.CandidateQuad...)
+		c.CandidateQuads = append(json.RawMessage(nil), it.CandidateQuads...)
 		c.ConfidenceSummary = append(json.RawMessage(nil), it.ConfidenceSummary...)
 		out[i] = c
 	}
