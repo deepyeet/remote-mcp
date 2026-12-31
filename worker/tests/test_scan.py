@@ -2167,3 +2167,115 @@ def test_legacy_omitted_and_explicit_identical(store: Store) -> None:
             comp.pop(key)
         comps.append(comp)
     assert comps[0] == comps[1]
+
+
+@pytest.mark.parametrize("engine", ["elastic", "fragment"])
+def test_job_quality_twist_is_delivered_page(
+    store: Store, engine: str
+) -> None:
+    bow_src, bow_quad = _bow_source(store)
+    ctx = store.ctx({
+        "sources": [bow_src], "profile": "receipt",
+        "dewarp_engine": engine,
+        "quad_overrides": {bow_src: bow_quad},
+    })
+    result = scan.run(ctx, predictor=weak_predictor)
+    page = manifest_of(result, ctx)["pages"][0]
+    assert page["dewarp"]["applied"] is True
+    assert page["quality"]["twist_score"] == (
+        page["dewarp"]["twist_after"]
+    )
+    assert page["quality"]["twist_score"] < (
+        page["dewarp"]["twist_before"]
+    )
+    comps = result["data"]["confidence_summary"]["components"]
+    assert comps["max_twist_score"] == page["quality"]["twist_score"]
+
+
+def test_job_page_guard_reports_input_twist(
+    store: Store, monkeypatch
+) -> None:
+    _stub_engine(monkeypatch, lambda img, mode, check=None: (
+        np.full_like(img, 250),
+        {"dewarp_effective": "elastic", "dewarp_reason": "applied",
+         "detail": "", "before": {}, "after": {}},
+    ))
+    bow_src, bow_quad = _bow_source(store)
+    ctx = store.ctx({
+        "sources": [bow_src], "profile": "receipt",
+        "dewarp_engine": "elastic",
+        "quad_overrides": {bow_src: bow_quad},
+    })
+    result = scan.run(ctx, predictor=weak_predictor)
+    page = manifest_of(result, ctx)["pages"][0]
+    assert page["dewarp"]["reason"] == "rejected_keep_better"
+    assert page["dewarp"]["detail"] == "page_twist"
+    assert page["quality"]["twist_score"] == (
+        page["dewarp"]["twist_before"]
+    )
+    comps = result["data"]["confidence_summary"]["components"]
+    assert comps["pages_dewarped"] == 0
+    assert comps["pages_dewarp_abstained"] == 1
+    assert comps["dewarp_effective"] == "off"
+    assert comps["max_twist_score"] == page["quality"]["twist_score"]
+
+
+def test_job_passes_deadline_check_to_engine(
+    store: Store, monkeypatch
+) -> None:
+    seen = {}
+
+    def stub(img, mode, check=None):
+        seen["check"] = check
+        return img, {
+            "dewarp_effective": "off",
+            "dewarp_reason": "insufficient_text_lines",
+            "detail": "ink", "before": {}, "after": None,
+        }
+
+    _stub_engine(monkeypatch, stub)
+    bow_src, bow_quad = _bow_source(store)
+    ctx = store.ctx({
+        "sources": [bow_src], "profile": "receipt",
+        "dewarp_engine": "fragment",
+        "quad_overrides": {bow_src: bow_quad},
+    })
+    scan.run(ctx, predictor=weak_predictor)
+    check = seen["check"]
+    assert isinstance(getattr(check, "__self__", None), scan._Deadline)
+    check()  # within budget: does not raise
+
+
+def test_job_reason_over_accepted_and_max_twist(store: Store) -> None:
+    bow_src, bow_quad = _bow_source(store)
+    pale_img, pale_quad = receipt_image(pale=True)
+    pale_src = store.put(png_bytes(pale_img))
+    ctx = store.ctx({
+        "sources": [bow_src, bow_src, pale_src],
+        "profile": "receipt", "dewarp_engine": "elastic",
+        "quad_overrides": {bow_src: bow_quad},
+    })
+    result = scan.run(ctx, predictor=predictor_for(pale_quad))
+    comps = result["data"]["confidence_summary"]["components"]
+    assert comps["pages_accepted"] == 2
+    assert comps["pages_review"] == 1
+    assert comps["dewarp_reason"] == "applied"
+
+    # Higher-twist page first: max_twist_score is the maximum over
+    # accepted pages, not the last page's value.
+    blank_img = np.full((1100, 900, 3), (250, 250, 246), np.uint8)
+    blank_src = store.put(png_bytes(blank_img))
+    blank_quad = [[180, 80], [720, 80], [720, 1020], [180, 1020]]
+    ctx = store.ctx({
+        "sources": [bow_src, blank_src], "profile": "receipt",
+        "dewarp": "off",
+        "quad_overrides": {bow_src: bow_quad, blank_src: blank_quad},
+    })
+    result = scan.run(ctx, predictor=weak_predictor)
+    pages = manifest_of(result, ctx)["pages"]
+    comps = result["data"]["confidence_summary"]["components"]
+    assert pages[0]["quality"]["twist_score"] > 0.2
+    assert pages[1]["quality"]["twist_score"] == 0.0
+    assert comps["max_twist_score"] == (
+        pages[0]["quality"]["twist_score"]
+    )

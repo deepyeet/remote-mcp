@@ -908,3 +908,32 @@ func TestDeleteFaultAndEmptyBackup(t *testing.T) {
 		t.Fatalf("empty restored used = %d", used)
 	}
 }
+
+func TestCanonicalArgsHashDewarpEngine(t *testing.T) {
+	src := "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+	hash := func(args map[string]any) string {
+		t.Helper()
+		h, err := CanonicalArgsHash("scan_process", args, nil)
+		if err != nil {
+			t.Fatalf("CanonicalArgsHash(%v): %v", args, err)
+		}
+		return h
+	}
+	omitted := hash(map[string]any{
+		"sources": []any{src}, "profile": "receipt",
+	})
+	legacy := hash(map[string]any{
+		"sources": []any{src}, "profile": "receipt",
+		"dewarp_engine": "legacy",
+	})
+	elastic := hash(map[string]any{
+		"sources": []any{src}, "profile": "receipt",
+		"dewarp_engine": "elastic",
+	})
+	if omitted != legacy {
+		t.Fatalf("omitted hash %s != explicit legacy %s", omitted, legacy)
+	}
+	if omitted == elastic {
+		t.Fatal("elastic hash equals legacy hash")
+	}
+}

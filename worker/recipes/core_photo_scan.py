@@ -71,6 +71,11 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                 runner.set_input(inp.index, status="failed")
                 continue
             data = scan["data"]
+            summary = common.scan_dewarp_summary(scan)
+            if summary is not None:
+                runner.set_input(
+                    inp.index, extra={"scan": summary}
+                )
             for item in data.get("review_items") or []:
                 runner.add_review(
                     item, prefix="photo-scan", input_index=inp.index

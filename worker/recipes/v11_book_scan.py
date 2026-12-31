@@ -85,6 +85,7 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
             step.status = "skipped" if pages else "partial"
 
     scanned: list[tuple[int, str]] = []
+    scan_summaries: dict[int, list] = {}
     blank_pages: list[int] = []
     with runner.step("scan") as step:
         for page_no, (index, artifact_id, quad_inp) in enumerate(pages):
@@ -136,6 +137,13 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                 step.status = "partial"
                 continue
             data = scan["data"]
+            summary = common.scan_dewarp_summary(scan)
+            if summary is not None:
+                scan_summaries.setdefault(index, []).append(summary)
+                runner.set_input(
+                    index,
+                    extra={"scan": list(scan_summaries[index])},
+                )
             for item in data.get("review_items") or []:
                 runner.add_review(
                     item, prefix="book-scan", input_index=index)

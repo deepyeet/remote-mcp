@@ -1434,9 +1434,10 @@ _DEWARP_ENGINE_LABELS = {
 # early refusal as insufficient_text_lines; the dispatcher corrects
 # the published reason for these details.
 _DEWARP_LAYOUT_DETAILS = frozenset({"coverage", "links", "residual", "fit"})
-# Published reason -> engine details covered by the reporting table.
-# A detail outside this table keeps the engine's own reason and is
-# published as is; it never fails the job.
+# Engine reason -> engine details covered by the reporting table
+# (the static test reads both engine modules against it).  A detail
+# outside this table keeps the engine's own reason and is published
+# as is; it never fails the job.
 _DEWARP_DETAIL_TABLE = {
     "applied": frozenset({""}),
     "disabled": frozenset({""}),
@@ -1509,7 +1510,8 @@ def _published_reason_detail(engine: str, info: dict) -> tuple:
         return reason, ""
     published = reason
     if reason == "insufficient_text_lines" \
-            and detail in _DEWARP_LAYOUT_DETAILS:
+            and detail in _DEWARP_LAYOUT_DETAILS \
+            and (detail != "fit" or engine == "elastic"):
         published = "layout_unsupported"
     if engine == "elastic":
         diagnostics = info.get("diagnostics")

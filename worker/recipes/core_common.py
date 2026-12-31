@@ -1860,6 +1860,40 @@ def extract_text_chars(runner: Runner, artifact_id: str) -> int:
 # -- shared receipt processing (receipt_archive / tax_evidence_pack) -------
 
 
+def _dewarp_summary_fields(manifest: dict, page: dict) -> dict:
+    page_dewarp = page.get("dewarp") or {}
+    return {
+        "dewarp_engine": page_dewarp.get(
+            "engine", manifest.get("dewarp_engine")
+        ),
+        "dewarp_applied": page_dewarp.get("applied"),
+        "dewarp_reason": page_dewarp.get(
+            "reason", page.get("dewarp_reason")
+        ),
+    }
+
+
+def scan_dewarp_summary(scan: dict) -> dict | None:
+    """Engine/applied/reason from a scan result's manifest, or None.
+
+    Recipes that do not ship the scan manifest copy this into their
+    per-input record, so a declined page still reports why.
+    """
+    for entry in scan.get("produced") or []:
+        if entry.get("role") != "manifest":
+            continue
+        try:
+            manifest = json.loads(
+                Path(entry["path"]).read_text(encoding="utf-8")
+            )
+            pages = manifest.get("pages") or []
+            if pages:
+                return _dewarp_summary_fields(manifest, pages[0])
+        except (OSError, ValueError, KeyError):
+            return None
+    return None
+
+
 def process_receipt_input(
     runner: Runner,
     inp: InputRef,
@@ -1871,6 +1905,7 @@ def process_receipt_input(
     variants: list[str],
     dewarp: str,
     dewarp_engine: str = "legacy",
+    report_dewarp: bool = False,
     profile: str = "receipt",
     mask_card_digits: bool = True,
 ) -> dict[str, Any]:
@@ -1945,24 +1980,18 @@ def process_receipt_input(
                     pages = manifest.get("pages") or []
                     if pages:
                         page = pages[0]
-                        page_dewarp = page.get("dewarp") or {}
-                        result["scan_summary"] = {
+                        summary = {
                             "decision": page.get("decision"),
                             "quad_source": page.get("quad_source"),
                             "dewarp_effective": page.get(
                                 "dewarp_effective"
                             ),
-                            "dewarp_engine": page_dewarp.get(
-                                "engine",
-                                manifest.get("dewarp_engine"),
-                            ),
-                            "dewarp_applied": page_dewarp.get(
-                                "applied"
-                            ),
-                            "dewarp_reason": page_dewarp.get(
-                                "reason", page.get("dewarp_reason")
-                            ),
                         }
+                        if report_dewarp:
+                            summary.update(
+                                _dewarp_summary_fields(manifest, page)
+                            )
+                        result["scan_summary"] = summary
                 except (OSError, ValueError):
                     pass
         ocr_source = (

@@ -35,6 +35,7 @@ def run(runner: Any, common: Any) -> dict[str, Any]:
                 variants=variants,
                 dewarp=params["dewarp"],
                 dewarp_engine=params["dewarp_engine"],
+                report_dewarp=True,
                 mask_card_digits=params.get(
                     "mask_card_digits", True
                 ),
