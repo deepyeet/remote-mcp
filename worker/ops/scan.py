@@ -1416,6 +1416,207 @@ def _dewarp_classical_baseline(warped: Any, mode: str) -> tuple:
     }
 
 
+# --- opt-in dewarp engines: dispatch + reporting ----------------------
+# The chosen engine is the only one that runs.  If it declines, the
+# page comes back unstraightened and the record says so; there is no
+# fallback to another engine.  Twist is always measured by the shared
+# yardstick (_measure_text_baselines), whichever engine ran, so a
+# declined bent page never reports as flat and the numbers stay
+# comparable across engines.
+DEWARP_ENGINES = ("legacy", "elastic", "fragment")
+_DEWARP_ENGINE_LABELS = {
+    "legacy": "classical_baseline",
+    "elastic": "elastic",
+    "fragment": "fragment",
+}
+# Engine details that mean the page layout is not supported, rather
+# than that the page lacks text.  Both opt-in engines report every
+# early refusal as insufficient_text_lines; the dispatcher corrects
+# the published reason for these details.
+_DEWARP_LAYOUT_DETAILS = frozenset({"coverage", "links", "residual", "fit"})
+# Published reason -> engine details covered by the reporting table.
+# A detail outside this table keeps the engine's own reason and is
+# published as is; it never fails the job.
+_DEWARP_DETAIL_TABLE = {
+    "applied": frozenset({""}),
+    "disabled": frozenset({""}),
+    "below_threshold": frozenset({"", "threshold"}),
+    "insufficient_text_lines": frozenset({
+        "size", "ink", "fragments", "rows",
+        "coverage", "links", "residual", "fit",
+    }),
+    "rejected_keep_better": frozenset({
+        "geometry", "gain", "p90", "skew", "lines", "sharpness",
+        "projection", "after_ink", "after_fragments", "after_coverage",
+        "after_links", "after_residual", "after_rows", "after_fit",
+        "page_twist",
+    }),
+}
+
+
+def _twist_or_none(metrics: Any) -> Any:
+    """Yardstick twist, or None when no text line was measured, so
+    unknown never reads as flat."""
+    if metrics and int(metrics.get("text_line_count", 0)) > 0:
+        return float(metrics["twist_score"])
+    return None
+
+
+def _dewarp_record(engine: str, mode: str, applied: bool, reason: str,
+                   detail: str, before: Any, after: Any,
+                   final: Any) -> dict:
+    abstained = bool(
+        not applied
+        and reason not in ("disabled", "below_threshold", "not_accepted")
+    )
+    twist_before = _twist_or_none(before)
+    twist_after = _twist_or_none(after) if applied else None
+    return {
+        "engine": engine,
+        "mode": mode,
+        "applied": bool(applied),
+        "abstained": abstained,
+        "reason": reason,
+        "detail": detail,
+        "twist_before": twist_before,
+        "twist_after": twist_after,
+        "dewarp_effective": (
+            _DEWARP_ENGINE_LABELS[engine] if applied else "off"
+        ),
+        "before": before,
+        "after": after,
+        "final": final,
+        "dewarp": {
+            "engine": engine,
+            "mode": mode,
+            "applied": bool(applied),
+            "abstained": abstained,
+            "reason": reason,
+            "detail": detail,
+            "twist_before": twist_before,
+            "twist_after": twist_after,
+        },
+    }
+
+
+def _published_reason_detail(engine: str, info: dict) -> tuple:
+    """Map an opt-in engine result to the published reason/detail."""
+    reason = str(info.get("dewarp_reason") or "")
+    detail = info.get("detail") or ""
+    if not isinstance(detail, str):
+        detail = str(detail)
+    if reason in ("applied", "disabled", "below_threshold"):
+        return reason, ""
+    published = reason
+    if reason == "insufficient_text_lines" \
+            and detail in _DEWARP_LAYOUT_DETAILS:
+        published = "layout_unsupported"
+    if engine == "elastic":
+        diagnostics = info.get("diagnostics")
+        failed = ""
+        if isinstance(diagnostics, dict):
+            failed = diagnostics.get("failed_check") or ""
+        if isinstance(failed, str) and failed:
+            check = failed[len("after_"):] \
+                if failed.startswith("after_") else failed
+            if check and check != detail and failed != detail:
+                detail = "%s/%s" % (detail, check) if detail else check
+    return published, detail
+
+
+def _load_dewarp_engine(engine: str) -> Any:
+    """Import only the chosen opt-in engine module.
+
+    An ImportError from the import itself is missing_dependency
+    naming the engine; legacy is never tried instead.  An exception
+    raised later, while the engine runs, is not caught here.
+    """
+    import importlib
+
+    module_name = "dewarp_" + engine
+    try:
+        module = importlib.import_module("worker.engines." + module_name)
+    except ImportError:
+        try:
+            module = importlib.import_module("engines." + module_name)
+        except ImportError:
+            _fail(
+                "missing_dependency",
+                "dewarp engine %s is not available in the worker image"
+                % engine,
+            )
+    func = getattr(module, module_name, None)
+    if not callable(func):
+        _fail(
+            "missing_dependency",
+            "dewarp engine %s is not available in the worker image"
+            % engine,
+        )
+    return func
+
+
+def _dewarp_page(warped: Any, mode: str, engine: str,
+                 check: Any) -> tuple:
+    """Straighten one warped page with the chosen engine.
+
+    Returns (page, record).  With mode off, or the legacy engine,
+    this is exactly the classical baseline call as before, and no
+    opt-in module is imported.  Otherwise only the chosen engine
+    runs, with the deadline check; its own metrics are not
+    published.  An applied page must not measure worse on the
+    shared yardstick than the input: if it does (or its text lines
+    vanish), the original page is returned unchanged.
+    """
+    if engine not in DEWARP_ENGINES:
+        _fail(
+            "validation_failed",
+            "dewarp_engine must be legacy|elastic|fragment",
+        )
+    if mode == "off" or engine == "legacy":
+        page, info = _dewarp_classical_baseline(warped, mode)
+        applied = info["dewarp_reason"] == "applied"
+        before = info["before"]
+        after = info["after"]
+        return page, _dewarp_record(
+            engine, mode, applied, info["dewarp_reason"], "",
+            before, after, after if applied else before,
+        )
+    before_raw = _measure_text_baselines(warped)
+    before = _public_baseline_metrics(before_raw)
+    func = _load_dewarp_engine(engine)
+    page, info = func(warped, mode, check=check)
+    if info.get("dewarp_reason") != "applied":
+        if page is not warped:
+            raise RuntimeError(
+                "dewarp engine %s returned a different page without "
+                "applying" % engine
+            )
+        reason, detail = _published_reason_detail(engine, info)
+        return warped, _dewarp_record(
+            engine, mode, False, reason, detail, before, None, before,
+        )
+    if getattr(page, "shape", None) != warped.shape \
+            or getattr(page, "dtype", None) != warped.dtype:
+        raise RuntimeError(
+            "dewarp engine %s returned a page with a different shape "
+            "or dtype" % engine
+        )
+    after_raw = _measure_text_baselines(page)
+    after = _public_baseline_metrics(after_raw)
+    if before_raw["text_line_count"] > 0 and (
+        after_raw["text_line_count"] == 0
+        or after_raw["baseline_max_dev_px"]
+        > before_raw["baseline_max_dev_px"]
+    ):
+        return warped, _dewarp_record(
+            engine, mode, False, "rejected_keep_better", "page_twist",
+            before, after, before,
+        )
+    return page, _dewarp_record(
+        engine, mode, True, "applied", "", before, after, after,
+    )
+
+
 def _quality_metrics(warped: Any, archival: Any) -> dict:
     import cv2
     import numpy as np
@@ -1688,8 +1889,9 @@ def _validate_args(args: dict) -> dict:
     if not isinstance(args, dict):
         _fail("validation_failed", "scan_process arguments must be an object")
     allowed = {
-        "sources", "profile", "variants", "dewarp", "assemble_pdf",
-        "quad_overrides", "idempotency_key", "wait_ms", "_ack",
+        "sources", "profile", "variants", "dewarp", "dewarp_engine",
+        "assemble_pdf", "quad_overrides", "idempotency_key", "wait_ms",
+        "_ack",
     }
     if any(not isinstance(key, str) for key in args):
         _fail("validation_failed", "unknown scan_process arguments")
@@ -1733,6 +1935,12 @@ def _validate_args(args: dict) -> dict:
     dewarp = args.get("dewarp", "auto")
     if dewarp not in ("auto", "off", "force"):
         _fail("validation_failed", "dewarp must be auto|off|force")
+    dewarp_engine = args.get("dewarp_engine", "legacy")
+    if dewarp_engine not in DEWARP_ENGINES:
+        _fail(
+            "validation_failed",
+            "dewarp_engine must be legacy|elastic|fragment",
+        )
     assemble = args.get("assemble_pdf", True)
     if not isinstance(assemble, bool):
         _fail("validation_failed", "assemble_pdf must be boolean")
@@ -1743,7 +1951,8 @@ def _validate_args(args: dict) -> dict:
         _fail("validation_failed", "quad_overrides must be an object")
     return {
         "sources": sources, "profile": profile, "variants": variants,
-        "dewarp_requested": dewarp, "dewarp_effective": "off",
+        "dewarp_requested": dewarp, "dewarp_engine": dewarp_engine,
+        "dewarp_effective": "off",
         "assemble_pdf": assemble, "quad_overrides": overrides,
     }
 
@@ -2134,6 +2343,8 @@ def run(ctx: Any, predictor: Any = None,
     variant_pages = {v: [] for v in variants}
     accepted = review = no_document = 0
     pages_dewarped = 0
+    pages_dewarp_abstained = 0
+    accepted_dewarp_reasons = []
     max_twist_score = 0.0
     pages_clip_warning = 0
     total_pages = 0
@@ -2304,18 +2515,20 @@ def run(ctx: Any, predictor: Any = None,
                     deadline.check()
                     warped = _warp_to_rect(img, decision["final_quad"])
                     deadline.check()
-                    warped, dewarp_info = _dewarp_classical_baseline(
-                        warped, args["dewarp_requested"]
+                    warped, dewarp_record = _dewarp_page(
+                        warped, args["dewarp_requested"],
+                        args["dewarp_engine"], deadline.check,
                     )
                     deadline.check()
-                    dewarp_eff = dewarp_info["dewarp_effective"]
-                    final_twist = (
-                        dewarp_info["after"]
-                        if dewarp_eff == "classical_baseline"
-                        else dewarp_info["before"]
-                    )
-                    if dewarp_eff == "classical_baseline":
+                    dewarp_eff = dewarp_record["dewarp_effective"]
+                    final_twist = dewarp_record["final"]
+                    if dewarp_record["applied"]:
                         pages_dewarped += 1
+                    if dewarp_record["abstained"]:
+                        pages_dewarp_abstained += 1
+                    accepted_dewarp_reasons.append(
+                        dewarp_record["reason"]
+                    )
                     max_twist_score = max(
                         max_twist_score, float(final_twist["twist_score"])
                     )
@@ -2340,12 +2553,11 @@ def run(ctx: Any, predictor: Any = None,
                         pages_clip_warning += 1
                     page_record["quality"] = quality
                     page_record["dewarp_effective"] = dewarp_eff
-                    page_record["dewarp_reason"] = dewarp_info[
-                        "dewarp_reason"
-                    ]
+                    page_record["dewarp_reason"] = dewarp_record["reason"]
+                    page_record["dewarp"] = dewarp_record["dewarp"]
                     page_record["dewarp_metrics"] = {
-                        "before": dewarp_info["before"],
-                        "after": dewarp_info["after"],
+                        "before": dewarp_record["before"],
+                        "after": dewarp_record["after"],
                     }
                     for variant in variants:
                         deadline.check()
@@ -2367,6 +2579,16 @@ def run(ctx: Any, predictor: Any = None,
                 else:
                     page_record["dewarp_effective"] = "off"
                     page_record["dewarp_reason"] = "not_accepted"
+                    page_record["dewarp"] = {
+                        "engine": args["dewarp_engine"],
+                        "mode": args["dewarp_requested"],
+                        "applied": False,
+                        "abstained": False,
+                        "reason": "not_accepted",
+                        "detail": "",
+                        "twist_before": None,
+                        "twist_after": None,
+                    }
                     if decision["decision"] == "review":
                         review += 1
                     else:
@@ -2522,8 +2744,18 @@ def run(ctx: Any, predictor: Any = None,
         variant_ids[variant] = "sha256:" + hashlib.sha256(data).hexdigest()
 
     dewarp_effective_job = (
-        "classical_baseline" if pages_dewarped > 0 else "off"
+        _DEWARP_ENGINE_LABELS[args["dewarp_engine"]]
+        if pages_dewarped > 0 else "off"
     )
+    if not accepted_dewarp_reasons:
+        dewarp_reason_job = "not_accepted"
+    elif all(
+        reason == accepted_dewarp_reasons[0]
+        for reason in accepted_dewarp_reasons
+    ):
+        dewarp_reason_job = accepted_dewarp_reasons[0]
+    else:
+        dewarp_reason_job = "mixed"
     manifest = {
         "schema": "scan_process.manifest.v1",
         "tool": "scan_process",
@@ -2534,6 +2766,7 @@ def run(ctx: Any, predictor: Any = None,
         "assemble_pdf_effective": assemble_effective if accepted else False,
         "assemble_pdf_note": assemble_note,
         "dewarp_requested": args["dewarp_requested"],
+        "dewarp_engine": args["dewarp_engine"],
         "dewarp_effective": dewarp_effective_job,
         "docaligner": {
             "mode": DOCALIGNER_MODE,
@@ -2583,11 +2816,14 @@ def run(ctx: Any, predictor: Any = None,
         "docaligner_mode": DOCALIGNER_MODE,
         "docaligner_model": MODELS[model_name][1],
         "dewarp_effective": dewarp_effective_job,
+        "dewarp_engine": args["dewarp_engine"],
+        "dewarp_reason": dewarp_reason_job,
         "pages_total": total_pages,
         "pages_accepted": accepted,
         "pages_review": review,
         "pages_no_document": no_document,
         "pages_dewarped": pages_dewarped,
+        "pages_dewarp_abstained": pages_dewarp_abstained,
         "max_twist_score": round(max_twist_score, 4),
         "pages_clip_warning": pages_clip_warning,
         "mean_iou": round(float(np.mean(ious)), 4) if ious else 0.0,

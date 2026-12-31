@@ -13,11 +13,14 @@ frozen bundled output schema.
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import importlib.util
 import io
 import json
+import math
 import os
+import platform
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -1471,3 +1474,696 @@ def test_dewarp_insufficient_text_lines_and_review_page_fields(
     assert page["dewarp_effective"] == "off"
     assert page["dewarp_reason"] == "not_accepted"
     assert "dewarp_metrics" not in page
+
+
+# --- opt-in dewarp engines: dispatch and reporting --------------------
+def _page_crop(bow_amplitude_px: float = 0.0) -> np.ndarray:
+    """The 540x940 page area of _flat_upright_receipt."""
+    img, _quad = _flat_upright_receipt(
+        bow_amplitude_px=bow_amplitude_px
+    )
+    return img[80:80 + 940, 180:180 + 540].copy()
+
+
+def _sheared_page(deg: float) -> np.ndarray:
+    page = _page_crop(0.0)
+    height, width = page.shape[:2]
+    xs = np.arange(width, dtype=np.float64)
+    dy = math.tan(math.radians(deg)) * (xs - width / 2.0)
+    map_x = np.ascontiguousarray(
+        np.broadcast_to(xs.astype(np.float32)[None, :], (height, width))
+    )
+    map_y = np.ascontiguousarray(
+        (np.arange(height, dtype=np.float64)[:, None]
+         - dy[None, :]).astype(np.float32)
+    )
+    return cv2.remap(
+        page, map_x, map_y, interpolation=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
+
+
+def _dense_a_page() -> np.ndarray:
+    """Dense two-column bent page: 14 px text, 4 px row gaps, 35%
+    empty centre, bent 10 px per 1000 px of width."""
+    width, height = 1000, 1600
+    img = np.full((height, width, 3), 250, dtype=np.uint8)
+    y = int(round(0.08 * height))
+    row = 0
+    while y + 14 <= int(round(0.92 * height)):
+        for cx0, cx1 in ((0.06, 0.325), (0.675, 0.94)):
+            x = int(round(cx0 * width))
+            x_end = int(round(cx1 * width))
+            seg_no = 0
+            while x < x_end:
+                seg = max(6, int(round(
+                    (0.010 + 0.003 * ((x // 7 + row * 13 + seg_no * 7) % 3))
+                    * width
+                )))
+                x2 = min(x_end, x + seg)
+                cv2.rectangle(img, (x, y), (x2, y + 13), (30, 30, 30), -1)
+                x = x2 + max(3, int(round(0.007 * width)))
+                seg_no += 1
+        y += 18
+        row += 1
+    xs = np.arange(width, dtype=np.float64)
+    u = 2.0 * xs / (width - 1) - 1.0
+    amp = (10.0 / 1000.0 * width) / 0.4704
+    dy = amp * u * u
+    map_x = np.ascontiguousarray(
+        np.broadcast_to(xs.astype(np.float32)[None, :], (height, width))
+    )
+    map_y = np.ascontiguousarray(
+        (np.arange(height, dtype=np.float64)[:, None]
+         - dy[None, :]).astype(np.float32)
+    )
+    return cv2.remap(
+        img, map_x, map_y, interpolation=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
+
+
+def _dense_b_page() -> np.ndarray:
+    """Glyph-segment rows with three full-width headers over two
+    narrow columns, bowed 14.4 px at the edges."""
+    width, height, bow = 800, 1120, 14.4
+    img = np.full((height, width, 3), (250, 250, 246), np.uint8)
+    glyph = max(8, int(round(0.018 * width)))
+    pitch = int(round(2.4 * glyph))
+    seg_w = max(8, int(round(0.022 * width)))
+    gap = max(4, int(round(0.010 * width)))
+    y = int(0.08 * height)
+    row = 0
+    while y < 0.92 * height:
+        spans = ((0.08, 0.93),) if row < 3 else ((0.08, 0.28),
+                                                  (0.61, 0.74))
+        for lo, hi in spans:
+            x = int(lo * width)
+            while x + seg_w <= int(hi * width):
+                u = 2.0 * (x + seg_w / 2.0) / width - 1.0
+                yy = int(round(y + bow * u * u))
+                cv2.rectangle(
+                    img, (x, yy), (x + seg_w, yy + glyph), (30, 30, 30), -1
+                )
+                x += seg_w + gap
+        row += 1
+        y += pitch
+    return img
+
+
+def _matrix_pages() -> dict:
+    return {
+        "bow": _page_crop(18.0),
+        "flat": _page_crop(0.0),
+        "blank": np.full((940, 540, 3), (250, 250, 246), np.uint8),
+        "skew_0.9": _sheared_page(0.9),
+        "skew_2": _sheared_page(2.0),
+        "dense_a": _dense_a_page(),
+        "dense_b": _dense_b_page(),
+    }
+
+
+# (page, engine) -> {mode: (reason, detail)} for auto/force.  Mode
+# off is disabled for every row.
+_MATRIX = {
+    ("bow", "legacy"): {"auto": ("applied", ""),
+                        "force": ("applied", "")},
+    ("bow", "fragment"): {"auto": ("applied", ""),
+                          "force": ("applied", "")},
+    ("bow", "elastic"): {"auto": ("applied", ""),
+                         "force": ("applied", "")},
+    ("flat", "legacy"): {"auto": ("below_threshold", ""),
+                         "force": ("rejected_keep_better", "")},
+    ("flat", "fragment"): {"auto": ("below_threshold", ""),
+                           "force": ("rejected_keep_better", "gain")},
+    ("flat", "elastic"): {
+        "auto": ("insufficient_text_lines", "fragments/no_wide"),
+        "force": ("insufficient_text_lines", "fragments/no_wide"),
+    },
+    ("blank", "legacy"): {"auto": ("insufficient_text_lines", ""),
+                          "force": ("insufficient_text_lines", "")},
+    ("blank", "fragment"): {"auto": ("insufficient_text_lines", "ink"),
+                            "force": ("insufficient_text_lines", "ink")},
+    ("blank", "elastic"): {
+        "auto": ("insufficient_text_lines", "ink/ink_low"),
+        "force": ("insufficient_text_lines", "ink/ink_low"),
+    },
+    ("skew_0.9", "legacy"): {"auto": ("below_threshold", ""),
+                             "force": ("applied", "")},
+    ("skew_0.9", "fragment"): {"auto": ("applied", ""),
+                               "force": ("applied", "")},
+    ("skew_0.9", "elastic"): {"auto": ("applied", ""),
+                              "force": ("applied", "")},
+    ("skew_2", "legacy"): {"auto": ("applied", ""),
+                           "force": ("applied", "")},
+    ("skew_2", "fragment"): {"auto": ("applied", ""),
+                             "force": ("applied", "")},
+    ("skew_2", "elastic"): {"auto": ("applied", ""),
+                            "force": ("applied", "")},
+    ("dense_a", "legacy"): {"auto": ("insufficient_text_lines", ""),
+                            "force": ("insufficient_text_lines", "")},
+    ("dense_a", "fragment"): {"auto": ("applied", ""),
+                              "force": ("applied", "")},
+    ("dense_a", "elastic"): {
+        "auto": ("layout_unsupported", "coverage/gap_too_wide"),
+        "force": ("layout_unsupported", "coverage/gap_too_wide"),
+    },
+    ("dense_b", "legacy"): {"auto": ("below_threshold", ""),
+                            "force": ("applied", "")},
+    ("dense_b", "fragment"): {"auto": ("applied", ""),
+                              "force": ("applied", "")},
+    ("dense_b", "elastic"): {
+        "auto": ("layout_unsupported", "coverage/u_body_low"),
+        "force": ("layout_unsupported", "coverage/u_body_low"),
+    },
+}
+_ENGINE_LABELS = {
+    "legacy": "classical_baseline",
+    "elastic": "elastic",
+    "fragment": "fragment",
+}
+
+
+def test_dewarp_engine_behaviour_matrix() -> None:
+    pages = _matrix_pages()
+    for (page_name, engine), by_mode in _MATRIX.items():
+        page = pages[page_name]
+        for mode in ("off", "auto", "force"):
+            out, record = scan._dewarp_page(
+                page, mode, engine, lambda: None
+            )
+            if mode == "off":
+                reason, detail = "disabled", ""
+            else:
+                reason, detail = by_mode[mode]
+            where = (page_name, engine, mode)
+            assert record["reason"] == reason, where
+            assert record["detail"] == detail, where
+            assert record["engine"] == engine, where
+            assert record["mode"] == mode, where
+            applied = reason == "applied"
+            assert record["applied"] is applied, where
+            assert record["abstained"] is (
+                not applied
+                and reason not in ("disabled", "below_threshold")
+            ), where
+            assert record["dewarp_effective"] == (
+                _ENGINE_LABELS[engine] if applied else "off"
+            ), where
+            if not applied:
+                # A declined page is the input object itself.
+                assert out is page, where
+                assert record["twist_after"] is None, where
+            else:
+                assert out.shape == page.shape, where
+                assert out.dtype == page.dtype, where
+                before, after = (
+                    record["twist_before"], record["twist_after"]
+                )
+                assert (before is None and after is None) or (
+                    before is not None and after is not None
+                    and after <= before
+                ), where
+            # One metrics shape for every engine, yardstick-measured.
+            assert set(record["before"]) == {
+                "text_line_count", "baseline_max_dev_px",
+                "baseline_curl_px", "baseline_skew_deg", "twist_score",
+            }, where
+            if record["after"] is not None:
+                assert set(record["after"]) == set(record["before"]), where
+            # The manifest object mirrors the record and serializes.
+            assert record["dewarp"] == {
+                "engine": engine, "mode": mode, "applied": applied,
+                "abstained": record["abstained"], "reason": reason,
+                "detail": detail,
+                "twist_before": record["twist_before"],
+                "twist_after": record["twist_after"],
+            }, where
+            json.dumps({
+                "dewarp": record["dewarp"],
+                "before": record["before"], "after": record["after"],
+            })
+    # Dense A fragment applied with no yardstick lines either side:
+    # both twist values are null, never a fabricated flat zero.
+    _out, record = scan._dewarp_page(
+        pages["dense_a"], "auto", "fragment", lambda: None
+    )
+    assert record["applied"] is True
+    assert record["twist_before"] is None
+    assert record["twist_after"] is None
+
+
+def test_legacy_golden_bow_page_output_hash() -> None:
+    if platform.machine() not in ("x86_64", "AMD64"):
+        pytest.skip("golden hash recorded on amd64")
+    if cv2.__version__ != "5.1.0" or np.__version__ != "2.5.5":
+        pytest.skip(
+            "golden hash recorded with OpenCV 5.1.0 / NumPy 2.5.5"
+        )
+    out, record = scan._dewarp_page(
+        _page_crop(18.0), "auto", "legacy", lambda: None
+    )
+    assert record["applied"] is True
+    assert hashlib.sha256(out.tobytes()).hexdigest() == (
+        "ba8066a0f5738873f7ae3c8ebfb2d5faf174c698d74c0d8b04c01b3c047b442f"
+    )
+
+
+def _stub_engine(monkeypatch, func) -> None:
+    monkeypatch.setattr(
+        scan, "_load_dewarp_engine", lambda engine: func
+    )
+
+
+def test_page_guard_refuses_worse_or_lineless_page(monkeypatch) -> None:
+    page = _page_crop(18.0)
+    worse = _page_crop(36.0)
+    _stub_engine(monkeypatch, lambda img, mode, check=None: (
+        worse,
+        {"dewarp_effective": "elastic", "dewarp_reason": "applied",
+         "detail": "", "before": {}, "after": {}},
+    ))
+    out, record = scan._dewarp_page(page, "auto", "elastic", lambda: None)
+    assert out is page
+    assert record["applied"] is False
+    assert record["abstained"] is True
+    assert record["reason"] == "rejected_keep_better"
+    assert record["detail"] == "page_twist"
+    assert record["dewarp_effective"] == "off"
+    assert record["twist_after"] is None
+    # The refused page's yardstick metrics are published as after.
+    assert record["after"]["baseline_max_dev_px"] > (
+        record["before"]["baseline_max_dev_px"]
+    )
+
+    blank = np.full_like(page, 250)
+    _stub_engine(monkeypatch, lambda img, mode, check=None: (
+        blank,
+        {"dewarp_effective": "fragment", "dewarp_reason": "applied",
+         "detail": "", "before": {}, "after": {}},
+    ))
+    out, record = scan._dewarp_page(
+        page, "auto", "fragment", lambda: None
+    )
+    assert out is page
+    assert record["reason"] == "rejected_keep_better"
+    assert record["detail"] == "page_twist"
+    assert record["after"]["text_line_count"] == 0
+
+
+def test_engine_contract_violations_raise(monkeypatch) -> None:
+    page = _page_crop(18.0)
+    # Declined but returned a different object.
+    _stub_engine(monkeypatch, lambda img, mode, check=None: (
+        img.copy(),
+        {"dewarp_effective": "off",
+         "dewarp_reason": "insufficient_text_lines", "detail": "ink",
+         "before": {}, "after": None},
+    ))
+    with pytest.raises(RuntimeError):
+        scan._dewarp_page(page, "auto", "elastic", lambda: None)
+    # Applied but shape changed.
+    _stub_engine(monkeypatch, lambda img, mode, check=None: (
+        img[:-1],
+        {"dewarp_effective": "elastic", "dewarp_reason": "applied",
+         "detail": "", "before": {}, "after": {}},
+    ))
+    with pytest.raises(RuntimeError):
+        scan._dewarp_page(page, "auto", "elastic", lambda: None)
+
+
+def test_published_reason_detail_table() -> None:
+    pub = scan._published_reason_detail
+    cases = [
+        # (engine, info, expected)
+        ("elastic", {"dewarp_reason": "applied", "detail": ""},
+         ("applied", "")),
+        ("fragment", {"dewarp_reason": "disabled", "detail": ""},
+         ("disabled", "")),
+        ("elastic", {"dewarp_reason": "below_threshold",
+                     "detail": "threshold",
+                     "diagnostics": {"failed_check": "below_rung"}},
+         ("below_threshold", "")),
+        ("fragment", {"dewarp_reason": "below_threshold", "detail": ""},
+         ("below_threshold", "")),
+    ]
+    for detail in ("size", "ink", "fragments", "rows"):
+        cases.append((
+            "fragment",
+            {"dewarp_reason": "insufficient_text_lines",
+             "detail": detail},
+            ("insufficient_text_lines", detail),
+        ))
+    for detail in ("coverage", "links", "residual", "fit"):
+        cases.append((
+            "elastic",
+            {"dewarp_reason": "insufficient_text_lines",
+             "detail": detail},
+            ("layout_unsupported", detail),
+        ))
+    for detail in (
+        "geometry", "gain", "p90", "skew", "lines", "sharpness",
+        "projection", "after_ink", "after_fragments", "after_coverage",
+        "after_links", "after_residual", "after_rows", "after_fit",
+    ):
+        cases.append((
+            "fragment",
+            {"dewarp_reason": "rejected_keep_better", "detail": detail},
+            ("rejected_keep_better", detail),
+        ))
+    # Elastic failed-check suffixes.
+    cases += [
+        ("elastic", {"dewarp_reason": "insufficient_text_lines",
+                     "detail": "links",
+                     "diagnostics": {"failed_check": "extrap_step"}},
+         ("layout_unsupported", "links/extrap_step")),
+        ("elastic", {"dewarp_reason": "rejected_keep_better",
+                     "detail": "geometry",
+                     "diagnostics": {"failed_check": "jacobian_min"}},
+         ("rejected_keep_better", "geometry/jacobian_min")),
+        ("elastic", {"dewarp_reason": "rejected_keep_better",
+                     "detail": "after_links",
+                     "diagnostics": {
+                         "failed_check": "after_heldout_tight_ratio"}},
+         ("rejected_keep_better", "after_links/heldout_tight_ratio")),
+        ("elastic", {"dewarp_reason": "rejected_keep_better",
+                     "detail": "gain",
+                     "diagnostics": {"failed_check": "gain"}},
+         ("rejected_keep_better", "gain")),
+        # Unknown detail: engine reason kept, published as is.
+        ("elastic", {"dewarp_reason": "insufficient_text_lines",
+                     "detail": "some_new_stage"},
+         ("insufficient_text_lines", "some_new_stage")),
+    ]
+    for engine, info, expected in cases:
+        assert pub(engine, info) == expected, (engine, info)
+
+
+def test_unlisted_detail_published_and_job_succeeds(monkeypatch) -> None:
+    page = _page_crop(18.0)
+    _stub_engine(monkeypatch, lambda img, mode, check=None: (
+        img,
+        {"dewarp_effective": "off",
+         "dewarp_reason": "insufficient_text_lines",
+         "detail": "some_new_stage", "before": {}, "after": None},
+    ))
+    out, record = scan._dewarp_page(page, "auto", "elastic", lambda: None)
+    assert out is page
+    assert record["reason"] == "insufficient_text_lines"
+    assert record["detail"] == "some_new_stage"
+    json.dumps(record["dewarp"])
+
+
+def _engine_detail_literals(path: Path) -> dict:
+    """Literal detail vocabulary in one engine module, by context."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    found = {"abstain": set(), "info": set(), "keep_better": set()}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(
+            node.value, ast.Tuple
+        ) and node.value.elts and isinstance(
+            node.value.elts[0], ast.Constant
+        ) and isinstance(node.value.elts[0].value, str):
+            for target in node.targets:
+                if isinstance(target, ast.Subscript) and isinstance(
+                    target.slice, ast.Constant
+                ) and target.slice.value == "abstain":
+                    found["abstain"].add(node.value.elts[0].value)
+        if isinstance(node, ast.Call) and isinstance(
+            node.func, ast.Name
+        ) and node.func.id in ("_Abstain",) and node.args and isinstance(
+            node.args[0], ast.Constant
+        ):
+            found["abstain"].add(node.args[0].value)
+        if isinstance(node, ast.Call) and isinstance(
+            node.func, ast.Name
+        ) and node.func.id in ("_info", "info") and len(node.args) >= 3 \
+                and isinstance(node.args[2], ast.Constant) \
+                and isinstance(node.args[2].value, str):
+            found["info"].add(node.args[2].value)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and "keep_better" in node.name:
+            for sub in ast.walk(node):
+                if isinstance(sub, ast.Return) and isinstance(
+                    sub.value, ast.Constant
+                ) and isinstance(sub.value.value, str) and sub.value.value:
+                    found["keep_better"].add(sub.value.value)
+    return found
+
+
+def test_detail_table_covers_both_engines() -> None:
+    table = scan._DEWARP_DETAIL_TABLE
+    all_details = set().union(*table.values())
+    for name in ("dewarp_elastic.py", "dewarp_fragment.py"):
+        found = _engine_detail_literals(
+            WORKER_DIR / "engines" / name
+        )
+        assert found["abstain"], name
+        assert found["abstain"] <= table["insufficient_text_lines"], (
+            name, found["abstain"]
+        )
+        # after_<stage> forms of every abstain stage are covered.
+        assert {
+            "after_" + stage for stage in found["abstain"]
+        } <= table["rejected_keep_better"], (name, found["abstain"])
+        assert found["info"] <= all_details, (name, found["info"])
+        assert found["keep_better"] <= table["rejected_keep_better"], (
+            name, found["keep_better"]
+        )
+
+
+def test_import_failure_is_missing_dependency_no_fallback(
+    monkeypatch,
+) -> None:
+    page = _page_crop(18.0)
+    for key in ("worker.engines.dewarp_elastic",
+                "engines.dewarp_elastic"):
+        monkeypatch.setitem(sys.modules, key, None)
+
+    def no_legacy(img, mode):
+        raise AssertionError("legacy must not run as a fallback")
+
+    monkeypatch.setattr(scan, "_dewarp_classical_baseline", no_legacy)
+    with pytest.raises(OpError) as excinfo:
+        scan._dewarp_page(page, "auto", "elastic", lambda: None)
+    assert excinfo.value.error_code == "missing_dependency"
+    assert "elastic" in str(excinfo.value)
+
+
+def test_engine_exception_propagates_no_fallback(monkeypatch) -> None:
+    page = _page_crop(18.0)
+
+    def no_legacy(img, mode):
+        raise AssertionError("legacy must not run as a fallback")
+
+    monkeypatch.setattr(scan, "_dewarp_classical_baseline", no_legacy)
+    for exc in (RuntimeError("boom"), ImportError("inner import")):
+        def raiser(img, mode, check=None, _exc=exc):
+            raise _exc
+
+        _stub_engine(monkeypatch, raiser)
+        with pytest.raises(type(exc)):
+            scan._dewarp_page(page, "auto", "fragment", lambda: None)
+
+
+def test_legacy_and_off_work_with_engines_unimportable(
+    monkeypatch,
+) -> None:
+    page = _page_crop(18.0)
+    for engine in ("elastic", "fragment"):
+        for prefix in ("worker.engines.", "engines."):
+            monkeypatch.setitem(
+                sys.modules, prefix + "dewarp_" + engine, None
+            )
+    out, record = scan._dewarp_page(page, "auto", "legacy", lambda: None)
+    assert record["applied"] is True
+    assert out is not page
+    out, record = scan._dewarp_page(page, "off", "elastic", lambda: None)
+    assert out is page
+    assert record["reason"] == "disabled"
+    assert record["engine"] == "elastic"
+    assert record["twist_before"] > 0.2
+
+
+@pytest.mark.parametrize("engine", ["elastic", "fragment"])
+@pytest.mark.parametrize("code", ["timeout", "cancelled"])
+def test_deadline_and_cancel_mid_engine(engine: str, code: str) -> None:
+    page = _page_crop(18.0)
+
+    def check() -> None:
+        raise OpError(code, "operation interrupted")
+
+    with pytest.raises(OpError) as excinfo:
+        scan._dewarp_page(page, "auto", engine, check)
+    assert excinfo.value.error_code == code
+
+
+def test_validate_args_dewarp_engine() -> None:
+    base = {"sources": ["sha256:" + "1" * 64], "profile": "receipt"}
+    assert scan._validate_args(dict(base))["dewarp_engine"] == "legacy"
+    assert scan._validate_args(
+        {**base, "dewarp_engine": "elastic"}
+    )["dewarp_engine"] == "elastic"
+    with pytest.raises(OpError) as excinfo:
+        scan._validate_args({**base, "dewarp_engine": "neural"})
+    assert excinfo.value.error_code == "validation_failed"
+    with pytest.raises(OpError):
+        scan._dewarp_page(
+            _page_crop(0.0), "auto", "neural", lambda: None
+        )
+
+
+def _bow_source(store: Store) -> tuple:
+    img, quad = _flat_upright_receipt(bow_amplitude_px=18.0)
+    return store.put(png_bytes(img)), quad.tolist()
+
+
+@pytest.mark.parametrize("engine", ["legacy", "elastic", "fragment"])
+def test_job_three_pages_mixed_reason(store: Store, engine: str) -> None:
+    bow_src, bow_quad = _bow_source(store)
+    blank_img = np.full((1100, 900, 3), (250, 250, 246), np.uint8)
+    blank_src = store.put(png_bytes(blank_img))
+    blank_quad = [[180, 80], [720, 80], [720, 1020], [180, 1020]]
+    pale_img, pale_quad = receipt_image(pale=True)
+    pale_src = store.put(png_bytes(pale_img))
+    ctx = store.ctx({
+        "sources": [bow_src, blank_src, pale_src],
+        "profile": "receipt",
+        "dewarp_engine": engine,
+        "quad_overrides": {bow_src: bow_quad, blank_src: blank_quad},
+    })
+    result = scan.run(ctx, predictor=predictor_for(pale_quad))
+    validate_completed(result["data"])
+    manifest = manifest_of(result, ctx)
+    json.dumps(manifest)
+    assert manifest["dewarp_engine"] == engine
+    assert manifest["dewarp_effective"] == _ENGINE_LABELS[engine]
+    comps = result["data"]["confidence_summary"]["components"]
+    assert comps["pages_total"] == 3
+    assert comps["pages_accepted"] == 2
+    assert comps["pages_review"] == 1
+    assert comps["pages_dewarped"] == 1
+    assert comps["pages_dewarp_abstained"] == 1
+    assert comps["dewarp_effective"] == _ENGINE_LABELS[engine]
+    assert comps["dewarp_engine"] == engine
+    assert comps["dewarp_reason"] == "mixed"
+    pages = manifest["pages"]
+    assert pages[0]["dewarp"]["applied"] is True
+    assert pages[1]["dewarp"]["abstained"] is True
+    assert pages[2]["dewarp"]["reason"] == "not_accepted"
+    assert pages[2]["dewarp"]["twist_before"] is None
+    assert "dewarp_metrics" not in pages[2]
+
+
+@pytest.mark.parametrize("engine", ["legacy", "elastic", "fragment"])
+def test_job_two_bow_pages_and_review_only(
+    store: Store, engine: str
+) -> None:
+    bow_src, bow_quad = _bow_source(store)
+    ctx = store.ctx({
+        "sources": [bow_src, bow_src], "profile": "receipt",
+        "dewarp_engine": engine,
+        "quad_overrides": {bow_src: bow_quad},
+    })
+    result = scan.run(ctx, predictor=weak_predictor)
+    comps = result["data"]["confidence_summary"]["components"]
+    assert comps["pages_dewarped"] == 2
+    assert comps["pages_dewarp_abstained"] == 0
+    assert comps["dewarp_reason"] == "applied"
+    assert comps["dewarp_effective"] == _ENGINE_LABELS[engine]
+    json.dumps(manifest_of(result, ctx))
+
+    pale_img, pale_quad = receipt_image(pale=True)
+    pale_src = store.put(png_bytes(pale_img))
+    ctx = store.ctx({
+        "sources": [pale_src], "profile": "receipt",
+        "dewarp_engine": engine,
+    })
+    result = scan.run(ctx, predictor=predictor_for(pale_quad))
+    comps = result["data"]["confidence_summary"]["components"]
+    assert comps["pages_dewarped"] == 0
+    assert comps["pages_dewarp_abstained"] == 0
+    assert comps["dewarp_effective"] == "off"
+    assert comps["dewarp_reason"] == "not_accepted"
+    page = manifest_of(result, ctx)["pages"][0]
+    assert "dewarp_metrics" not in page
+    assert page["dewarp"]["engine"] == engine
+    json.dumps(manifest_of(result, ctx))
+
+
+@pytest.mark.parametrize("engine", ["elastic", "fragment"])
+def test_job_off_with_optin_engine_reports_twist(
+    store: Store, engine: str
+) -> None:
+    bow_src, bow_quad = _bow_source(store)
+    ctx = store.ctx({
+        "sources": [bow_src], "profile": "receipt", "dewarp": "off",
+        "dewarp_engine": engine,
+        "quad_overrides": {bow_src: bow_quad},
+    })
+    result = scan.run(ctx, predictor=weak_predictor)
+    manifest = manifest_of(result, ctx)
+    json.dumps(manifest)
+    assert manifest["dewarp_engine"] == engine
+    assert manifest["dewarp_effective"] == "off"
+    page = manifest["pages"][0]
+    assert page["dewarp"]["reason"] == "disabled"
+    assert page["dewarp"]["engine"] == engine
+    assert page["dewarp"]["twist_before"] > 0.2
+    assert page["dewarp"]["twist_after"] is None
+    assert page["dewarp_metrics"]["after"] is None
+    assert page["quality"]["twist_score"] > 0.2
+    comps = result["data"]["confidence_summary"]["components"]
+    assert comps["dewarp_reason"] == "disabled"
+    assert comps["pages_dewarp_abstained"] == 0
+
+
+def test_declined_bent_page_quality_twist_nonzero(store: Store) -> None:
+    img = _dense_b_page()
+    src = store.put(png_bytes(img))
+    height, width = img.shape[:2]
+    quad = [[0, 0], [width, 0], [width, height], [0, height]]
+    ctx = store.ctx({
+        "sources": [src], "profile": "receipt",
+        "dewarp_engine": "elastic",
+        "quad_overrides": {src: quad},
+    })
+    result = scan.run(ctx, predictor=weak_predictor)
+    page = manifest_of(result, ctx)["pages"][0]
+    assert page["dewarp"]["applied"] is False
+    assert page["dewarp"]["reason"] == "layout_unsupported"
+    assert page["quality"]["twist_score"] > 0
+    assert page["dewarp"]["twist_before"] == (
+        page["quality"]["twist_score"]
+    )
+
+
+def test_legacy_omitted_and_explicit_identical(store: Store) -> None:
+    bow_src, bow_quad = _bow_source(store)
+    runs = []
+    for extra in ({}, {"dewarp_engine": "legacy"}):
+        ctx = store.ctx({
+            "sources": [bow_src], "profile": "receipt",
+            "quad_overrides": {bow_src: bow_quad}, **extra,
+        })
+        result = scan.run(ctx, predictor=weak_predictor)
+        manifest = manifest_of(result, ctx)
+        pdf = produced_bytes(result, ctx, "variant-archival_color.pdf")
+        runs.append((result, manifest, pdf))
+    (res_a, man_a, pdf_a), (res_b, man_b, pdf_b) = runs
+    assert pdf_a == pdf_b
+    for manifest in (man_a, man_b):
+        manifest.pop("dewarp_engine")
+        for page in manifest["pages"]:
+            page.pop("dewarp")
+    assert man_a == man_b
+    comps = []
+    for result in (res_a, res_b):
+        comp = dict(
+            result["data"]["confidence_summary"]["components"]
+        )
+        for key in ("dewarp_engine", "pages_dewarp_abstained",
+                    "dewarp_reason"):
+            comp.pop(key)
+        comps.append(comp)
+    assert comps[0] == comps[1]
